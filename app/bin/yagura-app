@@ -10,5 +10,14 @@ if [ "$1" = "--dev" ]; then
   cd "$APP" && nohup npx electron-vite dev >"${TMPDIR:-/tmp}/yagura-dev.log" 2>&1 &
   exit 0
 fi
+# Built with `npm run dist`, yagura.app is what opens: the Dock and Cmd+Tab call it yagura. It runs
+# what it was built from, so source changes need `npm run dist` again (or --dev).
+for BUNDLE in "$APP"/dist/mac*/yagura.app; do
+  if [ -x "$BUNDLE/Contents/MacOS/yagura" ]; then
+    YAGURA_CWD="${YAGURA_CWD:-$PWD}" nohup "$BUNDLE/Contents/MacOS/yagura" >/dev/null 2>&1 &
+    exit 0
+  fi
+done
+# Not built: Electron runs the app from the repository (the Dock calls it Electron).
 [ -f "$APP/out/main/index.js" ] || (cd "$APP" && npx electron-vite build >/dev/null) || exit 1
 YAGURA_CWD="${YAGURA_CWD:-$PWD}" nohup "$APP/node_modules/.bin/electron" "$APP" >/dev/null 2>&1 &

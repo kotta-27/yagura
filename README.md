@@ -61,8 +61,14 @@ npm run build && npm start     # for development: npm run dev (renderer on local
 Link the launcher onto your PATH (`ln -s "$PWD/app/bin/yagura-app" ~/.local/bin/`, from the repository root), and
 typing `yagura-app` in a folder opens a space for it (if the app is running, the space is added to the open window).
 
-Changes to the renderer (`src/renderer`) don't need a restart. The main process holds the agents and terminals, so
-building and pressing `⌘R` (View → Reload) loads the new UI without stopping anything.
+`npm run dist` (in `app/`) builds `app/dist/mac-arm64/yagura.app`, which carries the bridge with it and needs no Node
+installed. Once it is there, `yagura-app` opens it, so the Dock and `⌘Tab` show yagura rather than Electron. It runs
+what it was built from: after changing the source, run `npm run dist` again and restart it. It is not signed, so it is
+for the machine that built it.
+
+Run from the repository (no `yagura.app` built), changes to the renderer (`src/renderer`) don't need a restart. The
+main process holds the agents and terminals, so building and pressing `⌘R` (View → Reload) loads the new UI without
+stopping anything.
 Started with `yagura-app --dev`, Vite serves the UI and changes show as soon as you save (no build, no `⌘R`).
 Only changes to the main process, the preload script or the bridge need the app restarted.
 

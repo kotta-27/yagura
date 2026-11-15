@@ -11,6 +11,7 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import * as pty from 'node-pty'
 import { themeById } from '../shared/themes'
+import { bridgeLaunch } from './bundle'
 
 // Tests point this elsewhere, so they never touch the real layout and settings.
 const STATE_DIR = process.env.YAGURA_STATE_DIR ?? join(homedir(), '.yagura')
@@ -156,8 +157,14 @@ function forgetKept(id: string) {
 }
 
 function startBridge() {
-  const script = process.env.YAGURA_BRIDGE ?? resolve(app.getAppPath(), '../bridge/src/main.ts')
-  const child = spawn(process.env.YAGURA_NODE ?? 'node', [script], { env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
+  const run = bridgeLaunch({
+    packaged: app.isPackaged,
+    appPath: app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+    execPath: process.execPath,
+    env: process.env,
+  })
+  const child = spawn(run.command, run.args, { env: childEnv(run.env), stdio: ['pipe', 'pipe', 'pipe'] })
   bridge = child
   child.on('error', (err) => {
     bridgeError = `Couldn't start the bridge: ${err.message}`
@@ -653,8 +660,8 @@ app.on('web-contents-created', (_e, wc) => {
 
 app.whenReady().then(() => {
   protocol.handle('yagura-file', (req) => net.fetch(pathToFileURL(decodeURIComponent(new URL(req.url).pathname)).toString()))
-  // The app runs from node_modules' Electron.app, not a packaged bundle, so the Dock shows Electron's icon unless told otherwise.
-  app.dock?.setIcon(join(__dirname, '../../resources/icon.png'))
+  // Run from the repository, this is node_modules' Electron.app, whose own icon the Dock would show (the built yagura.app has ours).
+  if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../../resources/icon.png'))
   startBridge()
   buildMenu()
   createWindow()
