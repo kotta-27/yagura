@@ -1,0 +1,683 @@
+// yagura app, main process: owns the agent bridge, the terminals and the saved state,
+// so a window can close (or reload) and find everything still running.
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, protocol, shell, webContents } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { basename, join, relative, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import { pathToFileURL } from 'node:url'
+import * as pty from 'node-pty'
+
+// Tests point this elsewhere, so they never touch the real layout and settings.
+const STATE_DIR = process.env.YAGURA_STATE_DIR ?? join(homedir(), '.yagura')
+const IMAGE_DIR = join(tmpdir(), 'yagura-images')
+/** Files as they were before an agent first edited them; kept as long as the agent's pane. */
+const BASELINE_DIR = join(STATE_DIR, 'baselines')
+/** Each agent pane's conversation as the events that built it, so it is still there after a quit. */
+const TRANSCRIPT_DIR = join(STATE_DIR, 'transcripts')
+mkdirSync(STATE_DIR, { recursive: true })
+mkdirSync(TRANSCRIPT_DIR, { recursive: true })
+mkdirSync(IMAGE_DIR, { recursive: true })
+// A separate state directory is a separate app as far as Electron is concerned
+// (its own lock, so a test never collides with the real one).
+if (process.env.YAGURA_STATE_DIR) app.setPath('userData', join(STATE_DIR, 'electron'))
+
+/** The folder yagura was started for: given outright, or where the command was run. */
+const LAUNCH_DIR = process.env.YAGURA_CWD ?? process.env.INIT_CWD ?? null
+
+// One yagura per user: starting it again brings the window forward and opens that folder's space.
+if (!app.requestSingleInstanceLock({ cwd: LAUNCH_DIR })) {
+  app.quit()
+  process.exit(0)
+}
+
+/** Launched from Finder, the app has a bare PATH; the login shell knows the real one. */
+function loginPath(): string {
+  try {
+    const out = execFileSync(process.env.SHELL ?? '/bin/zsh', ['-ilc', 'printf "__PATH__%s" "$PATH"'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const at = out.lastIndexOf('__PATH__')
+    if (at >= 0) return out.slice(at + 8).trim()
+  } catch {
+    // fall through to the inherited PATH
+  }
+  return process.env.PATH ?? ''
+}
+const PATH = loginPath()
+
+/** The environment children see: the real PATH, and nothing that describes another host program. */
+function childEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue
+    if (/^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|ELECTRON_|HERDR_|TMUX|TERM_PROGRAM)/.test(k)) continue
+    env[k] = v
+  }
+  return { ...env, PATH, ...extra }
+}
+
+let win: BrowserWindow | null = null
+const toWindow = (channel: string, ...args: unknown[]) => {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
+}
+
+// ── saved state ─────────────────────────────────────────────
+
+function readJson<T>(name: string, fallback: T): T {
+  try {
+    return JSON.parse(readFileSync(join(STATE_DIR, name), 'utf8')) as T
+  } catch {
+    return fallback
+  }
+}
+const writeJson = (name: string, value: unknown) => writeFileSync(join(STATE_DIR, name), JSON.stringify(value, null, 2) + '\n')
+
+// ── agent bridge ────────────────────────────────────────────
+
+type BridgeEvent = { ev: string; id?: string | null; [k: string]: unknown }
+
+/** Every event of each agent, replayed to a window that opens later. Streamed deltas are not kept. */
+const agentLogs = new Map<string, BridgeEvent[]>()
+const shared: { usage: unknown[]; models: unknown[]; commands: unknown[] } = { usage: [], models: [], commands: [] }
+let bridge: ChildProcessWithoutNullStreams | null = null
+let bridgeError: string | null = null
+
+/** Conversations read back from disk whose sessions have not been started again yet. */
+const dormantLogs = new Map<string, BridgeEvent[]>()
+const MAX_KEPT_EVENTS = 4000
+const MAX_KEPT_RESULT = 20000
+
+const transcriptOf = (id: string) => join(TRANSCRIPT_DIR, `${id.replace(/[^\w-]/g, '')}.jsonl`)
+
+function record(ev: BridgeEvent) {
+  if (!ev.id || ev.ev === 'delta') return
+  const log = agentLogs.get(ev.id)
+  if (!log) return
+  log.push(ev)
+  // On disk a long output is cut: the conversation should come back, not every byte a command printed.
+  const text = ev.ev === 'tool_result' && typeof ev.text === 'string' && ev.text.length > MAX_KEPT_RESULT ? ev.text.slice(0, MAX_KEPT_RESULT) + '\n…（保存時に省略）' : ev.text
+  try {
+    appendFileSync(transcriptOf(ev.id), JSON.stringify(text === ev.text ? ev : { ...ev, text }) + '\n')
+  } catch {
+    // A conversation that cannot be saved still runs.
+  }
+}
+
+/** Reads a saved conversation; a line cut short by a crash is skipped. */
+function readTranscript(id: string): BridgeEvent[] {
+  let lines: string[]
+  try {
+    lines = readFileSync(transcriptOf(id), 'utf8').split('\n')
+  } catch {
+    return []
+  }
+  const events: BridgeEvent[] = []
+  for (const line of lines) {
+    if (!line) continue
+    try {
+      events.push(JSON.parse(line))
+    } catch {
+      // skipped
+    }
+  }
+  if (events.length > MAX_KEPT_EVENTS) {
+    const kept = events.slice(-MAX_KEPT_EVENTS)
+    writeFileSync(transcriptOf(id), kept.map((e) => JSON.stringify(e)).join('\n') + '\n')
+    return kept
+  }
+  return events
+}
+
+/** Forgets what was kept for panes that no longer exist. */
+function sweepKept(paneIds: Set<string>) {
+  for (const name of readdirSync(TRANSCRIPT_DIR)) {
+    if (!paneIds.has(name.replace(/\.jsonl$/, ''))) rmSync(join(TRANSCRIPT_DIR, name), { force: true })
+  }
+  if (!existsSync(BASELINE_DIR)) return
+  for (const name of readdirSync(BASELINE_DIR)) {
+    if (!paneIds.has(name.replace(/-\d+$/, ''))) rmSync(join(BASELINE_DIR, name), { recursive: true, force: true })
+  }
+}
+
+function forgetKept(id: string) {
+  dormantLogs.delete(id)
+  rmSync(transcriptOf(id), { force: true })
+  if (!existsSync(BASELINE_DIR)) return
+  for (const name of readdirSync(BASELINE_DIR)) {
+    if (name.replace(/-\d+$/, '') === id) rmSync(join(BASELINE_DIR, name), { recursive: true, force: true })
+  }
+}
+
+function startBridge() {
+  const script = process.env.YAGURA_BRIDGE ?? resolve(app.getAppPath(), '../bridge/src/main.ts')
+  const child = spawn(process.env.YAGURA_NODE ?? 'node', [script], { env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
+  bridge = child
+  child.on('error', (err) => {
+    bridgeError = `ブリッジを起動できません: ${err.message}`
+    toWindow('bridge:event', { ev: 'error', id: null, message: bridgeError })
+  })
+  child.stderr.on('data', () => {})
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    let ev: BridgeEvent
+    try {
+      ev = JSON.parse(line)
+    } catch {
+      return
+    }
+    if (ev.ev === 'usage') shared.usage = ev.items as unknown[]
+    // Lists with an empty id come from the bridge's own session and serve every agent.
+    if (ev.ev === 'models' && !ev.id) shared.models = ev.list as unknown[]
+    if (ev.ev === 'commands' && !ev.id) shared.commands = ev.list as unknown[]
+    record(ev)
+    toWindow('bridge:event', ev)
+  })
+  child.on('exit', () => {
+    if (bridge === child) bridge = null
+    toWindow('bridge:event', { ev: 'error', id: null, message: 'ブリッジが終了しました' })
+  })
+}
+
+function toBridge(cmd: Record<string, unknown>) {
+  bridge?.stdin.write(JSON.stringify(cmd) + '\n')
+}
+
+ipcMain.handle('agent', (_e, cmd: Record<string, unknown> & { cmd: string; id: string }) => {
+  if (cmd.cmd === 'spawn') {
+    if (cmd.keep) {
+      // A conversation from before the quit goes on: its events stay, and a mark says where the app stopped.
+      agentLogs.set(cmd.id, dormantLogs.get(cmd.id) ?? readTranscript(cmd.id))
+      dormantLogs.delete(cmd.id)
+      record({ ev: 'restored', id: cmd.id })
+    } else {
+      forgetKept(cmd.id)
+      agentLogs.set(cmd.id, [])
+    }
+    cmd.baseline = join(BASELINE_DIR, `${cmd.id}-${Date.now()}`)
+  }
+  // What the user did is part of the story a reopened window replays.
+  if (cmd.cmd === 'send') {
+    // `shown` is what was typed; `text` also carries the notes of picked page areas.
+    const ev = { ev: 'user', id: cmd.id, text: cmd.shown ?? cmd.text, notes: cmd.notes ?? [], reviews: cmd.reviews ?? [], images: cmd.images ?? [] }
+    record(ev)
+    toWindow('bridge:event', ev)
+  }
+  if (cmd.cmd === 'permission') {
+    const ev = { ev: 'permission_answered', id: cmd.id, reqId: cmd.reqId, allow: cmd.allow, message: cmd.message ?? null }
+    record(ev)
+    toWindow('bridge:event', ev)
+  }
+  if (cmd.cmd === 'close') {
+    agentLogs.delete(cmd.id)
+    forgetKept(cmd.id)
+  }
+  toBridge(cmd)
+})
+
+// ── terminals ───────────────────────────────────────────────
+
+type Term = { proc: pty.IPty; buffer: string; cwd: string; title: string }
+const terms = new Map<string, Term>()
+const BUFFER_MAX = 400_000
+
+ipcMain.handle('pty:create', (_e, o: { id: string; cwd: string; cols: number; rows: number }) => {
+  const existing = terms.get(o.id)
+  if (existing) return { buffer: existing.buffer, title: existing.title }
+  const shellPath = process.env.SHELL ?? '/bin/zsh'
+  const proc = pty.spawn(shellPath, ['-l'], {
+    name: 'xterm-256color',
+    cols: Math.max(2, o.cols),
+    rows: Math.max(2, o.rows),
+    cwd: existsSync(o.cwd) ? o.cwd : homedir(),
+    env: childEnv({ TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'yagura', YAGURA: '1' }),
+  })
+  const term: Term = { proc, buffer: '', cwd: o.cwd, title: basename(shellPath) }
+  terms.set(o.id, term)
+  proc.onData((data) => {
+    term.buffer = (term.buffer + data).slice(-BUFFER_MAX)
+    toWindow('pty:data', o.id, data)
+    // The program in front names the tab (zsh, vim, claude ...).
+    const title = proc.process
+    if (title && title !== term.title) {
+      term.title = title
+      toWindow('pty:title', o.id, title)
+    }
+  })
+  proc.onExit(() => {
+    if (terms.get(o.id) === term) terms.delete(o.id)
+    toWindow('pty:exit', o.id)
+  })
+  return { buffer: '', title: term.title }
+})
+ipcMain.on('pty:write', (_e, id: string, data: string) => terms.get(id)?.proc.write(data))
+ipcMain.on('pty:resize', (_e, id: string, cols: number, rows: number) => {
+  try {
+    terms.get(id)?.proc.resize(Math.max(2, cols), Math.max(2, rows))
+  } catch {
+    // the process may have just exited
+  }
+})
+ipcMain.on('pty:kill', (_e, id: string) => {
+  const t = terms.get(id)
+  terms.delete(id)
+  t?.proc.kill()
+})
+
+// ── files, git, pictures ────────────────────────────────────
+
+ipcMain.handle('state', () => {
+  const workspace = readJson<{ panes?: Record<string, { type?: string }> } | null>('app-workspace.json', null)
+  const agentPanes = Object.entries(workspace?.panes ?? {}).filter(([, p]) => p.type === 'agent').map(([id]) => id)
+  sweepKept(new Set([...agentPanes, ...agentLogs.keys()]))
+  for (const id of agentPanes) {
+    if (agentLogs.has(id) || dormantLogs.has(id)) continue
+    const events = readTranscript(id)
+    if (events.length) dormantLogs.set(id, events)
+  }
+  return stateFor(workspace)
+})
+
+const stateFor = (workspace: unknown) => ({
+  fullscreen: !!win?.isFullScreen(),
+  /** The zoom the page will load at (a level n is 1.2ⁿ). */
+  zoom: 1.2 ** savedZoom(),
+  agents: Object.fromEntries(agentLogs),
+  /** Conversations from before the app last quit, shown until their sessions are started again. */
+  dormant: Object.fromEntries(dormantLogs),
+  terms: [...terms.keys()],
+  shared,
+  workspace,
+  config: readJson<Record<string, unknown>>('config.json', {}),
+  home: homedir(),
+  cwd: LAUNCH_DIR ?? homedir(),
+  /** Whether a folder was asked for (then its space is opened even if others were saved). */
+  launched: LAUNCH_DIR !== null,
+  bridgeError,
+})
+ipcMain.on('workspace:save', (_e, value: unknown) => writeJson('app-workspace.json', value))
+ipcMain.on('config:save', (_e, value: unknown) => writeJson('config.json', value))
+
+let imageSeq = 0
+ipcMain.handle('image:save', (_e, bytes: Uint8Array, ext: string) => {
+  const path = join(IMAGE_DIR, `clip-${Date.now()}-${imageSeq++}.${ext.replace(/[^a-z0-9]/gi, '') || 'png'}`)
+  writeFileSync(path, Buffer.from(bytes))
+  return path
+})
+
+/** Cuts an area out of a web pane's page (CSS pixels) and saves it. */
+ipcMain.handle('web:capture', async (_e, wcId: number, rect: { x: number; y: number; width: number; height: number }) => {
+  const wc = webContents.fromId(wcId)
+  if (!wc) return null
+  const image = await wc.capturePage({
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    width: Math.max(1, Math.round(rect.width)),
+    height: Math.max(1, Math.round(rect.height)),
+  })
+  const path = join(IMAGE_DIR, `pick-${Date.now()}-${imageSeq++}.png`)
+  writeFileSync(path, image.toPNG())
+  const size = image.getSize()
+  return { path, width: size.width, height: size.height }
+})
+
+/** Lays a web pane's page out for another screen than the pane, drawn to scale; null goes back to the pane's own size. */
+ipcMain.on('web:emulate', (_e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
+  const wc = webContents.fromId(wcId)
+  if (!wc || wc.isDestroyed()) return
+  if (!view) return wc.disableDeviceEmulation()
+  const size = { width: view.width, height: view.height }
+  // Always as a window of that size: Electron's "mobile" screen ignores the page's viewport meta
+  // here and lays it out 980px wide, which is no phone at all.
+  wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: size, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: size, scale: view.scale })
+})
+
+const git = (cwd: string, args: string[]) =>
+  new Promise<string | null>((done) => {
+    execFile('git', ['-C', cwd, ...args], { env: childEnv() }, (err, stdout) => done(err ? null : stdout.trim()))
+  })
+
+ipcMain.handle('git:branch', (_e, cwd: string) => git(cwd, ['branch', '--show-current']))
+
+/** Creates ~/.yagura/worktrees/<repo>/<name> on branch yagura/<name>. */
+ipcMain.handle('git:worktree', async (_e, dir: string, name: string) => {
+  const root = await git(dir, ['rev-parse', '--show-toplevel'])
+  if (!root) return { error: 'git リポジトリではありません' }
+  const path = join(STATE_DIR, 'worktrees', basename(root), name)
+  if (existsSync(path)) return { error: `既にあります: ${path}` }
+  const branch = `yagura/${name}`
+  const exists = (await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])) !== null
+  const made = await git(root, exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path])
+  return made === null ? { error: 'worktree を作れませんでした' } : { path, branch }
+})
+
+// ── notices ─────────────────────────────────────────────────
+
+// Kept until dismissed, or the click on one would have nothing left to call.
+const shownNotes = new Set<Notification>()
+/** What tests read instead of looking at the screen: a hidden window shows no notifications. */
+const testNotes: { title: string; body: string; pane: string }[] = []
+;(globalThis as { yaguraNotes?: unknown }).yaguraNotes = testNotes
+
+/** Tells the user, outside the window, that an agent wants them; a click goes to its pane. */
+ipcMain.on('notify', (_e, n: { title: string; body: string; pane: string }) => {
+  if (process.env.YAGURA_HIDDEN) return void testNotes.push(n)
+  if (!Notification.isSupported()) return
+  const note = new Notification({ title: n.title, body: n.body })
+  shownNotes.add(note)
+  note.on('click', () => {
+    win?.show()
+    win?.focus()
+    toWindow('focus-pane', n.pane)
+  })
+  note.on('close', () => shownNotes.delete(note))
+  note.show()
+})
+ipcMain.on('badge', (_e, count: number) => app.dock?.setBadge(count > 0 ? String(count) : ''))
+
+// ── files ───────────────────────────────────────────────────
+
+const SKIPPED_DIRS = new Set(['node_modules', 'target', 'dist', 'out', 'build', '__pycache__'])
+const MAX_LISTED_FILES = 20000
+const fileLists = new Map<string, { at: number; files: string[] }>()
+
+/** The files under a folder that has no git to ask, leaving out what is never typed by hand. */
+function walkFiles(root: string): string[] {
+  const files: string[] = []
+  const queue: string[] = ['']
+  while (queue.length && files.length < MAX_LISTED_FILES) {
+    const dir = queue.shift()!
+    let entries
+    try {
+      entries = readdirSync(join(root, dir), { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue
+      const rel = dir ? `${dir}/${e.name}` : e.name
+      if (e.isDirectory()) {
+        if (!SKIPPED_DIRS.has(e.name) && rel.split('/').length < 9) queue.push(rel)
+      } else if (e.isFile()) files.push(rel)
+    }
+  }
+  return files
+}
+
+/** A folder's files, relative to it, for completing names in a message. */
+ipcMain.handle('files:list', async (_e, cwd: string) => {
+  const hit = fileLists.get(cwd)
+  if (hit && Date.now() - hit.at < 10_000) return hit.files
+  const listed = await gitOut(cwd, ['ls-files', '-co', '--exclude-standard'])
+  const files = (listed === null ? walkFiles(cwd) : listed.split('\n').filter(Boolean)).slice(0, MAX_LISTED_FILES)
+  fileLists.set(cwd, { at: Date.now(), files })
+  return files
+})
+
+// ── changes ─────────────────────────────────────────────────
+
+/** Runs git and gives its output; `git diff --no-index` exits 1 when the two sides differ. */
+const gitOut = (cwd: string, args: string[], ok: number[] = [0]) =>
+  new Promise<string | null>((done) => {
+    execFile('git', ['-C', cwd, '-c', 'core.quotepath=off', ...args], { env: childEnv(), maxBuffer: 48 * 1024 * 1024 }, (err, stdout) => {
+      const code = err ? ((err as { code?: number | string }).code ?? -1) : 0
+      done(typeof code === 'number' && ok.includes(code) ? stdout : null)
+    })
+  })
+
+/** Maps over a list a few at a time, so a folder full of new files does not start hundreds of processes at once. */
+async function pooled<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length)
+  let next = 0
+  await Promise.all(
+    Array.from({ length: Math.min(size, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++
+        out[i] = await fn(items[i])
+      }
+    }),
+  )
+  return out
+}
+
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+const MAX_NEW_FILES = 120
+const MAX_NEW_FILE_BYTES = 400 * 1024
+
+/** A repository's changes as one patch: what is not committed yet, or what the last commit did. */
+ipcMain.handle('diff:git', async (_e, cwd: string, scope: 'work' | 'last') => {
+  const top = await gitOut(cwd, ['rev-parse', '--show-toplevel'])
+  if (top === null) return { repo: false, root: cwd, patch: '', note: '' }
+  const root = top.trim()
+  const head = (await gitOut(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== null
+  if (scope === 'last') {
+    if (!head) return { repo: true, root, patch: '', note: 'まだコミットがありません' }
+    const shown = (await gitOut(root, ['show', '--no-color', '--no-ext-diff', '-M', '--format=%h %s（%an、%ar）', 'HEAD'])) ?? ''
+    const cut = shown.indexOf('\n')
+    return { repo: true, root, patch: shown.slice(cut + 1), note: shown.slice(0, cut) }
+  }
+  const tracked = (await gitOut(root, ['diff', '--no-color', '--no-ext-diff', '-M', head ? 'HEAD' : EMPTY_TREE])) ?? ''
+  const listed = ((await gitOut(root, ['ls-files', '--others', '--exclude-standard', '-z'])) ?? '').split('\0').filter(Boolean)
+  const fresh = listed.slice(0, MAX_NEW_FILES)
+  const parts = await pooled(fresh, 8, async (rel) => {
+    try {
+      if (statSync(join(root, rel)).size > MAX_NEW_FILE_BYTES) return `diff --git a/${rel} b/${rel}\nnew file mode 100644\nBinary files /dev/null and b/${rel} differ\n`
+    } catch {
+      return ''
+    }
+    return (await gitOut(root, ['diff', '--no-color', '--no-index', '--', '/dev/null', rel], [0, 1])) ?? ''
+  })
+  const note = listed.length > fresh.length ? `新しいファイルは ${fresh.length} 件まで表示（ほか ${listed.length - fresh.length} 件）` : ''
+  return { repo: true, root, patch: tracked + parts.join(''), note }
+})
+
+/** What agents changed, from the copies taken before their first edit of each file. */
+ipcMain.handle('diff:files', async (_e, cwd: string, pairs: { path: string; snapshot: string | null }[]) => {
+  const parts = await pooled(pairs, 8, async ({ path, snapshot }) => {
+    const now = existsSync(path)
+    if (!snapshot && !now) return ''
+    // Only copies we took are read, whatever the page says.
+    if (snapshot && !resolve(snapshot).startsWith(BASELINE_DIR + '/')) return ''
+    const out = await gitOut(cwd, ['diff', '--no-color', '--no-index', '--', snapshot ?? '/dev/null', now ? path : '/dev/null'], [0, 1])
+    if (!out) return ''
+    // The patch names the copy; put the file's own name back.
+    const inside = relative(cwd, path)
+    const rel = inside.startsWith('..') ? path.replace(/^\//, '') : inside
+    const body = out.slice(Math.max(0, out.search(/^(@@|Binary files)/m)))
+    const head = [`diff --git a/${rel} b/${rel}`, ...(snapshot ? [] : ['new file mode 100644']), ...(now ? [] : ['deleted file mode 100644'])]
+    if (body.startsWith('Binary')) return [...head, `Binary files a/${rel} and b/${rel} differ`, ''].join('\n')
+    return [...head, `--- ${snapshot ? 'a/' + rel : '/dev/null'}`, `+++ ${now ? 'b/' + rel : '/dev/null'}`, body].join('\n')
+  })
+  return { repo: false, root: cwd, patch: parts.join(''), note: '' }
+})
+
+ipcMain.handle('dir:pick', async (_e, start: string) => {
+  if (!win) return null
+  const r = await dialog.showOpenDialog(win, { defaultPath: start, properties: ['openDirectory', 'createDirectory'] })
+  return r.canceled ? null : r.filePaths[0]
+})
+ipcMain.handle('dir:exists', (_e, path: string) => existsSync(path))
+ipcMain.on('open:path', (_e, path: string) => void shell.openPath(path))
+ipcMain.on('open:url', (_e, url: string) => void shell.openExternal(url))
+
+// ── window ──────────────────────────────────────────────────
+
+// Local pictures (attachments, what tools read) reach the page through this scheme.
+protocol.registerSchemesAsPrivileged([{ scheme: 'yagura-file', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }])
+
+// ── text size ──────────────────────────────────────────────
+// ⌘+ / ⌘- / ⌘0 zoom the whole window, as a browser does; the level outlives the app.
+// Kept in a file of its own: config.json is written whole by the page.
+
+const ZOOM_FILE = 'app-window.json'
+const ZOOM_STEP = 0.5
+const ZOOM_MIN = -3
+const ZOOM_MAX = 5
+
+function savedZoom(): number {
+  const z = readJson<{ zoom?: number }>(ZOOM_FILE, {}).zoom
+  return typeof z === 'number' && z >= ZOOM_MIN && z <= ZOOM_MAX ? z : 0
+}
+
+/** Changes the window's zoom by a step (null: back to 100%), keeps it, and says the size. */
+function zoomBy(step: number | null) {
+  const wc = win?.webContents
+  if (!wc) return
+  const level = step === null ? 0 : Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, wc.getZoomLevel() + step))
+  wc.setZoomLevel(level)
+  writeJson(ZOOM_FILE, { ...readJson<Record<string, unknown>>(ZOOM_FILE, {}), zoom: level })
+  toWindow('zoom', wc.getZoomFactor())
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1480,
+    height: 940,
+    minWidth: 820,
+    minHeight: 520,
+    // Tests drive a window nobody needs to see (and that must not take the user's focus).
+    show: !process.env.YAGURA_HIDDEN,
+    backgroundColor: '#101326',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 13 },
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      webviewTag: true,
+    },
+  })
+  win.on('closed', () => (win = null))
+  // Every load (a reload too) comes back at the kept size.
+  win.webContents.on('did-finish-load', () => win?.webContents.setZoomLevel(savedZoom()))
+  // Full screen has no traffic lights: the page stops keeping room for them.
+  win.on('enter-full-screen', () => toWindow('fullscreen', true))
+  win.on('leave-full-screen', () => toWindow('fullscreen', false))
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+/** Menu items act on the window's panes; the page decides what each one means. */
+function buildMenu() {
+  const act = (label: string, accelerator: string | undefined, action: string, arg?: unknown): MenuItemConstructorOptions => ({
+    label,
+    accelerator,
+    click: () => toWindow('menu', action, arg),
+  })
+  const template: MenuItemConstructorOptions[] = [
+    {
+      label: 'yagura',
+      submenu: [{ role: 'about' }, { type: 'separator' }, act('設定…', 'Cmd+,', 'settings'), { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { type: 'separator' }, { role: 'quit' }],
+    },
+    {
+      label: 'ファイル',
+      submenu: [
+        act('新しいタブ…', 'Cmd+T', 'new-tab'),
+        act('新しい agent タブ', 'Cmd+Shift+A', 'new', 'agent'),
+        act('新しいターミナル タブ', 'Cmd+Shift+T', 'new', 'term'),
+        act('新しいスペース…', 'Cmd+Shift+N', 'new-space'),
+        { type: 'separator' },
+        act('ペインを閉じる', 'Cmd+W', 'close-pane'),
+        { label: 'ウィンドウを閉じる', accelerator: 'Cmd+Shift+W', role: 'close' },
+      ],
+    },
+    { label: '編集', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    {
+      label: 'ペイン',
+      submenu: [
+        act('右に分割…', 'Cmd+D', 'split', 'row'),
+        act('下に分割…', 'Cmd+Shift+D', 'split', 'col'),
+        act('最大化 / 戻す', 'Cmd+Shift+Enter', 'zoom'),
+        { type: 'separator' },
+        act('対応待ちの agent へ', 'Cmd+J', 'attention'),
+        act('ペインを探して移動…', 'Cmd+K', 'switcher'),
+        { type: 'separator' },
+        act('プレビューを右に表示', 'Cmd+Shift+P', 'preview'),
+        act('変更（差分）を右に表示', 'Cmd+Shift+G', 'diff'),
+        act('範囲を選んで agent に渡す', 'Cmd+Shift+S', 'select'),
+        act('プレビューの表示サイズを切り替え', 'Cmd+Shift+M', 'viewport'),
+        { type: 'separator' },
+        act('左のペインへ', 'Cmd+Alt+Left', 'focus', 'left'),
+        act('右のペインへ', 'Cmd+Alt+Right', 'focus', 'right'),
+        act('上のペインへ', 'Cmd+Alt+Up', 'focus', 'up'),
+        act('下のペインへ', 'Cmd+Alt+Down', 'focus', 'down'),
+        { type: 'separator' },
+        act('ペインを左へ移す', 'Cmd+Alt+Shift+Left', 'move', 'left'),
+        act('ペインを右へ移す', 'Cmd+Alt+Shift+Right', 'move', 'right'),
+        act('ペインを上へ移す', 'Cmd+Alt+Shift+Up', 'move', 'up'),
+        act('ペインを下へ移す', 'Cmd+Alt+Shift+Down', 'move', 'down'),
+      ],
+    },
+    {
+      label: 'タブ',
+      submenu: [
+        act('次のタブ', 'Cmd+Shift+]', 'tab-step', 1),
+        act('前のタブ', 'Cmd+Shift+[', 'tab-step', -1),
+        { type: 'separator' },
+        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => act(`タブ ${n}`, `Cmd+${n}`, 'tab', n - 1)),
+      ],
+    },
+    { label: '表示', submenu: [act('サイドバーを畳む / 開く', 'Cmd+B', 'sidebar'), { type: 'separator' },
+      { id: 'zoom-in', label: '文字を大きく', accelerator: 'CmdOrCtrl+Plus', click: () => zoomBy(ZOOM_STEP) },
+      // ⌘= on a US keyboard and ⌘; on a JIS one are where "+" is, unshifted.
+      { label: '文字を大きく', accelerator: 'CmdOrCtrl+=', click: () => zoomBy(ZOOM_STEP), visible: false, acceleratorWorksWhenHidden: true },
+      { label: '文字を大きく', accelerator: 'CmdOrCtrl+;', click: () => zoomBy(ZOOM_STEP), visible: false, acceleratorWorksWhenHidden: true },
+      { id: 'zoom-out', label: '文字を小さく', accelerator: 'CmdOrCtrl+-', click: () => zoomBy(-ZOOM_STEP) },
+      { id: 'zoom-reset', label: '文字を元の大きさに', accelerator: 'CmdOrCtrl+0', click: () => zoomBy(null) },
+      { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'ウィンドウ', role: 'windowMenu' },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+// Pages are shown an ordinary Chrome: some (sign-in pages above all) turn away a browser that names itself an app.
+app.userAgentFallback = app.userAgentFallback.replace(/\s(?:yagura-app|Electron)\/\S+/g, '')
+
+app.on('web-contents-created', (_e, wc) => {
+  if (wc.getType() !== 'webview') return
+  wc.setWindowOpenHandler(({ url, features }) => {
+    // A window asked for with a size is a sign-in or a share dialog, and gets to open;
+    // a link that only wants a new tab is followed in the pane itself.
+    if (features) return { action: 'allow' }
+    if (/^(https?|file):/.test(url)) void wc.loadURL(url)
+    return { action: 'deny' }
+  })
+})
+
+app.whenReady().then(() => {
+  protocol.handle('yagura-file', (req) => net.fetch(pathToFileURL(decodeURIComponent(new URL(req.url).pathname)).toString()))
+  startBridge()
+  buildMenu()
+  createWindow()
+  // On macOS the app outlives its window: agents and shells keep running until it quits.
+  app.on('activate', () => {
+    if (!win) createWindow()
+  })
+})
+
+app.on('second-instance', (_e, _argv, _dir, data) => {
+  if (!win) createWindow()
+  else {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+  const cwd = (data as { cwd?: string | null } | undefined)?.cwd
+  if (cwd) {
+    // A window just created is not listening yet.
+    if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(() => toWindow('open-space', cwd), 600))
+    else toWindow('open-space', cwd)
+  }
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('before-quit', () => {
+  for (const t of terms.values()) t.proc.kill()
+  bridge?.stdin.end()
+})

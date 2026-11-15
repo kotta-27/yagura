@@ -1,0 +1,45 @@
+<script setup lang="ts">
+// Small stroke icons, drawn on a 16-unit grid.
+defineProps<{ name: keyof typeof PATHS; size?: number }>()
+</script>
+
+<script lang="ts">
+const PATHS = {
+  agent: 'M8 1.8v12.4M2.6 4.9l10.8 6.2M13.4 4.9L2.6 11.1',
+  term: 'M2.5 4.5l3.5 3.5-3.5 3.5M8 12h5.5',
+  web: 'M8 1.8a6.2 6.2 0 100 12.4A6.2 6.2 0 008 1.8zM1.8 8h12.4M8 1.8c-2 2-2 10.4 0 12.4M8 1.8c2 2 2 10.4 0 12.4',
+  plus: 'M8 3v10M3 8h10',
+  close: 'M4 4l8 8M12 4l-8 8',
+  edit: 'M3 13l.7-2.8 7.4-7.4 2.1 2.1-7.4 7.4zM9.7 4.2l2.1 2.1',
+  splitRow: 'M2.5 3h11v10h-11zM8 3v10',
+  splitCol: 'M2.5 3h11v10h-11zM2.5 8h11',
+  zoom: 'M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3',
+  swap: 'M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13',
+  reload: 'M13 8a5 5 0 11-1.5-3.6M13 2.5v2.4h-2.4',
+  back: 'M9.5 3.5L5 8l4.5 4.5',
+  forward: 'M6.5 3.5L11 8l-4.5 4.5',
+  pick: 'M2.5 5V2.5H5M11 2.5h2.5V5M13.5 11v2.5H11M5 13.5H2.5V11M6 8h4M8 6v4',
+  gear: 'M8 5.6a2.4 2.4 0 100 4.8 2.4 2.4 0 000-4.8zM8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3',
+  help: 'M6 6a2 2 0 113.2 1.6c-.7.5-1.2 1-1.2 1.9M8 11.8v.4',
+  folder: 'M2 4.5h4l1.3 1.5H14v6.5H2z',
+  external: 'M9 2.5h4.5V7M13.5 2.5L7.5 8.5M11.5 9.5v4h-9v-9h4',
+  branch: 'M4.5 2.5v11M4.5 10c0-3 7-1.5 7-5M11.5 2.5v2.5',
+  send: 'M8 13V3M3.5 7.5L8 3l4.5 4.5',
+  stop: 'M4.5 4.5h7v7h-7z',
+  image: 'M2.5 3h11v10h-11zM2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5M10.5 6a.6.6 0 100-.01',
+  check: 'M3 8.5l3.2 3.2L13 4.8',
+  chevron: 'M5 6.5l3 3 3-3',
+  preview: 'M2.5 3h11v10h-11zM9.5 3v10M11.5 8h.01',
+  sidebar: 'M2 3h12v10H2zM6 3v10',
+  screen: 'M1.8 3h12.4v8H1.8zM6 13.5h4M8 11v2.5',
+  diff: 'M3 2.5h10v11H3zM6 6h4M8 4v4M6 11h4',
+  note: 'M2.5 3h11v8h-6l-3 2.5V11h-2z',
+} as const
+export { PATHS }
+</script>
+
+<template>
+  <svg :width="size ?? 14" :height="size ?? 14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path :d="PATHS[name]" />
+  </svg>
+</template>

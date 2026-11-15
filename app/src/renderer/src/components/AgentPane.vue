@@ -1,0 +1,1061 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, provide, ref, watch } from 'vue'
+import DiffView from './DiffView.vue'
+import Icon from './Icon.vue'
+import SubagentCard from './SubagentCard.vue'
+import ToolGroup from './ToolGroup.vue'
+import ToolRow from './ToolRow.vue'
+import { awaitingSubagents, eachTool, fileSrc, groupEntries, fmtElapsed, isAgentTool, isBusy, opensInPane, PERMISSION_MODES, runningSubagents, shortPath, toolById, toolLabel, toolSummary } from '../agent'
+import type { ModelInfo } from '../agent'
+import { ranked } from '../fuzzy'
+import { render } from '../markdown'
+import { answer, interrupt, sendMessage, setMode, setModel, showPreview, state, tilde } from '../store'
+import type { Pane } from '../store'
+
+const props = defineProps<{ pane: Pane; focused: boolean }>()
+const api = window.yagura
+const agent = computed(() => state.agents[props.pane.id])
+
+// ── conversation ────────────────────────────────────────────
+
+
+/** Links in answers never replace this window: they open in a web pane or in the real browser. */
+function onLink(e: MouseEvent) {
+  const a = (e.target as HTMLElement).closest('a')
+  if (!a) return
+  e.preventDefault()
+  const href = a.getAttribute('href') ?? ''
+  if (!/^https?:/.test(href)) return
+  // A local server or a page on claude.ai opens beside the conversation; ⌘-click sends any link to the browser.
+  if (opensInPane(href) && !e.metaKey) showPreview(agent.value.id, href)
+  else api.openUrl(href)
+}
+
+const scroller = ref<HTMLElement>()
+let stick = true
+function onScroll() {
+  const el = scroller.value!
+  stick = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+}
+watch(
+  () => [agent.value?.entries.length, agent.value?.streaming, agent.value?.pending.length, agent.value?.phase],
+  () => {
+    if (stick) nextTick(() => scroller.value && (scroller.value.scrollTop = scroller.value.scrollHeight))
+  },
+)
+
+// ── subagents ───────────────────────────────────────────────
+
+/** Subagents the agent itself started that are still at work (theirs show inside their rows). */
+/** The conversation as shown: runs of tool calls folded into one line each. */
+const blocks = computed(() => groupEntries(agent.value?.entries ?? []))
+
+const subagents = computed(() => (agent.value ? runningSubagents(agent.value).filter((t) => !t.sub) : []))
+
+/** The subagent call a request for approval came from, if one did. */
+function askedBy(toolUseId: string | null) {
+  const a = agent.value
+  const call = a && toolById(a, toolUseId)
+  return (a && call && toolById(a, call.sub)) || null
+}
+/** Subagent calls with a request waiting: their rows say so. */
+provide(
+  'awaitingSubagents',
+  computed(() => (agent.value ? awaitingSubagents(agent.value) : new Set<string>())),
+)
+const pendingFrom = computed(() => {
+  const p = agent.value?.pending[0]
+  if (!p) return ''
+  const t = askedBy(p.toolUseId)
+  if (t) return `${t.input.subagent_type || 'subagent'}: ${t.input.description ?? ''}`
+  return p.fromSub ? 'subagent' : ''
+})
+
+const working = computed(() => {
+  const a = agent.value
+  if (!a || !a.asked || !isBusy(a)) return null
+  const running = [...a.entries].reverse().find((e) => e.kind === 'tool' && e.status === 'running')
+  // Subagents the turn is waiting on; ones left in the background are counted below the input instead.
+  const subs = subagents.value.filter((t) => t.status === 'running')
+  let verb = '考えています…'
+  let detail = ''
+  if (a.phase === 'starting') verb = 'Claude Code を起動しています…'
+  else if (a.phase === 'responding') verb = '書いています…'
+  else if (subs.length) {
+    verb = subs.length > 1 ? `subagent ${subs.length} 本が作業しています…` : 'subagent が作業しています…'
+    detail = subs.length > 1 ? '' : String(subs[0].input.description ?? '')
+  } else if (running?.kind === 'tool') {
+    verb = `${toolLabel(running.name)} を実行しています…`
+    detail = toolSummary(running.name, running.input, a.cwd, state.home)
+  }
+  // Tool calls this turn, subagents' own included.
+  let from = a.entries.length
+  while (from > 0 && a.entries[from - 1].kind !== 'user') from--
+  let tools = 0
+  eachTool(a.entries.slice(from), () => tools++)
+  return { verb, detail, tools, elapsed: fmtElapsed((state.now - (a.turnStarted ?? state.now)) / 1000) }
+})
+
+function showImage(path: string, label?: string) {
+  state.overlay = { type: 'image', src: fileSrc(path), label: label ?? path.split('/').pop() ?? '' }
+}
+
+// ── approvals ───────────────────────────────────────────────
+
+const pending = computed(() => agent.value?.pending[0])
+const denying = ref(false)
+const reason = ref('')
+const reasonInput = ref<HTMLInputElement>()
+
+function startDeny() {
+  denying.value = true
+  reason.value = ''
+  nextTick(() => reasonInput.value?.focus())
+}
+function deny() {
+  answer(agent.value, false, false, reason.value.trim() || undefined)
+  denying.value = false
+  nextTick(() => input.value?.focus())
+}
+
+// ── composer ────────────────────────────────────────────────
+
+const input = ref<HTMLTextAreaElement>()
+const LOCAL = [
+  { name: 'model', description: 'モデルを切り替える', argumentHint: '[モデル名]' },
+  { name: 'mode', description: '権限モードを切り替える', argumentHint: `[${PERMISSION_MODES.join('|')}]` },
+]
+
+const completions = computed(() => {
+  const m = agent.value?.input.match(/^\/(\S*)$/)
+  if (!m) return []
+  const session = (agent.value.commands.length ? agent.value.commands : state.commands).filter((c) => !LOCAL.some((l) => l.name === c.name))
+  return [...LOCAL, ...session].filter((c) => c.name.startsWith(m[1])).slice(0, 60)
+})
+const slashSel = ref(0)
+watch(completions, () => (slashSel.value = 0))
+
+// "@" completes a file's name from the pane's folder.
+const caret = ref(0)
+const fileList = ref<string[]>([])
+const fileSel = ref(0)
+/** The "@…" that Esc dismissed; typing on brings the list back. */
+const dismissed = ref('')
+let listedAt = 0
+const track = () => (caret.value = input.value?.selectionStart ?? 0)
+const mention = computed(() => {
+  const before = (agent.value?.input ?? '').slice(0, caret.value)
+  const m = /(?:^|\s)@([^\s@]*)$/.exec(before)
+  return m ? { query: m[1], start: before.length - m[1].length - 1 } : null
+})
+const fileMatches = computed(() => {
+  const m = mention.value
+  if (!m || dismissed.value === m.query) return []
+  return ranked(fileList.value, m.query, (f) => f, 30, (f) => f.slice(f.lastIndexOf('/') + 1))
+})
+watch(fileMatches, () => (fileSel.value = 0))
+watch(
+  () => agent.value?.input,
+  () => nextTick(track),
+)
+watch(mention, async (m) => {
+  if (!m) return void (dismissed.value = '')
+  if (Date.now() - listedAt < 10_000) return
+  listedAt = Date.now()
+  fileList.value = await window.yagura.listFiles(agent.value.cwd)
+})
+
+function useFile() {
+  const m = mention.value
+  const file = fileMatches.value[fileSel.value]
+  if (!m || !file) return
+  const a = agent.value
+  const head = `${a.input.slice(0, m.start)}@${file} `
+  a.input = head + a.input.slice(caret.value).replace(/^ /, '')
+  nextTick(() => {
+    input.value?.setSelectionRange(head.length, head.length)
+    track()
+  })
+}
+
+const FALLBACK_MODELS: ModelInfo[] = [
+  { value: 'default', displayName: 'Default (recommended)', description: '' },
+  { value: 'opus', displayName: 'Opus', description: '' },
+  { value: 'sonnet', displayName: 'Sonnet', description: '' },
+  { value: 'haiku', displayName: 'Haiku', description: '' },
+]
+const models = computed(() => (agent.value?.models.length ? agent.value.models : state.models.length ? state.models : FALLBACK_MODELS))
+const modelMenu = ref(false)
+const modelSel = ref(0)
+const currentModel = computed(() => {
+  const a = agent.value
+  const wanted = a.modelChoice ?? a.model ?? 'default'
+  const i = models.value.findIndex((m) => m.value === wanted)
+  return i >= 0 ? i : models.value.findIndex((m) => m.resolvedModel === wanted)
+})
+function openModels() {
+  modelSel.value = Math.max(0, currentModel.value)
+  modelMenu.value = true
+  nextTick(() => input.value?.focus())
+}
+function pickModel(i: number) {
+  modelMenu.value = false
+  const m = models.value[i]
+  if (m) setModel(agent.value, m.value)
+}
+const modelLabel = computed(() => {
+  const i = currentModel.value
+  return i >= 0 ? models.value[i].displayName.replace(' (recommended)', '') : (agent.value.model ?? 'default')
+})
+
+function grow() {
+  const el = input.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = Math.min(el.scrollHeight, 190) + 'px'
+}
+watch(() => agent.value?.input, () => nextTick(grow))
+
+function submit() {
+  const a = agent.value
+  const m = a.input.trim().match(/^\/(model|mode)(?:\s+(.*))?$/)
+  if (m) {
+    a.input = ''
+    const arg = (m[2] ?? '').trim()
+    if (m[1] === 'model') arg ? setModel(a, arg) : openModels()
+    else if (!arg || PERMISSION_MODES.includes(arg)) setMode(a, arg || undefined)
+    return
+  }
+  stick = true
+  sendMessage(a)
+}
+
+function useCompletion(run: boolean) {
+  const c = completions.value[slashSel.value]
+  if (!c) return
+  const local = LOCAL.some((l) => l.name === c.name)
+  // A session command that takes arguments is completed, not run, so they can be typed.
+  if (!run || (!local && c.argumentHint)) agent.value.input = `/${c.name} `
+  else {
+    agent.value.input = `/${c.name}`
+    submit()
+  }
+}
+
+function onKey(e: KeyboardEvent) {
+  const a = agent.value
+  // Keys that belong to the input method (choosing kanji) are not ours.
+  if (e.isComposing || e.keyCode === 229) return
+  const plain = !e.metaKey && !e.ctrlKey && !e.altKey
+  if (modelMenu.value) {
+    if (e.key === 'ArrowUp') modelSel.value = Math.max(0, modelSel.value - 1)
+    else if (e.key === 'ArrowDown') modelSel.value = Math.min(models.value.length - 1, modelSel.value + 1)
+    else if (e.key === 'Enter') pickModel(modelSel.value)
+    else if (e.key === 'Escape') modelMenu.value = false
+    else return
+    return e.preventDefault()
+  }
+  if (fileMatches.value.length && plain) {
+    if (e.key === 'ArrowUp') fileSel.value = Math.max(0, fileSel.value - 1)
+    else if (e.key === 'ArrowDown') fileSel.value = Math.min(fileMatches.value.length - 1, fileSel.value + 1)
+    else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) useFile()
+    else if (e.key === 'Escape') dismissed.value = mention.value?.query ?? ''
+    else return
+    return e.preventDefault()
+  }
+  if (completions.value.length && plain) {
+    if (e.key === 'ArrowUp') slashSel.value = Math.max(0, slashSel.value - 1)
+    else if (e.key === 'ArrowDown') slashSel.value = Math.min(completions.value.length - 1, slashSel.value + 1)
+    else if (e.key === 'Tab') useCompletion(false)
+    else if (e.key === 'Enter' && !e.shiftKey) useCompletion(true)
+    else if (e.key === 'Escape') a.input = ''
+    else return
+    return e.preventDefault()
+  }
+  // With nothing typed, the approval keys answer the open prompt.
+  if (!a.input && !a.attachments.length && pending.value && plain) {
+    const act = { y: () => answer(a, true), a: () => answer(a, true, true), n: () => answer(a, false), e: startDeny }[e.key]
+    if (act) {
+      e.preventDefault()
+      return act()
+    }
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
+    e.preventDefault()
+    submit()
+  } else if (e.key === 'Escape' || (e.key === 'c' && e.ctrlKey && !a.input)) {
+    interrupt(a)
+  } else if (e.key === 'Tab' && e.shiftKey) {
+    e.preventDefault()
+    setMode(a)
+  } else if (e.key === 'Backspace' && !a.input && a.attachments.length) {
+    a.attachments.pop()
+  }
+}
+
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i
+
+async function onPaste(e: ClipboardEvent) {
+  const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'))
+  if (!files.length) return
+  e.preventDefault()
+  for (const f of files) {
+    const path = await api.saveImage(new Uint8Array(await f.arrayBuffer()), f.type.split('/')[1] ?? 'png')
+    agent.value.attachments.push({ path, label: f.name && f.name !== 'image.png' ? f.name : '貼り付けた画像' })
+  }
+}
+
+const dropping = ref(false)
+function onDrop(e: DragEvent) {
+  dropping.value = false
+  for (const f of [...(e.dataTransfer?.files ?? [])]) {
+    const path = api.pathOf(f)
+    if (!path) continue
+    if (IMAGE.test(path)) agent.value.attachments.push({ path, label: f.name })
+    else agent.value.input += (agent.value.input && !agent.value.input.endsWith(' ') ? ' ' : '') + path
+  }
+  input.value?.focus()
+}
+
+watch(
+  () => [props.focused, state.overlay] as const,
+  ([focused, overlay]) => focused && !overlay && nextTick(() => input.value?.focus()),
+)
+onMounted(() => {
+  if (props.focused) input.value?.focus()
+  nextTick(() => scroller.value && (scroller.value.scrollTop = scroller.value.scrollHeight))
+})
+
+const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.value) || agent.value.phase === 'waiting'))
+</script>
+
+<template>
+  <div v-if="agent" class="agent" :class="{ dropping }" @dragover.prevent="dropping = true" @dragleave="dropping = false" @drop.prevent="onDrop">
+    <div ref="scroller" class="scroll" @scroll="onScroll" @click="onLink">
+      <div v-if="!agent.entries.length" class="hello">
+        <div class="lantern" :class="agent.phase" />
+        <p v-if="agent.phase === 'starting'" class="state shimmer">Claude Code を起動しています…</p>
+        <p v-else-if="agent.phase === 'error'" class="state err">起動できませんでした</p>
+        <p v-else class="state">準備できました</p>
+        <p class="where">{{ tilde(agent.cwd) }}</p>
+        <p class="tips"><kbd>/</kbd> コマンド　<kbd>⌘V</kbd> 画像を貼る　<kbd>⇧Tab</kbd> 権限モード</p>
+      </div>
+
+      <template v-for="b in blocks" :key="b.kind === 'group' ? b.key : b.index">
+        <ToolGroup v-if="b.kind === 'group'" :items="b.items" :tools="b.tools" :cwd="agent.cwd" />
+        <template v-else>
+          <template v-for="e in [b.entry]" :key="b.index">
+            <div v-if="e.kind === 'user'" class="user">
+              <span class="mark">›</span>
+              <div class="said">
+                <div v-if="e.text" class="text selectable">{{ e.text }}</div>
+                <div v-if="e.images.length" class="pics">
+                  <button v-for="(p, n) in e.images" :key="p" class="pic" @click="showImage(p)">
+                    <img :src="fileSrc(p)" alt="" />
+                    <span v-if="e.notes[n]" class="tag">選択範囲 {{ n + 1 }}</span>
+                  </button>
+                </div>
+                <details v-for="(r, n) in e.reviews" :key="n" class="notes" open>
+                  <summary>{{ r.split('\n')[0].replace(/[:：]$/, '') }}</summary>
+                  <pre class="selectable">{{ r.split('\n').slice(2).join('\n') }}</pre>
+                </details>
+                <details v-if="e.notes.length" class="notes">
+                  <summary>選択範囲の情報 {{ e.notes.length }} 件（一緒に送信）</summary>
+                  <pre class="selectable">{{ e.notes.join('\n') }}</pre>
+                </details>
+              </div>
+            </div>
+            <div v-else-if="e.kind === 'assistant' && !e.sub" class="said-by-agent md selectable" v-html="render(e.text)" />
+            <div v-else-if="e.kind === 'assistant'" class="sub-text">↳ {{ e.text.split('\n').find((l) => l.trim()) }}</div>
+            <div v-else-if="e.kind === 'thinking'" class="thinking">{{ e.text.split('\n').find((l) => l.trim()) }}</div>
+            <SubagentCard v-else-if="e.kind === 'tool' && isAgentTool(e.name)" :tool="e" :cwd="agent.cwd" />
+            <ToolRow v-else-if="e.kind === 'tool'" :tool="e" :cwd="agent.cwd" />
+            <div v-else-if="e.kind === 'notice'" class="notice" :class="{ err: e.error }">{{ e.text }}</div>
+            <div v-else-if="e.kind === 'done'" class="done" :class="{ err: !e.ok }">
+              <span>{{ e.ok ? '完了' : '失敗' }}</span>
+              <span>{{ e.turns }} turns</span>
+              <span>{{ e.secs.toFixed(1) }}s</span>
+              <span v-if="state.showCost">${{ e.cost.toFixed(2) }} API換算</span>
+            </div>
+          </template>
+        </template>
+      </template>
+
+      <div v-if="agent.streaming" class="said-by-agent md selectable streaming" v-html="render(agent.streaming)" />
+
+      <div v-if="working" class="working">
+        <span class="star">✻</span>
+        <div>
+          <div><span class="shimmer">{{ working.verb }}</span><span v-if="working.detail" class="detail">{{ working.detail }}</span></div>
+          <div class="sub">
+            <span class="time">{{ working.elapsed }}</span>
+            <span v-if="working.tools">ツール {{ working.tools }} 回</span>
+            <span><kbd>Esc</kbd> で中断</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section v-if="pending" class="approval">
+      <header>
+        <span class="ask">{{ pending.tool === 'ExitPlanMode' ? '計画を承認しますか？' : `${toolLabel(pending.tool)} を許可しますか？` }}</span>
+        <span v-if="pendingFrom" class="from" :title="pendingFrom">{{ pendingFrom }} から</span>
+        <span v-if="agent.pending.length > 1" class="count">1 / {{ agent.pending.length }}</span>
+      </header>
+      <div class="what">
+        <p v-if="pending.reason" class="reason">{{ pending.reason }}</p>
+        <template v-if="pending.tool === 'Bash'">
+          <pre class="selectable cmd"><b>$</b> {{ pending.input.command }}</pre>
+          <p v-if="pending.input.description" class="reason">{{ pending.input.description }}</p>
+        </template>
+        <template v-else-if="pending.tool === 'Edit'">
+          <p class="file">{{ shortPath(String(pending.input.file_path ?? ''), agent.cwd, state.home) }}</p>
+          <DiffView :before="String(pending.input.old_string ?? '')" :after="String(pending.input.new_string ?? '')" :limit="80" />
+        </template>
+        <template v-else-if="pending.tool === 'Write'">
+          <p class="file">{{ shortPath(String(pending.input.file_path ?? ''), agent.cwd, state.home) }}</p>
+          <DiffView :after="String(pending.input.content ?? '')" :limit="60" />
+        </template>
+        <div v-else-if="pending.tool === 'ExitPlanMode'" class="md selectable" v-html="render(String(pending.input.plan ?? ''))" />
+        <pre v-else class="selectable">{{ JSON.stringify(pending.input, null, 2) }}</pre>
+      </div>
+      <footer v-if="!denying">
+        <button class="btn primary" @click="answer(agent, true)"><kbd>y</kbd> 許可</button>
+        <button class="btn" @click="answer(agent, true, true)"><kbd>a</kbd> 常に許可</button>
+        <button class="btn" @click="answer(agent, false)"><kbd>n</kbd> 拒否</button>
+        <button class="btn" @click="startDeny"><kbd>e</kbd> 理由を書いて拒否</button>
+      </footer>
+      <footer v-else>
+        <input ref="reasonInput" v-model="reason" class="field" placeholder="拒否の理由（Claude に伝わります）" @keydown.enter.prevent="!$event.isComposing && deny()" @keydown.esc="denying = false" />
+        <button class="btn primary" @click="deny">拒否して伝える</button>
+      </footer>
+    </section>
+
+    <div class="composer" :class="{ focus: focused }">
+      <div v-if="completions.length" class="menu">
+        <button v-for="(c, i) in completions" :key="c.name" class="item" :class="{ on: i === slashSel }" @mouseenter="slashSel = i" @click="useCompletion(true)">
+          <span class="cmd-name">/{{ c.name }} <i>{{ c.argumentHint }}</i></span>
+          <span class="desc">{{ c.description.split('\n')[0] }}</span>
+        </button>
+      </div>
+      <div v-if="fileMatches.length" class="menu">
+        <div class="menu-title">ファイル</div>
+        <button v-for="(f, i) in fileMatches" :key="f" class="item" :class="{ on: i === fileSel }" @mouseenter="fileSel = i" @click="useFile()">
+          <span class="cmd-name">{{ f.slice(f.lastIndexOf('/') + 1) }}</span>
+          <span class="desc">{{ f.slice(0, f.lastIndexOf('/') + 1) }}</span>
+        </button>
+      </div>
+      <div v-if="modelMenu" class="menu">
+        <div class="menu-title">モデル</div>
+        <button v-for="(m, i) in models" :key="m.value" class="item" :class="{ on: i === modelSel }" @mouseenter="modelSel = i" @click="pickModel(i)">
+          <span class="cmd-name"><Icon v-if="i === currentModel" name="check" :size="12" class="tick" />{{ m.displayName }}</span>
+          <span class="desc">{{ m.description }}</span>
+        </button>
+      </div>
+
+      <div v-if="agent.attachments.length" class="attached">
+        <figure v-for="(at, i) in agent.attachments" :key="at.path">
+          <div v-if="at.kind === 'review'" class="shot words" :title="at.note"><Icon name="note" :size="13" />{{ at.note?.split('\n').slice(2).join('\n') }}</div>
+          <button v-else class="shot" @click="showImage(at.path, at.label)"><img :src="fileSrc(at.path)" alt="" /></button>
+          <figcaption>{{ at.label }}</figcaption>
+          <button class="remove" title="外す" @click="agent.attachments.splice(i, 1)"><Icon name="close" :size="9" /></button>
+        </figure>
+      </div>
+
+      <div class="row">
+        <span class="mark">›</span>
+        <textarea
+          ref="input"
+          v-model="agent.input"
+          rows="1"
+          class="selectable"
+          :placeholder="agent.dormant ? 'メッセージを送ると、前回の続きから再開します' : 'メッセージ（画像は貼り付け・ドロップ）'"
+          spellcheck="false"
+          @keydown="onKey"
+          @keyup="track"
+          @click="track"
+          @paste="onPaste"
+          @input="grow"
+        />
+        <button v-if="busy" class="btn icon stop" title="中断 (Esc)" @click="interrupt(agent)"><Icon name="stop" :size="12" /></button>
+        <button v-else class="btn icon primary" title="送信 (Enter)" :disabled="!agent.input.trim() && !agent.attachments.length" @click="submit"><Icon name="send" :size="13" /></button>
+      </div>
+
+      <div class="foot">
+        <button class="chip" title="権限モード (⇧Tab)" @click="setMode(agent)">権限 <b>{{ agent.permMode }}</b></button>
+        <button class="chip" title="モデル (/model)" @click="modelMenu ? (modelMenu = false) : openModels()">モデル <b>{{ modelLabel }}</b></button>
+        <span v-if="subagents.length" class="count live" title="subagent が作業中"><i class="spinner" /> subagent {{ subagents.length }} 本</span>
+        <span v-if="agent.turns" class="count">{{ agent.turns }} turns</span>
+        <span v-if="state.showCost && agent.cost" class="count">${{ agent.cost.toFixed(2) }} API換算</span>
+        <span class="grow" />
+        <span class="hint"><kbd>Enter</kbd> 送信　<kbd>⇧Enter</kbd> 改行</span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.agent {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.agent.dropping::after {
+  content: 'ここに画像を置く';
+  position: absolute;
+  inset: 8px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  background: rgba(var(--ink-rgb), 0.82);
+  color: var(--accent);
+  font-weight: 700;
+  pointer-events: none;
+  z-index: 8;
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 18px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.scroll > * {
+  max-width: 920px;
+  flex: none;
+}
+
+/* nothing said yet */
+.hello {
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: var(--dim);
+  padding-bottom: 6vh;
+}
+.hello p {
+  margin: 0;
+}
+.lantern {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 5px rgba(var(--accent-rgb), 0.12), 0 0 34px 8px rgba(var(--accent-rgb), 0.35);
+  margin-bottom: 14px;
+}
+.lantern.starting {
+  animation: pulse-star 1.4s ease-in-out infinite;
+}
+.lantern.error {
+  background: var(--red);
+  box-shadow: none;
+}
+.state {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--bright);
+}
+.state.err {
+  color: var(--red);
+}
+.where {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.tips {
+  margin-top: 14px !important;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.user {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 8px 12px 8px 10px;
+  border-radius: var(--radius);
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.user:first-child {
+  margin-top: 0;
+}
+.mark {
+  flex: none;
+  color: var(--accent);
+  font-weight: 700;
+  font-family: var(--mono);
+}
+.said {
+  min-width: 0;
+  flex: 1;
+}
+.text {
+  color: var(--bright);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.pics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.pic {
+  position: relative;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--ink);
+}
+.pic:hover {
+  border-color: var(--accent);
+}
+.pic img {
+  display: block;
+  max-height: 120px;
+  max-width: 260px;
+}
+.tag {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: var(--radius);
+  background: rgba(var(--ink-rgb), 0.8);
+  color: var(--accent);
+}
+.notes {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.notes summary {
+  cursor: pointer;
+}
+.notes pre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.said-by-agent {
+  margin: 8px 0 4px;
+  padding-left: 16px;
+  position: relative;
+}
+.said-by-agent::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0.62em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.streaming::before {
+  background: var(--blue);
+  box-shadow: 0 0 8px var(--blue);
+}
+.sub-text,
+.thinking {
+  margin-left: 16px;
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thinking {
+  font-style: italic;
+}
+.thinking::before {
+  content: '✻ ';
+}
+.notice {
+  margin-left: 16px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.notice.err {
+  color: var(--red);
+}
+.done {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 2px 16px;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-family: var(--mono);
+}
+.done::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.done span + span::before {
+  content: '·';
+  margin-right: 10px;
+}
+.done.err {
+  color: var(--red);
+}
+
+.working {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 6px 0;
+}
+.star {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+  font-size: 15px;
+  line-height: 1;
+  animation: breathe 1.5s ease-in-out infinite;
+  text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7);
+}
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(0.7);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+.working .detail {
+  margin-left: 10px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.working .sub {
+  display: flex;
+  gap: 12px;
+  color: var(--faint);
+  font-size: 11.5px;
+  margin-top: 1px;
+}
+.working .time {
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+/* approval */
+.approval {
+  flex: none;
+  margin: 0 12px 8px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--raised);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 12%, transparent), 0 12px 30px rgba(0, 0, 0, 0.4);
+  animation: rise 0.18s ease-out;
+  max-height: 62%;
+  display: flex;
+  flex-direction: column;
+}
+.approval header {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--warn);
+  color: var(--on-accent);
+  font-weight: 700;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.approval .from {
+  flex: 1;
+  min-width: 0;
+  margin: 0 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.approval .what {
+  padding: 10px 12px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.approval p {
+  margin: 0;
+}
+.reason {
+  color: var(--dim);
+  font-size: 12px;
+}
+.file {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--dim);
+}
+.approval pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--ink);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.approval pre b {
+  color: var(--warn);
+}
+.approval footer {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  flex-wrap: wrap;
+}
+.approval footer kbd {
+  background: rgba(0, 0, 0, 0.18);
+  border-color: rgba(0, 0, 0, 0.25);
+  color: inherit;
+}
+
+/* composer */
+.composer {
+  position: relative;
+  flex: none;
+  margin: 0 12px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--ink);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.composer.focus:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+.row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 9px 9px 4px 12px;
+}
+.row .mark {
+  line-height: 22px;
+}
+textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--bright);
+  line-height: 22px;
+  padding: 0;
+  max-height: 190px;
+}
+textarea::placeholder {
+  color: var(--faint);
+}
+.btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.stop {
+  border-color: var(--red);
+  color: var(--red);
+}
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px 7px 10px;
+  font-size: 11.5px;
+  color: var(--faint);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.chip {
+  padding: 0 7px;
+  border-radius: var(--radius);
+  line-height: 20px;
+  color: var(--faint);
+}
+.chip b {
+  color: var(--dim);
+  font-weight: 500;
+  font-family: var(--mono);
+}
+.chip:hover {
+  background: var(--lift);
+}
+.chip:hover b {
+  color: var(--accent);
+}
+.grow {
+  flex: 1;
+}
+.foot .count {
+  font-family: var(--mono);
+}
+.foot .count.live {
+  color: var(--blue);
+}
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px 2px;
+}
+figure {
+  position: relative;
+  margin: 0;
+  width: 132px;
+}
+.shot {
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 84px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+  /* a checker, so pictures with clear areas read as pictures */
+  background: repeating-conic-gradient(var(--lift) 0% 25%, var(--ground) 0% 50%) 50% / 14px 14px;
+}
+.shot.words {
+  display: block;
+  padding: 5px 7px;
+  background: var(--raised);
+  border-left: 2px solid var(--warn);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.shot.words svg {
+  float: right;
+  color: var(--warn);
+  margin: 1px 0 2px 4px;
+}
+.shot:hover {
+  border-color: var(--accent);
+}
+.shot img {
+  max-width: 100%;
+  max-height: 100%;
+  display: block;
+}
+figcaption {
+  font-size: 11px;
+  color: var(--dim);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.remove {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  width: 17px;
+  height: 17px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--lift);
+  border: 1px solid var(--line-strong);
+  color: var(--dim);
+}
+.remove:hover {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--on-accent);
+}
+
+.menu {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: calc(100% + 6px);
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--raised);
+  box-shadow: 0 -10px 34px rgba(0, 0, 0, 0.5);
+  z-index: 10;
+  animation: rise 0.14s ease-out;
+}
+.menu-title {
+  padding: 3px 9px 5px;
+  color: var(--faint);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+.item {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 4px 9px;
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.item.on {
+  background: var(--lift);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.cmd-name {
+  flex: none;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.item.on .cmd-name {
+  color: var(--bright);
+}
+.cmd-name i {
+  font-style: normal;
+  color: var(--faint);
+}
+.tick {
+  color: var(--green);
+}
+.desc {
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+</style>

@@ -1,0 +1,936 @@
+<script setup lang="ts">
+// The changes of a space as one stream of files and hunks, read side by side or stacked.
+// Any line takes a comment; the comments go to an agent's input together, as a review.
+import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
+import type { FunctionalComponent } from 'vue'
+import Icon from './Icon.vue'
+import { parsePatch, pieces, rowsOf } from '../diff'
+import type { DiffLine, FileDiff, Hunk, Row } from '../diff'
+import { attachReview, baselinesNear, leaves, state } from '../store'
+import type { DiffScope, Pane, ReviewComment } from '../store'
+
+const props = defineProps<{ pane: Pane; focused: boolean }>()
+const api = window.yagura
+
+const SCOPES: { id: DiffScope; name: string; hint: string }[] = [
+  { id: 'work', name: '未コミット', hint: 'HEAD からの変更と、新しいファイル' },
+  { id: 'last', name: '直前のコミット', hint: '最後のコミットが変えたもの' },
+  { id: 'agent', name: 'agent の変更', hint: 'この Space の agent が Edit / Write で変えたファイル（git がなくても見られる）' },
+]
+/** Files longer than this start folded, so one generated file does not bury the rest. */
+const BIG = 800
+
+const root = ref<HTMLElement>()
+const stream = ref<HTMLElement>()
+// Not made deeply reactive: a patch is replaced whole, and its lines are the keys of the maps below.
+const files = shallowRef<FileDiff[]>([])
+const info = reactive({ repo: true, root: props.pane.cwd, note: '', loaded: false, busy: false })
+const width = ref(900)
+const folded = reactive(new Set<string>())
+const unfolded = reactive(new Set<string>())
+const current = ref(0)
+const activeFile = ref('')
+
+const scope = computed(() => props.pane.scope ?? 'work')
+const comments = computed(() => (props.pane.comments ??= []))
+const split = computed(() => props.pane.split ?? width.value >= 880)
+const showList = computed(() => width.value >= 640 && files.value.length > 1)
+
+// ── loading ─────────────────────────────────────────────────
+
+// Rows and changed spans are worked out once per patch, not on every render.
+const rowsByHunk = new WeakMap<Hunk, { split: Row[]; stacked: Row[] }>()
+const markByLine = new WeakMap<DiffLine, [number, number]>()
+let lastPatch: string | null = null
+let cost = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+let nudge: ReturnType<typeof setTimeout> | undefined
+/** Asked to look again while a look was under way. */
+let again = false
+/** Until the pane has looked once: only then does it choose what to show by itself. */
+let fresh = true
+
+function take(patch: string) {
+  const parsed = parsePatch(patch)
+  for (const f of parsed) {
+    for (const hunk of f.hunks) {
+      const paired = rowsOf(hunk)
+      for (const r of paired) {
+        if (!r.mark || !r.left || !r.right) continue
+        markByLine.set(r.left, [r.mark.from, r.mark.leftTo])
+        markByLine.set(r.right, [r.mark.from, r.mark.rightTo])
+      }
+      const stacked = hunk.lines.map((l) => ({ left: l.type === 'add' ? null : l, right: l.type === 'del' ? null : l }))
+      rowsByHunk.set(hunk, { split: paired, stacked })
+    }
+  }
+  files.value = parsed
+  current.value = Math.min(current.value, Math.max(0, hunkCount.value - 1))
+}
+
+async function load() {
+  if (info.busy) return void (again = true)
+  info.busy = true
+  const asked = scope.value
+  const started = performance.now()
+  try {
+    const r = asked === 'agent' ? await api.diffFiles(props.pane.cwd, baselinesNear(props.pane.id)) : await api.diffGit(props.pane.cwd, asked)
+    if (asked !== scope.value) return
+    // A folder without git has nothing to show here, but what agents edited can still be compared.
+    if (asked === 'work' && !r.repo && fresh) {
+      fresh = false
+      info.repo = false
+      props.pane.scope = 'agent'
+      return
+    }
+    fresh = false
+    if (asked !== 'agent') {
+      info.repo = r.repo
+      info.root = r.root
+    }
+    info.note = r.note
+    if (r.patch !== lastPatch) {
+      lastPatch = r.patch
+      take(r.patch)
+    }
+    info.loaded = true
+  } finally {
+    cost = performance.now() - started
+    info.busy = false
+    if (again) {
+      again = false
+      void load()
+    }
+  }
+}
+
+const visible = computed(() => {
+  const s = state.spaces[state.active]
+  const t = s?.tabs[s.active]
+  return !!t && leaves(t.layout).includes(props.pane.id) && (!t.zoom || t.focus === props.pane.id)
+})
+
+/** Looks again every few seconds while shown; slower when the repository is slow to answer. */
+function watchFiles() {
+  clearTimeout(timer)
+  timer = setTimeout(
+    async () => {
+      if (visible.value && document.visibilityState === 'visible' && !draft.value) await load()
+      watchFiles()
+    },
+    Math.max(2500, cost * 12),
+  )
+}
+
+watch(scope, () => {
+  lastPatch = null
+  files.value = []
+  info.loaded = false
+  info.note = ''
+  current.value = 0
+  void load()
+})
+watch(visible, (v) => v && void load())
+watch(
+  () => state.fileTick,
+  () => {
+    clearTimeout(nudge)
+    nudge = setTimeout(() => visible.value && !draft.value && void load(), 250)
+  },
+)
+
+let sizes: ResizeObserver | undefined
+onMounted(() => {
+  sizes = new ResizeObserver(([e]) => (width.value = e.contentRect.width))
+  if (root.value) sizes.observe(root.value)
+  void load()
+  watchFiles()
+})
+onUnmounted(() => {
+  sizes?.disconnect()
+  clearTimeout(timer)
+  clearTimeout(nudge)
+})
+
+// ── the stream ──────────────────────────────────────────────
+
+const totals = computed(() => files.value.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 }))
+const hunkStart = computed(() => {
+  let n = 0
+  return files.value.map((f) => {
+    const at = n
+    n += f.hunks.length
+    return at
+  })
+})
+const hunkCount = computed(() => files.value.reduce((n, f) => n + f.hunks.length, 0))
+
+const sizeOf = (f: FileDiff) => f.hunks.reduce((n, x) => n + x.lines.length, 0)
+const isOpen = (f: FileDiff) => !folded.has(f.path) && (sizeOf(f) <= BIG || unfolded.has(f.path))
+function toggle(f: FileDiff) {
+  if (isOpen(f)) {
+    folded.add(f.path)
+    unfolded.delete(f.path)
+  } else {
+    folded.delete(f.path)
+    unfolded.add(f.path)
+  }
+}
+
+const rows = (hunk: Hunk): Row[] => rowsByHunk.get(hunk)?.[split.value ? 'split' : 'stacked'] ?? []
+const STATUS = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R' }
+const nameOf = (p: string) => p.slice(p.lastIndexOf('/') + 1)
+const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/') + 1)
+
+/** The text of a line, with the part that differs from its counterpart marked. */
+const Code: FunctionalComponent<{ line: DiffLine }> = ({ line }) => {
+  const m = markByLine.get(line)
+  if (!m) return h('span', { class: 'code' }, line.text)
+  const [before, changed, after] = pieces(line.text, m[0], m[1])
+  return h('span', { class: 'code' }, [before, h('mark', changed), after])
+}
+Code.props = ['line']
+
+function absOf(f: FileDiff): string | null {
+  if (scope.value !== 'agent') return `${info.root}/${f.path}`
+  return baselinesNear(props.pane.id).find((b) => b.path === `${props.pane.cwd}/${f.path}` || b.path === `/${f.path}`)?.path ?? null
+}
+
+function showFile(path: string) {
+  const f = files.value.find((x) => x.path === path)
+  if (!f) return
+  activeFile.value = path
+  stream.value?.querySelector<HTMLElement>(`[data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'start' })
+}
+
+/** Goes to another hunk, unfolding its file when it is folded. */
+async function step(by: number) {
+  if (!hunkCount.value) return
+  current.value = Math.min(hunkCount.value - 1, Math.max(0, current.value + by))
+  const fi = hunkStart.value.findLastIndex((at) => at <= current.value)
+  const f = files.value[fi]
+  if (f && !isOpen(f)) toggle(f)
+  await nextTick()
+  stream.value?.querySelector<HTMLElement>(`[data-h="${current.value}"]`)?.scrollIntoView({ block: 'start' })
+}
+
+function stepFile(by: number) {
+  const at = files.value.findIndex((f) => f.path === activeFile.value)
+  const next = files.value[Math.min(files.value.length - 1, Math.max(0, (at < 0 ? 0 : at) + by))]
+  if (!next) return
+  current.value = hunkStart.value[files.value.indexOf(next)] ?? 0
+  showFile(next.path)
+}
+
+let frame = 0
+function onScroll() {
+  cancelAnimationFrame(frame)
+  frame = requestAnimationFrame(() => {
+    const el = stream.value
+    if (!el) return
+    let found = ''
+    for (const s of el.querySelectorAll<HTMLElement>('section.file')) {
+      if (s.offsetTop > el.scrollTop + 6) break
+      found = s.dataset.file ?? ''
+    }
+    activeFile.value = found || files.value[0]?.path || ''
+  })
+}
+
+// ── comments ────────────────────────────────────────────────
+
+const draft = ref<{ key: string; file: string; side: 'old' | 'new'; line: number; code: string; text: string; id: number | null } | null>(null)
+const draftInput = ref<HTMLTextAreaElement[]>([])
+
+const sideOf = (l: DiffLine) => (l.type === 'del' ? 'old' : 'new') as 'old' | 'new'
+const numberOf = (l: DiffLine) => (l.type === 'del' ? l.old : l.new) ?? 0
+const keyOf = (file: string, l: DiffLine) => `${file}|${sideOf(l)}|${numberOf(l)}`
+/** The lines of a row that can carry comments: one for a stacked or unchanged row, two for a changed pair. */
+const keysOf = (file: string, r: Row) => [...new Set([r.left, r.right].filter((l): l is DiffLine => !!l).map((l) => keyOf(file, l)))]
+
+const byLine = computed(() => {
+  const map = new Map<string, ReviewComment[]>()
+  for (const c of comments.value) {
+    const k = `${c.file}|${c.side}|${c.line}`
+    map.set(k, [...(map.get(k) ?? []), c])
+  }
+  return map
+})
+/** Comments whose line the diff no longer has (the file changed since they were written). */
+const adrift = computed(() => {
+  const here = new Set<string>()
+  for (const f of files.value) for (const x of f.hunks) for (const l of x.lines) here.add(keyOf(f.path, l))
+  return comments.value.filter((c) => !here.has(`${c.file}|${c.side}|${c.line}`))
+})
+
+async function write(file: string, l: DiffLine, existing?: ReviewComment) {
+  draft.value = { key: keyOf(file, l), file, side: sideOf(l), line: numberOf(l), code: l.text, text: existing?.text ?? '', id: existing?.id ?? null }
+  await nextTick()
+  draftInput.value[0]?.focus()
+}
+async function rewrite(c: ReviewComment) {
+  draft.value = { key: `${c.file}|${c.side}|${c.line}`, file: c.file, side: c.side, line: c.line, code: c.code, text: c.text, id: c.id }
+  await nextTick()
+  draftInput.value[0]?.focus()
+}
+function keep() {
+  const d = draft.value
+  if (!d) return
+  const text = d.text.trim()
+  const list = comments.value
+  const at = list.findIndex((c) => c.id === d.id)
+  if (!text) {
+    if (at >= 0) list.splice(at, 1)
+  } else if (at >= 0) list[at].text = text
+  else list.push({ id: state.seq++, file: d.file, side: d.side, line: d.line, code: d.code, text })
+  draft.value = null
+  root.value?.focus()
+}
+function drop(c: ReviewComment) {
+  const at = comments.value.indexOf(c)
+  if (at >= 0) comments.value.splice(at, 1)
+}
+function onDraftKey(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault()
+    keep()
+  } else if (e.key === 'Escape') {
+    e.preventDefault()
+    draft.value = null
+    root.value?.focus()
+  }
+}
+function send() {
+  if (!comments.value.length) return
+  // In the order of the diff, whatever order they were written in.
+  const order = new Map(files.value.map((f, i) => [f.path, i]))
+  const sorted = [...comments.value].sort((a, b) => (order.get(a.file) ?? 1e9) - (order.get(b.file) ?? 1e9) || a.line - b.line)
+  attachReview(props.pane.id, sorted)
+  props.pane.comments = []
+}
+
+// ── keys ────────────────────────────────────────────────────
+
+function onKey(e: KeyboardEvent) {
+  if ((e.target as HTMLElement).tagName === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) {
+    if (e.key === 'Enter' && e.metaKey) send()
+    return
+  }
+  const act: Record<string, () => void> = {
+    j: () => void step(1),
+    n: () => void step(1),
+    k: () => void step(-1),
+    p: () => void step(-1),
+    ']': () => stepFile(1),
+    '[': () => stepFile(-1),
+    s: () => (props.pane.split = !split.value),
+    r: () => void load(),
+    c: () => {
+      const fi = hunkStart.value.findLastIndex((at) => at <= current.value)
+      const f = files.value[fi]
+      const hunk = f?.hunks[current.value - hunkStart.value[fi]]
+      const line = hunk?.lines.find((l) => l.type !== 'ctx') ?? hunk?.lines[0]
+      if (f && line) void write(f.path, line)
+    },
+  }
+  const run = act[e.key]
+  if (!run) return
+  e.preventDefault()
+  run()
+}
+
+watch(
+  () => [props.focused, state.overlay] as const,
+  ([focused, overlay]) => focused && !overlay && !draft.value && nextTick(() => root.value?.focus()),
+  { immediate: true, flush: 'post' },
+)
+</script>
+
+<template>
+  <div ref="root" class="diff" tabindex="-1" @keydown="onKey">
+    <div class="bar">
+      <div class="scopes">
+        <button v-for="s in SCOPES" :key="s.id" class="scope" :class="{ on: scope === s.id }" :title="s.hint" @click="pane.scope = s.id">{{ s.name }}</button>
+      </div>
+      <span class="grow" />
+      <span v-if="files.length" class="totals">
+        {{ files.length }} ファイル <b class="add">+{{ totals.add }}</b> <b class="del">−{{ totals.del }}</b>
+      </span>
+      <button class="btn ghost small" :title="split ? '重ねて表示 (s)' : '左右に並べて表示 (s)'" @click="pane.split = !split">
+        <Icon :name="split ? 'splitCol' : 'splitRow'" :size="12" /> {{ split ? '重ねる' : '並べる' }}
+      </button>
+      <button class="btn ghost small icon" title="読み直す (r)" @click="load()"><i v-if="info.busy" class="spinner" /><Icon v-else name="reload" :size="12" /></button>
+    </div>
+    <p v-if="info.note" class="about">{{ info.note }}</p>
+
+    <div class="cols">
+      <nav v-if="showList" class="list">
+        <button v-for="f in files" :key="f.path" class="entry" :class="{ on: f.path === activeFile }" :title="f.path" @click="showFile(f.path)">
+          <span class="status" :class="f.status">{{ STATUS[f.status] }}</span>
+          <span class="path"
+            ><span class="name">{{ nameOf(f.path) }}</span
+            ><span class="dir">{{ dirOf(f.path) }}</span></span
+          >
+          <span class="count"><b v-if="f.add" class="add">+{{ f.add }}</b><b v-if="f.del" class="del">−{{ f.del }}</b></span>
+        </button>
+      </nav>
+
+      <div ref="stream" class="stream selectable" @scroll.passive="onScroll">
+        <div v-if="!info.loaded" class="blank"><i class="spinner" /> 差分を読んでいます…</div>
+        <div v-else-if="scope !== 'agent' && !info.repo" class="blank">
+          <p>ここは git リポジトリではありません</p>
+          <p class="hint">agent が編集したファイルなら、編集前との差分を見られます</p>
+          <button class="btn primary" @click="pane.scope = 'agent'">agent の変更を見る</button>
+        </div>
+        <div v-else-if="!files.length" class="blank">
+          <template v-if="scope === 'agent'">
+            <p>この Space の agent は、まだファイルを編集していません</p>
+            <p class="hint">Edit / Write での編集が対象です。Bash で書き換えたものは{{ info.repo ? '「未コミット」で見られます' : '拾えません（git があれば「未コミット」で見られます）' }}</p>
+          </template>
+          <p v-else>{{ scope === 'work' ? '変更はありません' : (info.note || '表示するものがありません') }}</p>
+        </div>
+
+        <div v-if="adrift.length" class="adrift">
+          <p>行が差分からなくなったコメント</p>
+          <div v-for="c in adrift" :key="c.id" class="note">
+            <span class="where">{{ c.file }}:{{ c.line }}</span>
+            <span class="text">{{ c.text }}</span>
+            <button class="btn ghost small" @click="drop(c)">消す</button>
+          </div>
+        </div>
+
+        <section v-for="(f, fi) in files" :key="f.path" class="file" :data-file="f.path">
+          <header @click="toggle(f)">
+            <Icon name="chevron" :size="12" class="fold" :class="{ shut: !isOpen(f) }" />
+            <span class="status" :class="f.status">{{ STATUS[f.status] }}</span>
+            <span class="path"
+              ><template v-if="f.oldPath">{{ f.oldPath }} → </template><span class="dir">{{ dirOf(f.path) }}</span><span class="name">{{ nameOf(f.path) }}</span></span
+            >
+            <span v-if="f.add || f.del" class="count"><b class="add">+{{ f.add }}</b> <b class="del">−{{ f.del }}</b></span>
+            <span class="grow" />
+            <button v-if="absOf(f) && f.status !== 'deleted'" class="btn ghost small icon" title="ファイルを開く" @click.stop="api.openPath(absOf(f)!)"><Icon name="external" :size="11" /></button>
+          </header>
+
+          <template v-if="isOpen(f)">
+            <p v-if="f.binary" class="plain">バイナリ、または大きすぎるファイル（中身は表示しません）</p>
+            <p v-else-if="!f.hunks.length" class="plain">{{ f.status === 'renamed' ? '名前だけの変更' : '中身の変更はありません（権限や空ファイル）' }}</p>
+            <div v-for="(x, xi) in f.hunks" :key="xi" class="hunk" :class="{ on: hunkStart[fi] + xi === current }" :data-h="hunkStart[fi] + xi" @mousedown="current = hunkStart[fi] + xi">
+              <div class="range">
+                <span>{{ x.range }}</span><span class="context">{{ x.context }}</span>
+              </div>
+              <template v-for="(r, ri) in rows(x)" :key="ri">
+                <div v-if="split" class="row two">
+                  <template v-if="r.left">
+                    <span class="no" :class="r.left.type">{{ r.left.old }}</span>
+                    <div class="cell" :class="r.left.type">
+                      <button class="plus" title="この行にコメント" @click="write(f.path, r.left)">+</button><Code :line="r.left" />
+                    </div>
+                  </template>
+                  <template v-else><span class="no none" /><div class="cell none" /></template>
+                  <template v-if="r.right">
+                    <span class="no" :class="r.right.type">{{ r.right.new }}</span>
+                    <div class="cell" :class="r.right.type">
+                      <button class="plus" title="この行にコメント" @click="write(f.path, r.right)">+</button><Code :line="r.right" />
+                    </div>
+                  </template>
+                  <template v-else><span class="no none" /><div class="cell none" /></template>
+                </div>
+                <div v-else class="row one">
+                  <span class="no" :class="(r.right ?? r.left)!.type">{{ r.left?.old }}</span>
+                  <span class="no" :class="(r.right ?? r.left)!.type">{{ r.right?.new }}</span>
+                  <div class="cell signed" :class="(r.right ?? r.left)!.type">
+                    <button class="plus" title="この行にコメント" @click="write(f.path, (r.right ?? r.left)!)">+</button><Code :line="(r.right ?? r.left)!" />
+                  </div>
+                </div>
+
+                <template v-for="k in keysOf(f.path, r)" :key="k">
+                  <template v-for="c in byLine.get(k)" :key="c.id">
+                    <div v-if="draft?.id !== c.id" class="note" @click="rewrite(c)">
+                      <span class="where">{{ c.side === 'old' ? '削除行' : '行' }} {{ c.line }}</span>
+                      <span class="text">{{ c.text }}</span>
+                      <button class="btn ghost small" @click.stop="drop(c)">消す</button>
+                    </div>
+                  </template>
+                  <div v-if="draft?.key === k" class="note writing">
+                    <textarea ref="draftInput" v-model="draft.text" rows="2" placeholder="この行へのコメント（agent への指摘）" spellcheck="false" @keydown.stop="onDraftKey" />
+                    <div class="acts">
+                      <span class="hint"><kbd>Enter</kbd> 残す　<kbd>⇧Enter</kbd> 改行　<kbd>Esc</kbd> やめる</span>
+                      <button class="btn small primary" @click="keep">コメントを残す</button>
+                    </div>
+                  </div>
+                </template>
+              </template>
+            </div>
+          </template>
+          <button v-else-if="sizeOf(f) > BIG && !folded.has(f.path)" class="plain open" @click="toggle(f)">大きな差分（{{ sizeOf(f) }} 行）— 開く</button>
+        </section>
+      </div>
+    </div>
+
+    <div v-if="comments.length" class="review">
+      <span>コメント {{ comments.length }} 件</span>
+      <span class="grow" />
+      <button class="btn ghost small" @click="pane.comments = []">すべて消す</button>
+      <button class="btn small primary" title="agent の入力欄に添付する (⌘Enter)" @click="send"><Icon name="send" :size="12" /> agent に渡す</button>
+    </div>
+    <div v-else-if="files.length" class="keys"><kbd>j</kbd><kbd>k</kbd> hunk　<kbd>[</kbd><kbd>]</kbd> ファイル　<kbd>c</kbd> コメント　<kbd>s</kbd> 並べ方　<kbd>r</kbd> 読み直す</div>
+  </div>
+</template>
+
+<style scoped>
+.diff {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+  background: var(--ground);
+}
+.grow {
+  flex: 1;
+}
+.add {
+  color: var(--green);
+}
+.del {
+  color: var(--red);
+}
+b {
+  font-weight: 500;
+}
+
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  min-width: 0;
+}
+.scopes {
+  display: flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.scope {
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--dim);
+  border-right: 1px solid var(--line-strong);
+}
+.scope:last-child {
+  border-right: 0;
+}
+.scope:hover {
+  color: var(--bright);
+}
+.scope.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+.totals {
+  font-size: 11.5px;
+  color: var(--dim);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.about {
+  flex: none;
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 11.5px;
+  color: var(--dim);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cols {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.list {
+  flex: none;
+  width: 212px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  padding: 4px 0;
+}
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 3px 10px;
+  font-size: 12px;
+  text-align: left;
+  border-left: 2px solid transparent;
+}
+.entry:hover {
+  background: var(--raised);
+}
+.entry.on {
+  background: var(--raised);
+  border-left-color: var(--accent);
+}
+.entry .path {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.entry .name {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.entry .dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--faint);
+  font-size: 11px;
+}
+.count {
+  flex: none;
+  display: flex;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.status {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: var(--radius);
+  color: var(--on-accent);
+  background: var(--warn);
+}
+.status.added {
+  background: var(--green);
+}
+.status.deleted {
+  background: var(--red);
+}
+.status.renamed {
+  background: var(--blue);
+}
+
+.stream {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.blank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 56px 20px;
+  color: var(--dim);
+  font-family: var(--ui);
+  text-align: center;
+  user-select: none;
+}
+.blank p {
+  margin: 0;
+}
+.blank .hint {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.file {
+  border-bottom: 1px solid var(--line);
+}
+.file > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 10px;
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.fold {
+  flex: none;
+  color: var(--dim);
+  transition: transform 0.12s;
+}
+.fold.shut {
+  transform: rotate(-90deg);
+}
+.file > header .path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file > header .dir {
+  color: var(--dim);
+}
+.file > header .name {
+  color: var(--bright);
+  font-weight: 700;
+}
+.plain {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--faint);
+  font-family: var(--ui);
+  text-align: left;
+  user-select: none;
+}
+.plain.open:hover {
+  color: var(--accent);
+}
+
+.hunk {
+  scroll-margin-top: 30px;
+  border-left: 2px solid transparent;
+}
+.hunk.on {
+  border-left-color: var(--accent);
+}
+.range {
+  display: flex;
+  gap: 12px;
+  padding: 2px 12px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--ground));
+  color: var(--dim);
+  font-size: 11px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  user-select: none;
+}
+.file > header + .hunk .range {
+  border-top: 0;
+}
+.range .context {
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row {
+  display: grid;
+}
+.row.two {
+  grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+}
+.row.one {
+  grid-template-columns: 44px 44px minmax(0, 1fr);
+}
+.no {
+  padding: 0 7px 0 0;
+  text-align: right;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.7;
+  user-select: none;
+  background: var(--ink);
+}
+.no.add {
+  background: color-mix(in srgb, var(--green) 14%, var(--ink));
+  color: var(--dim);
+}
+.no.del {
+  background: color-mix(in srgb, var(--red) 14%, var(--ink));
+  color: var(--dim);
+}
+.cell {
+  position: relative;
+  min-width: 0;
+  min-height: 1.55em;
+  padding: 0 10px 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.row.two .cell:nth-child(2) {
+  border-right: 1px solid var(--line);
+}
+.cell.signed {
+  padding-left: 22px;
+}
+.cell.signed.add::before,
+.cell.signed.del::before {
+  position: absolute;
+  left: 8px;
+  color: var(--dim);
+  user-select: none;
+}
+.cell.signed.add::before {
+  content: '+';
+}
+.cell.signed.del::before {
+  content: '−';
+}
+.cell.add {
+  background: var(--add-bg);
+}
+.cell.del {
+  background: var(--del-bg);
+}
+.cell.none,
+.no.none {
+  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 255, 255, 0.022) 5px 6px), var(--ink);
+}
+.cell :deep(mark) {
+  color: inherit;
+  border-radius: 1px;
+}
+.cell.add :deep(mark) {
+  background: color-mix(in srgb, var(--green) 34%, transparent);
+}
+.cell.del :deep(mark) {
+  background: color-mix(in srgb, var(--red) 34%, transparent);
+}
+.plus {
+  position: absolute;
+  left: -9px;
+  top: 1px;
+  z-index: 1;
+  width: 17px;
+  height: 17px;
+  display: none;
+  place-items: center;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1;
+  user-select: none;
+}
+.cell:hover > .plus {
+  display: grid;
+}
+
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 4px 10px 6px 44px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--raised);
+  font-family: var(--ui);
+  font-size: 12.5px;
+  white-space: normal;
+  cursor: text;
+}
+.note .where {
+  flex: none;
+  color: var(--warn);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.8;
+  user-select: none;
+}
+.note .text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.note.writing {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  border-left-color: var(--accent);
+}
+.note textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--ink);
+  outline: none;
+  line-height: 1.5;
+}
+.note textarea:focus {
+  border-color: var(--accent);
+}
+.acts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  user-select: none;
+}
+.acts .hint {
+  color: var(--faint);
+  font-size: 11px;
+}
+.adrift {
+  padding: 8px 0 4px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--ui);
+}
+.adrift p {
+  margin: 0 12px 2px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.adrift .note {
+  margin-left: 12px;
+}
+
+.review,
+.keys {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.review {
+  background: color-mix(in srgb, var(--warn) 9%, var(--ground));
+  color: var(--warn);
+  font-weight: 700;
+}
+.keys {
+  display: block;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+</style>

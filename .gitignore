@@ -1,0 +1,6 @@
+tui/target/
+node_modules/
+app/out/
+dist/
+.DS_Store
+*.log

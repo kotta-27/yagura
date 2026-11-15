@@ -1,0 +1,741 @@
+// yagura bridge: runs Claude Agent SDK sessions and speaks JSON lines.
+// stdin  ← commands from the TUI
+// stdout → events to the TUI
+import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  HookCallbackMatcher,
+  HookEvent,
+  PermissionMode,
+  PermissionResult,
+  PermissionUpdate,
+  Query,
+  SDKMessage,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { chromium } from "playwright-core";
+import type { Browser, BrowserContext, CDPSession, Page } from "playwright-core";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { z } from "zod";
+
+type Cmd =
+  | { cmd: "spawn"; id: string; cwd: string; prompt?: string; images?: string[]; mode?: PermissionMode; model?: string; resume?: string; preview?: boolean; baseline?: string }
+  | { cmd: "send"; id: string; text: string; images?: string[] }
+  | { cmd: "permission"; id: string; reqId: string; allow: boolean; always?: boolean; message?: string }
+  | { cmd: "interrupt"; id: string }
+  | { cmd: "mode"; id: string; mode: PermissionMode }
+  | { cmd: "model"; id: string; model: string | null }
+  | { cmd: "usage"; id?: string }
+  | { cmd: "summarize"; id: string; text: string; images?: string[]; plan?: string; context?: string; turn?: number }
+  | { cmd: "web_open"; id: string; url: string; width: number; height: number; scale: number }
+  | { cmd: "web_resize"; id: string; width: number; height: number }
+  | { cmd: "web_nav"; id: string; url?: string; action?: "reload" | "back" | "forward" }
+  | { cmd: "web_mouse"; id: string; kind: "click" | "down" | "up" | "move" | "wheel"; x: number; y: number; dy?: number }
+  | { cmd: "web_key"; id: string; key?: string; text?: string }
+  | { cmd: "web_close"; id: string }
+  | { cmd: "web_select"; id: string; rect: Rect | null }
+  | { cmd: "web_capture"; id: string; rect: Rect }
+  | { cmd: "close"; id: string };
+
+type ImageRef = { path: string; mediaType: string };
+type Rect = { x: number; y: number; w: number; h: number };
+
+const IMAGE_DIR = join(tmpdir(), "yagura-images");
+mkdirSync(IMAGE_DIR, { recursive: true });
+
+function emit(ev: Record<string, unknown>) {
+  process.stdout.write(JSON.stringify(ev) + "\n");
+}
+
+// Push-based async iterable so a session can take prompts over time.
+class Inbox implements AsyncIterable<SDKUserMessage> {
+  private queue: SDKUserMessage[] = [];
+  private waiting: ((r: IteratorResult<SDKUserMessage>) => void) | null = null;
+  private closed = false;
+
+  push(msg: SDKUserMessage) {
+    if (this.waiting) {
+      const w = this.waiting;
+      this.waiting = null;
+      w({ value: msg, done: false });
+    } else {
+      this.queue.push(msg);
+    }
+  }
+
+  close() {
+    this.closed = true;
+    this.waiting?.({ value: undefined, done: true });
+    this.waiting = null;
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+    return {
+      next: () => {
+        const msg = this.queue.shift();
+        if (msg) return Promise.resolve({ value: msg, done: false });
+        if (this.closed) return Promise.resolve({ value: undefined, done: true });
+        return new Promise((resolve) => (this.waiting = resolve));
+      },
+    };
+  }
+}
+
+type Pending = {
+  resolve: (r: PermissionResult) => void;
+  suggestions?: PermissionUpdate[];
+  input: Record<string, unknown>;
+};
+
+type Session = {
+  inbox: Inbox;
+  q: Query;
+  pending: Map<string, Pending>;
+};
+
+const sessions = new Map<string, Session>();
+let reqSeq = 0;
+
+const MEDIA_TYPES: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+};
+
+function userMessage(text: string, images: string[] = []): SDKUserMessage {
+  const content: Array<Record<string, unknown>> = [];
+  for (const p of images) {
+    const mediaType = MEDIA_TYPES[extname(p).toLowerCase()];
+    if (!mediaType) continue;
+    const data = readFileSync(p).toString("base64");
+    content.push({ type: "image", source: { type: "base64", media_type: mediaType, data } });
+  }
+  if (text.trim()) content.push({ type: "text", text });
+  return {
+    type: "user",
+    message: { role: "user", content } as unknown as SDKUserMessage["message"],
+    parent_tool_use_id: null,
+  } as SDKUserMessage;
+}
+
+// Decode a base64 image block to a temp file so the TUI can load it by path.
+function saveImage(block: { source?: { type?: string; media_type?: string; data?: string } }): ImageRef | null {
+  const src = block.source;
+  if (src?.type !== "base64" || !src.data) return null;
+  const mediaType = src.media_type ?? "image/png";
+  const ext = mediaType.split("/")[1] ?? "png";
+  const hash = createHash("sha1").update(src.data).digest("hex").slice(0, 16);
+  const path = join(IMAGE_DIR, `${hash}.${ext}`);
+  writeFileSync(path, Buffer.from(src.data, "base64"));
+  return { path, mediaType };
+}
+
+function toolResultParts(content: unknown): { text: string; images: ImageRef[] } {
+  if (typeof content === "string") return { text: content, images: [] };
+  const texts: string[] = [];
+  const images: ImageRef[] = [];
+  if (Array.isArray(content)) {
+    for (const b of content) {
+      if (b?.type === "text") texts.push(b.text);
+      else if (b?.type === "image") {
+        const img = saveImage(b);
+        if (img) images.push(img);
+      }
+    }
+  }
+  return { text: texts.join("\n"), images };
+}
+
+function forward(id: string, msg: SDKMessage) {
+  switch (msg.type) {
+    case "system":
+      if (msg.subtype === "init") {
+        emit({
+          ev: "init",
+          id,
+          sessionId: msg.session_id,
+          model: msg.model,
+          cwd: msg.cwd,
+          mode: msg.permissionMode,
+          apiKeySource: msg.apiKeySource,
+        });
+      } else if (msg.subtype === "local_command_output") {
+        // Output of a slash command the CLI ran itself (/usage, /context, ...).
+        emit({ ev: "text", id, text: msg.content, sub: null });
+      } else if (msg.subtype === "task_started") {
+        // A subagent (or another task a tool call started): `toolUseId` is the call it belongs to.
+        if (!msg.tool_use_id || msg.skip_transcript || msg.ambient) return;
+        emit({
+          ev: "task",
+          id,
+          taskId: msg.task_id,
+          toolUseId: msg.tool_use_id,
+          kind: msg.task_type ?? null,
+          background: !!msg.is_backgrounded,
+          at: Date.now(),
+        });
+      } else if (msg.subtype === "task_progress") {
+        emit({
+          ev: "task_progress",
+          id,
+          taskId: msg.task_id,
+          toolUseId: msg.tool_use_id ?? null,
+          tokens: msg.usage.total_tokens,
+          tools: msg.usage.tool_uses,
+          ms: msg.usage.duration_ms,
+          last: msg.last_tool_name ?? null,
+        });
+      } else if (msg.subtype === "task_updated") {
+        // Sent when a running task moves to the background, or changes state.
+        emit({ ev: "task_update", id, taskId: msg.task_id, background: msg.patch.is_backgrounded ?? null, status: msg.patch.status ?? null, at: Date.now() });
+      } else if (msg.subtype === "task_notification") {
+        // How a task ended. For one in the background this, not the tool result, carries what it found.
+        if (msg.skip_transcript || msg.ambient) return;
+        emit({
+          ev: "task_done",
+          id,
+          taskId: msg.task_id,
+          toolUseId: msg.tool_use_id ?? null,
+          status: msg.status,
+          summary: msg.summary,
+          tokens: msg.usage?.total_tokens ?? null,
+          tools: msg.usage?.tool_uses ?? null,
+          ms: msg.usage?.duration_ms ?? null,
+          at: Date.now(),
+        });
+      }
+      return;
+    case "stream_event": {
+      if (msg.parent_tool_use_id) return;
+      const e = msg.event;
+      if (e.type === "content_block_delta" && e.delta.type === "text_delta") {
+        emit({ ev: "delta", id, text: e.delta.text });
+      }
+      return;
+    }
+    case "assistant": {
+      const sub = msg.parent_tool_use_id;
+      for (const b of msg.message.content) {
+        if (b.type === "text") emit({ ev: "text", id, text: b.text, sub });
+        else if (b.type === "thinking") emit({ ev: "thinking", id, text: b.thinking, sub });
+        else if (b.type === "tool_use") emit({ ev: "tool_use", id, toolUseId: b.id, name: b.name, input: b.input, sub, at: Date.now() });
+      }
+      return;
+    }
+    case "user": {
+      const content = msg.message.content;
+      if (!Array.isArray(content)) return;
+      for (const b of content) {
+        if (b.type !== "tool_result") continue;
+        const { text, images } = toolResultParts(b.content);
+        emit({ ev: "tool_result", id, toolUseId: b.tool_use_id, text, images, isError: !!b.is_error, sub: msg.parent_tool_use_id, at: Date.now() });
+      }
+      return;
+    }
+    case "rate_limit_event": {
+      // Subscription usage windows (5h / weekly); account-wide, not per session.
+      const r = msg.rate_limit_info;
+      emit({ ev: "rate_limit", id, status: r.status, kind: r.rateLimitType, utilization: r.utilization, resetsAt: r.resetsAt });
+      return;
+    }
+    case "result":
+      emit({
+        ev: "result",
+        id,
+        ok: msg.subtype === "success" && !msg.is_error,
+        cost: msg.total_cost_usd,
+        turns: msg.num_turns,
+        durationMs: msg.duration_ms,
+      });
+      return;
+  }
+}
+
+// Lets an agent show a page in the web pane beside it. Only hosts that act on the
+// "preview" event ask for it, so the tool never claims what did not happen.
+function previewServer(id: string) {
+  return createSdkMcpServer({
+    name: "yagura",
+    version: "1.0.0",
+    tools: [
+      tool(
+        "preview",
+        "Shows a page in yagura's web pane beside this conversation, which the user calls the preview (プレビュー). " +
+          "Use it whenever the user asks to open or show something in the preview, instead of an external browser. " +
+          "Takes a URL such as http://localhost:3000, a page published on claude.ai (https://claude.ai/artifact/… — a design canvas, a document), " +
+          "or the absolute path of a local HTML file. " +
+          "`width` is optional: the viewport width in CSS px the page is laid out for, whatever the pane's own size " +
+          "(390 for a phone, 768 for a tablet, 1280 or 1440 for a desktop). Omit it to keep the size the pane has.",
+        { url: z.string(), width: z.number().int().min(240).max(3840).optional() },
+        async ({ url, width }) => {
+          emit({ ev: "preview", id, url, width: width ?? null });
+          return { content: [{ type: "text", text: `Shown in the web pane${width ? ` at ${width}px wide` : ""}: ${url}` }] };
+        },
+      ),
+    ],
+  });
+}
+
+// Keeps each file as it was before the session first edits it, so a host can show what
+// the agent changed even outside a git repository. `dir` is where the copies go.
+function baselineHooks(id: string, dir: string): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  const seen = new Set<string>();
+  mkdirSync(dir, { recursive: true });
+  return {
+    PreToolUse: [
+      {
+        matcher: "Edit|Write|MultiEdit|NotebookEdit",
+        hooks: [
+          async (input) => {
+            const args = ((input as { tool_input?: unknown }).tool_input ?? {}) as Record<string, unknown>;
+            const path = String(args.file_path ?? args.notebook_path ?? "");
+            if (path && !seen.has(path)) {
+              seen.add(path);
+              let snapshot: string | null = null;
+              try {
+                if (statSync(path).isFile()) {
+                  snapshot = join(dir, `${seen.size}${extname(path)}`);
+                  copyFileSync(path, snapshot);
+                }
+              } catch {
+                // Not there yet: the session is about to create it.
+              }
+              emit({ ev: "baseline", id, path, snapshot });
+            }
+            return {};
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function spawn(c: Extract<Cmd, { cmd: "spawn" }>) {
+  const inbox = new Inbox();
+  const pending = new Map<string, Pending>();
+  const q = query({
+    prompt: inbox,
+    options: {
+      cwd: c.cwd,
+      model: c.model ?? process.env.YAGURA_MODEL,
+      resume: c.resume,
+      permissionMode: c.mode ?? "default",
+      includePartialMessages: true,
+      systemPrompt: { type: "preset", preset: "claude_code" },
+      // Questions come back as plain text; the TUI has no picker for them yet.
+      disallowedTools: ["AskUserQuestion"],
+      ...(c.preview ? { mcpServers: { yagura: previewServer(c.id) }, allowedTools: ["mcp__yagura__preview"] } : {}),
+      ...(c.baseline ? { hooks: baselineHooks(c.id, c.baseline) } : {}),
+      canUseTool: (toolName, input, opts) =>
+        new Promise<PermissionResult>((resolve) => {
+          const reqId = `p${++reqSeq}`;
+          pending.set(reqId, { resolve, suggestions: opts.suggestions, input });
+          opts.signal.addEventListener("abort", () => {
+            pending.delete(reqId);
+            emit({ ev: "permission_cancel", id: c.id, reqId });
+          });
+          // `toolUseId` names the call being asked about, so a host can tell which subagent made it.
+          emit({ ev: "permission", id: c.id, reqId, tool: toolName, input, reason: opts.decisionReason ?? null, toolUseId: opts.toolUseID ?? null, fromSub: !!opts.agentID });
+        }),
+    },
+  });
+  sessions.set(c.id, { inbox, q, pending });
+  // A pane opens its session before anything is typed, so it is ready by the first message.
+  q.initializationResult()
+    .then((r) => emit({ ev: "session_ready", id: c.id, models: r.models, commands: r.commands }))
+    .catch((err) => emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) }));
+  if (c.prompt) {
+    inbox.push(userMessage(c.prompt, c.images));
+    emit({ ev: "status", id: c.id, state: "running" });
+  }
+
+  (async () => {
+    try {
+      let described = false;
+      for await (const msg of q) {
+        forward(c.id, msg);
+        // Once the session is up, tell the TUI which slash commands and models it can offer.
+        if (!described && msg.type === "system" && msg.subtype === "init") {
+          described = true;
+          q.supportedCommands()
+            .then((list) => emit({ ev: "commands", id: c.id, list }))
+            .catch(() => {});
+          q.supportedModels()
+            .then((list) => emit({ ev: "models", id: c.id, list }))
+            .catch(() => {});
+        }
+      }
+      emit({ ev: "closed", id: c.id });
+    } catch (err) {
+      emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      sessions.delete(c.id);
+    }
+  })();
+}
+
+// Subscription usage comes from the CLI's own /usage, which runs locally (no model call).
+// A dedicated, unsaved session asks for it now and then and on request.
+let usageInbox: Inbox | null = null;
+let usageQuery: Query | null = null;
+
+function parseUsage(text: string) {
+  const items = [];
+  for (const line of text.split("\n")) {
+    const m = line.match(/^(Current [^:]+):\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets (.+))?$/);
+    if (m) items.push({ label: m[1], pct: Number(m[2]), resets: m[3] ?? null });
+  }
+  return items;
+}
+
+function refreshUsage() {
+  if (!usageInbox) {
+    const inbox = new Inbox();
+    usageInbox = inbox;
+    usageQuery = query({
+      prompt: inbox,
+      options: { cwd: homedir(), persistSession: false },
+    });
+    (async () => {
+      let described = false;
+      for await (const msg of usageQuery!) {
+        // The same session tells every pane, before any of its own starts, what models and commands exist.
+        if (!described && msg.type === "system" && msg.subtype === "init") {
+          described = true;
+          usageQuery!.supportedModels().then((list) => emit({ ev: "models", id: "", list })).catch(() => {});
+          usageQuery!.supportedCommands().then((list) => emit({ ev: "commands", id: "", list })).catch(() => {});
+        }
+        // The CLI hands back local command output as a synthetic assistant message.
+        let text = "";
+        if (msg.type === "system" && msg.subtype === "local_command_output") text = msg.content;
+        else if (msg.type === "assistant") {
+          for (const b of msg.message.content) if (b.type === "text") text += b.text;
+        }
+        const items = parseUsage(text);
+        if (items.length) emit({ ev: "usage", items });
+      }
+    })().catch(() => {
+      usageInbox = null;
+      usageQuery = null;
+    });
+  }
+  usageInbox.push(userMessage("/usage"));
+}
+
+// What an agent is working on, in a few words, for the sidebar: the request alone is often
+// "do it" or "go on", which says nothing without the conversation before it. A small model
+// in a session of its own, with no tools and none of the user's settings, names it once per
+// request.
+const SUMMARY_MODEL = process.env.YAGURA_SUMMARY_MODEL ?? "claude-haiku-5-5";
+const SUMMARY_PROMPT =
+  "You label the task a coding agent is working on right now, for a sidebar. Reply with the label only: " +
+  "one short noun phrase in the language of the request (Japanese: about 8–16 characters, no 。, e.g. コマンド集約の実装), " +
+  "naming the concrete work (the feature, file or problem), never the user's wording such as 'do it' or 'continue'.\n" +
+  "What to go by, in this order: the agent's own reply to the request, which says what it is about to do; " +
+  "then the request and any picture attached to it (a screenshot often carries the meaning of a short request); " +
+  "the earlier context only to resolve what a request refers back to (対応して, つづき, yes) — it is about earlier work, so never label that work otherwise.";
+
+async function summarize(c: Extract<Cmd, { cmd: "summarize" }>) {
+  const parts = [`Request:\n${c.text}`];
+  if (c.plan) parts.push(`The agent's reply to it (what it will do):\n${c.plan}`);
+  if (c.context) parts.push(`Earlier context (the agent's previous reply, shortened; only for what the request refers back to):\n${c.context}`);
+  let label = "";
+  try {
+    const message = userMessage(parts.join("\n\n"), c.images ?? []);
+    for await (const msg of query({
+      prompt: (async function* () {
+        yield message;
+      })(),
+      options: { model: SUMMARY_MODEL, systemPrompt: SUMMARY_PROMPT, tools: [], maxTurns: 1, persistSession: false, settingSources: [], cwd: homedir() },
+    })) {
+      if (msg.type === "assistant") for (const b of msg.message.content) if (b.type === "text") label += b.text;
+    }
+  } catch {
+    return;
+  }
+  label = label.trim().split("\n")[0].replace(/^["「『]|["」』。.]$/g, "").slice(0, 60);
+  // `turn` says which request it names, so a late answer cannot rename a newer one.
+  if (label) emit({ ev: "summary", id: c.id, text: label, turn: c.turn ?? null });
+}
+
+// ── web panes: a headless Chrome page streamed as JPEG frames ──────────────
+
+const WEB_DIR = join(tmpdir(), "yagura-web");
+mkdirSync(WEB_DIR, { recursive: true });
+
+type WebPage = { ctx: BrowserContext; page: Page; cdp: CDPSession; size: { width: number; height: number }; scale: number };
+const webs = new Map<string, WebPage>();
+let browserP: Promise<Browser> | null = null;
+
+function browser(scale: number) {
+  // System Chrome, so nothing extra has to be downloaded. The scale factor is set on the
+  // browser itself: screencast frames come at the real surface size, not the emulated one.
+  browserP ??= chromium.launch({ channel: "chrome", headless: true, args: [`--force-device-scale-factor=${scale}`] });
+  return browserP;
+}
+
+/** Milliseconds between frames taken from a page (about 30 per second). */
+const FRAME_GAP = 33;
+
+// Frames are pushed by Chrome when the page changes.
+async function startScreencast(w: WebPage) {
+  await w.cdp.send("Page.startScreencast", {
+    format: "jpeg",
+    quality: 80,
+    maxWidth: Math.round(w.size.width * w.scale),
+    maxHeight: Math.round(w.size.height * w.scale),
+    everyNthFrame: 1,
+  });
+}
+
+async function webOpen(c: Extract<Cmd, { cmd: "web_open" }>) {
+  const b = await browser(c.scale);
+  const size = { width: Math.max(200, c.width), height: Math.max(150, c.height) };
+  const ctx = await b.newContext({ viewport: size, deviceScaleFactor: c.scale });
+  const page = await ctx.newPage();
+  const cdp = await ctx.newCDPSession(page);
+  const w: WebPage = { ctx, page, cdp, size, scale: c.scale };
+  webs.set(c.id, w);
+  // Chrome sends frames faster than is worth forwarding. The newest one is held and sent
+  // when its turn comes, so the last frame of a burst always arrives.
+  let sentAt = 0;
+  let held: string | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  const flush = () => {
+    timer = null;
+    if (held === null) return;
+    emit({ ev: "web_frame", id: c.id, data: held });
+    held = null;
+    sentAt = Date.now();
+  };
+  cdp.on("Page.screencastFrame", (f) => {
+    cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+    held = f.data;
+    const wait = FRAME_GAP - (Date.now() - sentAt);
+    if (wait <= 0) flush();
+    else timer ??= setTimeout(flush, wait);
+  });
+  const report = () => page.title().then((title) => emit({ ev: "web_url", id: c.id, url: page.url(), title })).catch(() => {});
+  page.on("framenavigated", (fr) => fr === page.mainFrame() && report());
+  page.on("load", report);
+  await startScreencast(w);
+  await page.goto(c.url).catch((err) => emit({ ev: "web_error", id: c.id, message: String(err).split("\n")[0] }));
+}
+
+// Drawn into the page itself, so it shows on top of the picture in any terminal.
+function drawSelection(r: Rect | null) {
+  const id = "__yagura_selection";
+  let box = document.getElementById(id);
+  if (!r) return box?.remove();
+  if (!box) {
+    box = document.createElement("div");
+    box.id = id;
+    Object.assign(box.style, {
+      position: "fixed",
+      zIndex: "2147483647",
+      pointerEvents: "none",
+      border: "2px dashed #f0a541",
+      background: "rgba(240, 165, 65, 0.12)",
+      borderRadius: "3px",
+    });
+    document.documentElement.appendChild(box);
+  }
+  Object.assign(box.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+}
+
+// The elements a selection is about: the outermost ones mostly inside it, or else the
+// smallest one that holds it. Runs in the page.
+function describeSelection(r: Rect) {
+  const pathOf = (el: Element): string => {
+    const parts: string[] = [];
+    for (let e: Element | null = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
+      if (e.id) {
+        parts.unshift(`#${CSS.escape(e.id)}`);
+        break;
+      }
+      let part = e.tagName.toLowerCase();
+      const cls = [...e.classList].filter((c) => !/^[_-]|[0-9a-f]{6}/.test(c)).slice(0, 2);
+      if (cls.length) part += cls.map((c) => `.${CSS.escape(c)}`).join("");
+      const siblings = e.parentElement ? [...e.parentElement.children].filter((s) => s.tagName === e!.tagName) : [];
+      if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(e) + 1})`;
+      parts.unshift(part);
+    }
+    return parts.join(" > ") || el.tagName.toLowerCase();
+  };
+  const visible = (el: Element) => {
+    const st = getComputedStyle(el);
+    return st.display !== "none" && st.visibility !== "hidden";
+  };
+  const inside = [...document.body.querySelectorAll("*")].filter((el) => {
+    if (el.id === "__yagura_selection" || !visible(el)) return false;
+    const b = el.getBoundingClientRect();
+    if (b.width < 2 || b.height < 2) return false;
+    const ix = Math.max(0, Math.min(b.right, r.x + r.w) - Math.max(b.left, r.x));
+    const iy = Math.max(0, Math.min(b.bottom, r.y + r.h) - Math.max(b.top, r.y));
+    return ix * iy >= 0.6 * b.width * b.height;
+  });
+  const set = new Set(inside);
+  let picked = inside.filter((el) => {
+    for (let p = el.parentElement; p; p = p.parentElement) if (set.has(p)) return false;
+    return true;
+  });
+  if (picked.length === 0) {
+    // Nothing lies mostly inside: name what sits at the centre, and what holds the whole area.
+    const center = document.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2);
+    let holder = center;
+    while (holder && holder !== document.body) {
+      const b = holder.getBoundingClientRect();
+      if (b.left <= r.x && b.top <= r.y && b.right >= r.x + r.w && b.bottom >= r.y + r.h) break;
+      holder = holder.parentElement;
+    }
+    picked = [center, holder].filter((e, i, a): e is Element => !!e && a.indexOf(e) === i);
+  }
+  return picked.slice(0, 8).map((el) => {
+    const b = el.getBoundingClientRect();
+    return {
+      box: { x: b.left, y: b.top, w: b.width, h: b.height },
+      selector: pathOf(el),
+      tag: el.tagName.toLowerCase(),
+      text: ((el as HTMLElement).innerText || "").replace(/\s+/g, " ").trim().slice(0, 120),
+      html: el.outerHTML.replace(/\s+/g, " ").slice(0, 400),
+    };
+  });
+}
+
+async function webHandle(c: Cmd): Promise<boolean> {
+  if (c.cmd === "web_open") {
+    await webOpen(c);
+    return true;
+  }
+  if (!c.cmd.startsWith("web_")) return false;
+  const w = webs.get(c.id ?? "");
+  if (!w) return true;
+  switch (c.cmd) {
+    case "web_resize":
+      w.size = { width: Math.max(200, c.width), height: Math.max(150, c.height) };
+      await w.page.setViewportSize(w.size);
+      await w.cdp.send("Page.stopScreencast").catch(() => {});
+      await startScreencast(w);
+      break;
+    case "web_nav":
+      if (c.url) await w.page.goto(c.url).catch((err) => emit({ ev: "web_error", id: c.id, message: String(err).split("\n")[0] }));
+      else if (c.action === "reload") await w.page.reload();
+      else if (c.action === "back") await w.page.goBack();
+      else if (c.action === "forward") await w.page.goForward();
+      break;
+    case "web_mouse":
+      if (c.kind === "click") await w.page.mouse.click(c.x, c.y);
+      else if (c.kind === "down") {
+        await w.page.mouse.move(c.x, c.y);
+        await w.page.mouse.down();
+      } else if (c.kind === "up") await w.page.mouse.up();
+      else if (c.kind === "move") await w.page.mouse.move(c.x, c.y);
+      else if (c.kind === "wheel") {
+        await w.page.mouse.move(c.x, c.y);
+        await w.page.mouse.wheel(0, c.dy ?? 0);
+      }
+      break;
+    case "web_key":
+      if (c.text) await w.page.keyboard.type(c.text);
+      else if (c.key) await w.page.keyboard.press(c.key);
+      break;
+    case "web_select":
+      await w.page.evaluate(drawSelection, c.rect).catch(() => {});
+      break;
+    case "web_capture": {
+      let r = c.rect;
+      const elements = await w.page.evaluate(describeSelection, r).catch(() => []);
+      // A click points at an element: show the whole element, not the one cell clicked.
+      const pointed = elements[0]?.box;
+      if (pointed && r.w * r.h < 40 * 40) {
+        const pad = 8;
+        const x = Math.max(0, pointed.x - pad);
+        const y = Math.max(0, pointed.y - pad);
+        r = {
+          x,
+          y,
+          w: Math.min(w.size.width, pointed.x + pointed.w + pad) - x,
+          h: Math.min(w.size.height, pointed.y + pointed.h + pad) - y,
+        };
+      }
+      await w.page.evaluate(drawSelection, null).catch(() => {});
+      const path = join(WEB_DIR, `${c.id}-pick-${Date.now()}.png`);
+      const clip = { x: Math.max(0, r.x), y: Math.max(0, r.y), width: Math.max(1, r.w), height: Math.max(1, r.h) };
+      await w.page.screenshot({ path, clip }).catch(() => {});
+      emit({ ev: "web_capture", id: c.id, path, url: w.page.url(), rect: r, viewport: w.size, elements });
+      break;
+    }
+    case "web_close":
+      webs.delete(c.id);
+      await w.ctx.close().catch(() => {});
+      break;
+  }
+  return true;
+}
+
+async function handle(c: Cmd) {
+  if (await webHandle(c)) return;
+  if (c.cmd === "spawn") return spawn(c);
+  if (c.cmd === "usage") return refreshUsage();
+  if (c.cmd === "summarize") return void summarize(c);
+  const s = sessions.get(c.id);
+  if (!s) return emit({ ev: "error", id: c.id, message: "no such session" });
+  switch (c.cmd) {
+    case "send":
+      s.inbox.push(userMessage(c.text, c.images));
+      emit({ ev: "status", id: c.id, state: "running" });
+      return;
+    case "permission": {
+      const p = s.pending.get(c.reqId);
+      if (!p) return;
+      s.pending.delete(c.reqId);
+      p.resolve(
+        c.allow
+          ? { behavior: "allow", updatedInput: p.input, updatedPermissions: c.always ? p.suggestions : undefined }
+          : { behavior: "deny", message: c.message ?? "User denied this tool call." },
+      );
+      return;
+    }
+    case "interrupt":
+      await s.q.interrupt();
+      return;
+    case "mode":
+      await s.q.setPermissionMode(c.mode);
+      emit({ ev: "mode", id: c.id, mode: c.mode });
+      return;
+    case "model":
+      await s.q.setModel(c.model ?? undefined);
+      emit({ ev: "model", id: c.id, model: c.model });
+      return;
+    case "close":
+      s.inbox.close();
+      s.q.close();
+      return;
+  }
+}
+
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let c: Cmd;
+  try {
+    c = JSON.parse(line);
+  } catch {
+    return emit({ ev: "error", id: null, message: `bad command: ${line.slice(0, 80)}` });
+  }
+  handle(c).catch((err) => emit({ ev: "error", id: c.id, message: String(err) }));
+});
+rl.on("close", () => {
+  for (const s of sessions.values()) s.q.close();
+  usageQuery?.close();
+  browserP?.then((b) => b.close()).catch(() => {});
+  process.exit(0);
+});
+emit({ ev: "ready" });
+refreshUsage();
+setInterval(refreshUsage, 3 * 60_000);

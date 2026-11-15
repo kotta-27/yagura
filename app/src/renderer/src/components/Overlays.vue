@@ -1,0 +1,469 @@
+<script setup lang="ts">
+// Dialogs over the window: what to open, a new space, settings, keys, a picture, a question.
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import Icon from './Icon.vue'
+import Toggle from './Toggle.vue'
+import Switcher from './Switcher.vue'
+import { PERMISSION_MODES } from '../agent'
+import { createSpace, place, saveConfig, space, state, tilde, untilde } from '../store'
+import { playDone } from '../sound'
+import type { PaneType } from '../store'
+
+const api = window.yagura
+/** The one <dialog>: opened as modal while there is an overlay, so the browser keeps focus in it and closes it on Esc or a click outside. */
+const dialog = ref<HTMLDialogElement>()
+const close = () => (state.overlay = null)
+/** What the dialog shows: the overlay, kept through its closing so the box does not empty while it fades. */
+const shown = ref(state.overlay)
+
+const KINDS: { key: string; type: PaneType; name: string; desc: string }[] = [
+  { key: 'a', type: 'agent', name: 'agent', desc: 'Claude と会話して作業する' },
+  { key: 's', type: 'term', name: 'ターミナル', desc: 'シェル（本物の Claude Code もここで claude）' },
+  { key: 'w', type: 'web', name: 'プレビュー', desc: 'ページを表示して、範囲を選んで指示' },
+  { key: 'd', type: 'diff', name: '変更', desc: 'コードの差分を読み、行にコメントして agent に渡す' },
+]
+const chooserTitle = computed(() => {
+  const o = state.overlay
+  if (o?.type !== 'chooser') return ''
+  return o.place === 'tab' ? '新しいタブ' : o.place === 'row' ? '右に分割' : '下に分割'
+})
+function choose(type: PaneType) {
+  const o = state.overlay
+  if (o?.type !== 'chooser') return
+  close()
+  place(type, o.place)
+}
+
+// ── new space ───────────────────────────────────────────────
+const form = reactive({ name: '', dir: '', worktree: false, error: '' })
+const nameInput = ref<HTMLInputElement>()
+const slug = computed(() => form.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''))
+
+async function pickDir() {
+  const d = await api.pickDir(untilde(form.dir))
+  if (d) form.dir = tilde(d)
+}
+async function submitSpace() {
+  const dir = untilde(form.dir.trim())
+  form.error = ''
+  if (!(await api.dirExists(dir))) return void (form.error = `フォルダがありません: ${form.dir}`)
+  if (form.worktree) {
+    if (!slug.value) return void (form.error = 'worktree には英数字の名前が必要です')
+    const r = await api.gitWorktree(dir, slug.value)
+    if (r.error) return void (form.error = r.error)
+    close()
+    return createSpace(form.name.trim(), r.path, r.branch, null)
+  }
+  close()
+  await createSpace(form.name.trim() || null, dir, null, null)
+}
+
+// ── keys ────────────────────────────────────────────────────
+const SHORTCUTS: [string, string][] = [
+  ['⌘T', '新しいタブ（種類を選ぶ）'],
+  ['⇧⌘A  ⇧⌘T', 'agent / ターミナルのタブをすぐ開く'],
+  ['⌘D  ⇧⌘D', '右 / 下に分割'],
+  ['⌘W', 'ペインを閉じる'],
+  ['⌥⌘←→↑↓', 'ペインを移動'],
+  ['⇧⌥⌘←→↑↓', 'ペインをその方向へ移す（隣と入れ替え、なければ端へ）'],
+  ['⇧⌘↩', 'ペインを最大化 / 戻す'],
+  ['⌘1–9  ⇧⌘[ ]', 'タブを選ぶ / 前後'],
+  ['⇧⌘N', '新しいスペース'],
+  ['⇧⌘P', 'プレビューを右に開く'],
+  ['⇧⌘S', 'プレビューで範囲を選んで agent に渡す'],
+  ['⇧⌘M', 'プレビューの表示サイズを切り替え（スマホ・タブレット・PC）'],
+  ['⇧⌘G', '変更（差分）を右に開く'],
+  ['⌘K', 'ペイン・スペース・操作を探して移動'],
+  ['⌘J', '対応待ち（承認待ち・完了）の agent へ'],
+  ['⌘B', 'サイドバーを畳む / 開く'],
+  ['⌘+  ⌘-  ⌘0', '文字を大きく / 小さく / 元の大きさに'],
+  ['⌘,', '設定'],
+]
+const AGENT_KEYS: [string, string][] = [
+  ['Enter  ⇧Enter', '送信 / 改行'],
+  ['/', 'コマンド（/model、/compact など）'],
+  ['y a n e', '承認 / 常に許可 / 拒否 / 理由を書いて拒否（入力が空のとき）'],
+  ['⇧Tab', '権限モードを切り替える'],
+  ['Esc', '作業を中断'],
+  ['⌘V  ドロップ', '画像を添付'],
+  ['@', 'ファイル名を補完して差し込む'],
+]
+
+function onKey(e: KeyboardEvent) {
+  const o = state.overlay
+  if (!o || e.isComposing || ['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) return
+  // An open drop-down list takes its own keys (Esc closes the list, not the dialog). Its
+  // options have the focus then, not the <select>.
+  if (document.querySelector('select:open')) return
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    return close()
+  }
+  // The switcher has its own field and reads its own keys.
+  if (o.type === 'switcher') return
+  // While a dialog is open, keys do not reach the panes behind it.
+  if (!(e.metaKey || e.ctrlKey)) e.stopPropagation()
+  const typing = (e.target as HTMLElement).tagName === 'INPUT'
+  if (o.type === 'chooser' && !typing) {
+    const kind = e.key === 'Enter' ? KINDS.find((k) => k.type === (state.config.new_tab === 'shell' ? 'term' : state.config.new_tab)) ?? KINDS[0] : KINDS.find((k) => k.key === e.key)
+    if (kind) {
+      e.preventDefault()
+      choose(kind.type)
+    }
+  } else if (o.type === 'confirm') {
+    // Handled here, not by the focused button as well.
+    if (e.key === 'y' || e.key === 'Enter') {
+      e.preventDefault()
+      close()
+      o.run()
+    } else if (e.key === 'n') {
+      e.preventDefault()
+      close()
+    }
+  } else if (o.type === 'help' || o.type === 'image') {
+    close()
+  }
+}
+
+// A dialog takes the keyboard while it is open (a page or a shell would keep it otherwise).
+watch(
+  () => state.overlay,
+  (o) => {
+    const d = dialog.value
+    if (!o) {
+      if (d?.open) d.close()
+      return
+    }
+    shown.value = o
+    if (d && !d.open) d.showModal()
+    if (o.type === 'space') {
+      Object.assign(form, { name: '', dir: tilde(space()?.cwd ?? state.home), worktree: false, error: '' })
+      nextTick(() => nameInput.value?.focus())
+    } else if (o.type !== 'switcher') {
+      nextTick(() => dialog.value?.focus())
+    }
+  },
+  { immediate: true, flush: 'post' },
+)
+/** Closed by the browser (Esc, a click outside): the overlay goes with it. */
+function onClosed() {
+  if (state.overlay) close()
+}
+/** The dialog's name, for screen readers. */
+const label = computed(() => {
+  const o = shown.value
+  if (!o) return ''
+  if (o.type === 'chooser') return chooserTitle.value
+  if (o.type === 'confirm') return o.title
+  if (o.type === 'image') return o.label
+  return { space: '新しいスペース', settings: '設定', help: 'キー', switcher: '移動' }[o.type] ?? ''
+})
+
+// Keys are heard on the window, wherever the focus happens to be.
+onMounted(() => window.addEventListener('keydown', onKey, true))
+onUnmounted(() => window.removeEventListener('keydown', onKey, true))
+
+const models = computed(() => (state.models.length ? state.models : [{ value: 'default', displayName: 'Default (recommended)' }]))
+</script>
+
+<template>
+  <!-- Always here; opened with showModal() while there is an overlay. -->
+  <dialog
+    ref="dialog"
+    :class="shown?.type === 'image' ? 'lightbox' : ['dialog', shown?.type]"
+    closedby="any"
+    tabindex="-1"
+    :aria-label="label"
+    @close="onClosed"
+  >
+    <template v-if="shown">
+      <!-- a picture, large -->
+      <figure v-if="shown.type === 'image'" @click="close">
+        <img :src="shown.src" alt="" />
+        <figcaption>{{ shown.label }}</figcaption>
+      </figure>
+
+      <template v-else>
+        <Switcher v-if="shown.type === 'switcher'" />
+        <template v-else-if="shown.type === 'chooser'">
+          <h2>{{ chooserTitle }}</h2>
+          <button v-for="k in KINDS" :key="k.key" class="kind" @click="choose(k.type)">
+            <kbd>{{ k.key }}</kbd>
+            <Icon :name="k.type" :size="16" />
+            <span class="name">{{ k.name }}</span>
+            <span class="desc">{{ k.desc }}</span>
+          </button>
+          <p class="foot"><kbd>Enter</kbd> で既定（{{ state.config.new_tab === 'shell' || state.config.new_tab === 'term' ? 'ターミナル' : state.config.new_tab }}）　<kbd>Esc</kbd> やめる</p>
+        </template>
+
+        <template v-else-if="shown.type === 'space'">
+          <h2>新しいスペース</h2>
+          <form @submit.prevent="submitSpace">
+            <label>名前<input ref="nameInput" v-model="form.name" class="field" placeholder="空ならフォルダ名" spellcheck="false" /></label>
+            <label>
+              場所
+              <span class="with-button">
+                <input v-model="form.dir" class="field" spellcheck="false" />
+                <button type="button" class="btn icon" title="フォルダを選ぶ" @click="pickDir"><Icon name="folder" :size="13" /></button>
+              </span>
+            </label>
+            <label class="check">
+              <Toggle v-model="form.worktree" />
+              git worktree を作って、そこを場所にする
+              <span v-if="form.worktree && slug" class="branch">→ yagura/{{ slug }}</span>
+            </label>
+            <p v-if="form.error" class="error">{{ form.error }}</p>
+            <div class="actions">
+              <button type="button" class="btn ghost" @click="close">やめる</button>
+              <button type="submit" class="btn primary">作成</button>
+            </div>
+          </form>
+        </template>
+
+        <template v-else-if="shown.type === 'settings'">
+          <h2>設定</h2>
+          <div class="settings">
+            <label>
+              新しいタブの既定（Enter で開くもの）
+              <select v-model="state.config.new_tab" class="field" @change="saveConfig">
+                <option value="agent">agent</option>
+                <option value="shell">ターミナル</option>
+                <option value="web">プレビュー</option>
+              </select>
+            </label>
+            <label>
+              agent のモデル
+              <select v-model="state.config.agent.model" class="field" @change="saveConfig">
+                <option v-for="m in models" :key="m.value" :value="m.value">{{ m.displayName }}</option>
+              </select>
+            </label>
+            <label>
+              agent の権限モード
+              <select v-model="state.config.agent.mode" class="field" @change="saveConfig">
+                <option v-for="m in PERMISSION_MODES" :key="m" :value="m">{{ m }}</option>
+              </select>
+            </label>
+            <label class="check"><Toggle v-model="state.showCost" /> API 換算の金額を表示する</label>
+            <label class="check"><Toggle :model-value="state.config.notify !== false" @change="(on) => ((state.config.notify = on), saveConfig())" /> ほかのアプリを使っているとき、完了と承認待ちを通知する</label>
+            <label class="check"><Toggle :model-value="state.config.sound !== false" @change="(on) => ((state.config.sound = on), saveConfig(), on && playDone(true))" /> agent の作業が終わったら音で知らせる</label>
+          </div>
+          <p class="foot">変更はすぐ保存され、新しく開く agent から効きます</p>
+          <div class="actions"><button class="btn primary" @click="close">閉じる</button></div>
+        </template>
+
+        <template v-else-if="shown.type === 'help'">
+          <h2>キー</h2>
+          <dl>
+            <template v-for="[k, d] in SHORTCUTS" :key="k"><dt><kbd>{{ k }}</kbd></dt><dd>{{ d }}</dd></template>
+          </dl>
+          <h3>agent の入力欄</h3>
+          <dl>
+            <template v-for="[k, d] in AGENT_KEYS" :key="k"><dt><kbd>{{ k }}</kbd></dt><dd>{{ d }}</dd></template>
+          </dl>
+        </template>
+
+        <template v-else-if="shown.type === 'confirm'">
+          <h2>{{ shown.title }}</h2>
+          <p class="detail">{{ shown.detail }}</p>
+          <div class="actions">
+            <button class="btn ghost" @click="close">やめる</button>
+            <button class="btn primary" @click="(shown as any).run(), close()"><kbd>y</kbd> {{ shown.yes }}</button>
+          </div>
+        </template>
+      </template>
+    </template>
+  </dialog>
+</template>
+
+<style scoped>
+/* The <dialog> in the top layer, its ::backdrop the veil over the window. Fades out as it closes. */
+dialog {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  transition:
+    opacity 0.14s,
+    display 0.14s allow-discrete,
+    overlay 0.14s allow-discrete;
+}
+dialog:not([open]) {
+  opacity: 0;
+}
+dialog::backdrop {
+  background: rgba(6, 7, 9, 0.5);
+  backdrop-filter: blur(2px);
+  transition:
+    background-color 0.14s,
+    backdrop-filter 0.14s,
+    display 0.14s allow-discrete,
+    overlay 0.14s allow-discrete;
+}
+dialog:not([open])::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+@starting-style {
+  dialog[open]::backdrop {
+    background: transparent;
+    backdrop-filter: none;
+  }
+}
+.dialog {
+  width: 460px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 60px);
+  overflow: auto;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--line-strong);
+  border-top: 2px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--raised);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6), 0 -8px 40px rgba(var(--accent-rgb), 0.08);
+  outline: none;
+  animation: rise 0.16s ease-out;
+}
+.dialog.help {
+  width: 560px;
+}
+.dialog.switcher {
+  width: 620px;
+  margin: 12vh auto auto;
+  padding: 12px 14px 10px;
+}
+h2 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--bright);
+}
+h3 {
+  margin: 14px 0 8px;
+  font-size: 11.5px;
+  color: var(--faint);
+  letter-spacing: 0.12em;
+}
+.kind {
+  display: grid;
+  grid-template-columns: 26px 22px 104px 1fr;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  color: var(--text);
+}
+.kind:hover {
+  background: var(--lift);
+  border-color: var(--accent-deep);
+}
+.kind svg {
+  color: var(--accent);
+}
+.kind .name {
+  font-weight: 700;
+  color: var(--bright);
+}
+.kind .desc {
+  color: var(--dim);
+  font-size: 12px;
+}
+.foot {
+  margin: 12px 0 0;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+form,
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.with-button {
+  display: flex;
+  gap: 6px;
+}
+.with-button .btn {
+  height: 28px;
+  width: 30px;
+}
+.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.branch {
+  font-family: var(--mono);
+  color: var(--accent);
+}
+.error {
+  margin: 0;
+  color: var(--red);
+  font-size: 12px;
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.actions kbd {
+  background: rgba(0, 0, 0, 0.18);
+  border-color: rgba(0, 0, 0, 0.25);
+  color: inherit;
+}
+.detail {
+  margin: 0;
+  color: var(--dim);
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  align-items: baseline;
+}
+dt,
+dd {
+  margin: 0;
+}
+dd {
+  color: var(--dim);
+  font-size: 12.5px;
+}
+.lightbox {
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  outline: none;
+  animation: rise 0.16s ease-out;
+}
+.lightbox figure {
+  margin: 0;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.lightbox img {
+  max-width: calc(100vw - 80px);
+  max-height: calc(100vh - 110px);
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7);
+  background: repeating-conic-gradient(var(--lift) 0% 25%, var(--ground) 0% 50%) 50% / 16px 16px;
+}
+.lightbox figcaption {
+  color: var(--dim);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+</style>

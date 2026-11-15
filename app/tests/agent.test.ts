@@ -1,0 +1,116 @@
+// How an agent pane builds its conversation from the bridge's events.
+// Run: npm test
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { applyEvent, newAgent, runningSubagents, subagentState, toolById } from '../src/renderer/src/agent.ts'
+
+function session() {
+  const a = newAgent('x', '/w', '', 'default')
+  const ev = (e: Record<string, unknown>) => applyEvent(a, { id: 'x', ...e })
+  ev({ ev: 'user', text: 'go' })
+  return { a, ev }
+}
+const result = (toolUseId: string, sub: string | null, at = 0, isError = false) => ({ ev: 'tool_result', toolUseId, text: 'r', images: [], isError, sub, at })
+
+test('subagents running at once keep their own calls', () => {
+  const { a, ev } = session()
+  ev({ ev: 'tool_use', toolUseId: 'A', name: 'Agent', input: {}, sub: null, at: 1 })
+  ev({ ev: 'tool_use', toolUseId: 'B', name: 'Agent', input: {}, sub: null, at: 1 })
+  ev({ ev: 'tool_use', toolUseId: 'a1', name: 'Grep', input: {}, sub: 'A' })
+  ev({ ev: 'tool_use', toolUseId: 'b1', name: 'Read', input: {}, sub: 'B' })
+  ev({ ev: 'text', text: 'hmm', sub: 'A' })
+  assert.equal(a.entries.length, 3)
+  assert.deepEqual(toolById(a, 'A')!.children.map((c) => c.kind), ['tool', 'assistant'])
+  assert.equal(toolById(a, 'B')!.children.length, 1)
+})
+
+test('a subagent started by a subagent sits inside it', () => {
+  const { a, ev } = session()
+  ev({ ev: 'tool_use', toolUseId: 'A', name: 'Agent', input: {}, sub: null })
+  ev({ ev: 'tool_use', toolUseId: 'A2', name: 'Task', input: {}, sub: 'A' })
+  ev({ ev: 'tool_use', toolUseId: 'x', name: 'Bash', input: {}, sub: 'A2' })
+  assert.equal(toolById(a, 'x')!.sub, 'A2')
+  assert.equal(runningSubagents(a).length, 2)
+})
+
+test('one waited for ends with its call; one in the background with its notification', () => {
+  const { a, ev } = session()
+  ev({ ev: 'tool_use', toolUseId: 'F', name: 'Agent', input: {}, sub: null, at: 1 })
+  ev({ ev: 'task', taskId: 'tf', toolUseId: 'F', background: false })
+  ev(result('F', null, 9))
+  assert.equal(subagentState(toolById(a, 'F')!), 'ok')
+
+  ev({ ev: 'tool_use', toolUseId: 'G', name: 'Agent', input: {}, sub: null, at: 1 })
+  ev({ ev: 'task', taskId: 'tg', toolUseId: 'G', background: true })
+  ev(result('G', null, 2))
+  ev({ ev: 'result', ok: true, cost: 0, turns: 1, durationMs: 1 })
+  assert.equal(subagentState(toolById(a, 'G')!), 'running')
+  ev({ ev: 'task_done', taskId: 'tg', toolUseId: 'G', status: 'completed', summary: 'found', at: 7 })
+  assert.equal(subagentState(toolById(a, 'G')!), 'ok')
+  assert.equal(toolById(a, 'G')!.task!.summary, 'found')
+})
+
+test('moved to the background while running, it runs on past its call', () => {
+  const { a, ev } = session()
+  ev({ ev: 'tool_use', toolUseId: 'D', name: 'Agent', input: {}, sub: null })
+  ev({ ev: 'task', taskId: 'td', toolUseId: 'D', background: false })
+  ev({ ev: 'task_update', taskId: 'td', background: true, status: null })
+  ev(result('D', null))
+  assert.equal(subagentState(toolById(a, 'D')!), 'running')
+  ev({ ev: 'restored' })
+  assert.equal(subagentState(toolById(a, 'D')!), 'stopped', 'アプリの終了で止まった扱い')
+})
+
+test('a failed subagent call fails it', () => {
+  const { a, ev } = session()
+  ev({ ev: 'tool_use', toolUseId: 'E', name: 'Agent', input: {}, sub: null })
+  ev({ ev: 'task', taskId: 'te', toolUseId: 'E', background: false })
+  ev(result('E', null, 0, true))
+  assert.equal(subagentState(toolById(a, 'E')!), 'err')
+})
+
+test('a message from a subagent no longer known goes to the conversation', () => {
+  const { a, ev } = session()
+  ev({ ev: 'tool_use', toolUseId: 'z', name: 'Read', input: {}, sub: 'gone' })
+  assert.equal(a.entries.at(-1)!.kind, 'tool')
+})
+
+test('a run of quiet tool calls is one block; edits and subagents stand alone', async () => {
+  const { groupEntries, groupSummary } = await import('../src/renderer/src/agent.ts')
+  const { a, ev } = session()
+  const use = (id: string, name: string, input: Record<string, unknown> = {}) => ev({ ev: 'tool_use', toolUseId: id, name, input, sub: null })
+  use('r1', 'Read', { file_path: '/w/a.ts' })
+  use('r2', 'Read', { file_path: '/w/b.ts' })
+  ev({ ev: 'thinking', text: 'hmm', sub: null })
+  use('g1', 'Grep', { pattern: 'x' })
+  use('b1', 'Bash', { command: 'ls' })
+  use('b2', 'Bash', { command: 'pwd' })
+  use('e1', 'Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' })
+  use('r3', 'Read', { file_path: '/w/c.ts' })
+  ev({ ev: 'text', text: 'done', sub: null })
+  const blocks = groupEntries(a.entries)
+  assert.deepEqual(blocks.map((b) => (b.kind === 'group' ? `group:${b.tools.length}` : b.entry.kind)), ['user', 'group:5', 'tool', 'tool', 'assistant'])
+  const g = blocks[1]
+  assert.ok(g.kind === 'group')
+  assert.equal(g.items.length, 6, '間の思考も含む')
+  assert.equal(groupSummary(g.tools), 'Read 2 files, searched for 1 pattern, ran 2 shell commands')
+  const one = (name: string, input = {}) => ({ kind: 'tool', toolUseId: name, name, input, status: 'ok', result: '', images: [], sub: null, open: false, children: [], startedAt: null, endedAt: null, task: null }) as const
+  assert.equal(groupSummary([one('Read', { file_path: '/a' }), one('Bash'), one('Bash')] as any), 'Read 1 file, ran 2 shell commands')
+  assert.equal(groupSummary([one('WebSearch'), one('WebFetch'), one('WebFetch')] as any), 'Searched the web once, fetched 2 URLs')
+})
+
+test('a new request drops the last name at once; a late name for an earlier request is ignored', async () => {
+  const { lastRequest } = await import('../src/renderer/src/agent.ts')
+  const { a, ev } = session()
+  ev({ ev: 'summary', text: 'コマンド集約実装', turn: 1 })
+  ev({ ev: 'tool_use', toolUseId: 't', name: 'TodoWrite', sub: null, input: { todos: [{ content: 'x', status: 'in_progress' }] } })
+  assert.equal(a.summary, 'コマンド集約実装')
+  ev({ ev: 'user', text: '全画面にすると開けなくなった' })
+  assert.equal(a.summary, null, 'すぐに消える')
+  assert.equal(lastRequest(a), '全画面にすると開けなくなった', 'その間は依頼文')
+  assert.deepEqual(a.todos, [])
+  ev({ ev: 'summary', text: 'コマンド集約の仕上げ', turn: 1 })
+  assert.equal(a.summary, null, '前の依頼の遅れた要約は使わない')
+  ev({ ev: 'summary', text: '全画面でサイドバーが開けない', turn: 2 })
+  assert.equal(a.summary, '全画面でサイドバーが開けない')
+})
