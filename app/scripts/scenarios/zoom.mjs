@@ -18,7 +18,7 @@ export default async ({ page, assert, shot, main, wait, dir }) => {
   await wait(400)
   assert.ok((await factor()) > 1.15, '2 段階で大きくなる')
   assert.equal(kept(), 1, '倍率が保存される')
-  assert.match(await page.locator('.toast, [class*=flash]').first().innerText().catch(() => ''), /文字の大きさ \d+%/)
+  assert.match(await page.locator('.toast, [class*=flash]').first().innerText().catch(() => ''), /Text size \d+%/)
   assert.ok((await page.evaluate(() => innerWidth)) < widthBefore, 'CSS の幅が狭まる（文字が大きい）')
   // The window as it really looks (Playwright's own screenshot does not account for the zoom).
   const png = await main(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'))

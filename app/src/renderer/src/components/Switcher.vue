@@ -17,7 +17,7 @@ interface Item {
   run: () => void
 }
 
-const MARK = { '': '', waiting: '承認待ち', working: '作業中', unread: '完了', error: 'エラー' }
+const MARK = { '': '', waiting: 'Needs approval', working: 'Working', unread: 'Done', error: 'Error' }
 const close = () => (state.overlay = null)
 const query = ref('')
 const sel = ref(0)
@@ -34,18 +34,18 @@ function paneVerbs(): Item[] {
   const id = pane.id
   const kinds = (['agent', 'term', 'web', 'diff'] as PaneType[])
     .filter((k) => k !== pane.type)
-    .map((k) => ({ key: `here:${k}`, icon: k, title: `ここを${KIND_NAMES[k]}に切り替える`, where: 'ペイン', mark: '', run: () => requestReplace(id, k) }))
+    .map((k) => ({ key: `here:${k}`, icon: k, title: `Switch this pane to ${KIND_NAMES[k]}`, where: 'Pane', mark: '', run: () => requestReplace(id, k) }))
   if (leaves(t.layout).length < 2) return kinds
   const SIDES: [Side, string][] = [
-    ['left', '左'],
-    ['right', '右'],
-    ['up', '上'],
-    ['down', '下'],
+    ['left', 'left'],
+    ['right', 'right'],
+    ['up', 'up'],
+    ['down', 'down'],
   ]
   return [
     ...kinds,
-    ...SIDES.map(([d, name]) => ({ key: `move:${d}`, icon: 'swap', title: `ペインを${name}へ移す`, where: 'ペイン', mark: '', run: () => moveToward(d) })),
-    { key: 'pane:tab', icon: 'plus', title: 'ペインを新しいタブに出す', where: 'ペイン', mark: '', run: () => paneToNewTab(id) },
+    ...SIDES.map(([d, name]) => ({ key: `move:${d}`, icon: 'swap', title: `Move pane ${name}`, where: 'Pane', mark: '', run: () => moveToward(d) })),
+    { key: 'pane:tab', icon: 'plus', title: 'Move pane to new tab', where: 'Pane', mark: '', run: () => paneToNewTab(id) },
   ]
 }
 
@@ -63,14 +63,14 @@ const items = computed<Item[]>(() => {
           pane.type === 'agent'
             ? asked?.kind === 'user' && asked.text
               ? one(asked.text)
-              : 'agent（まだ何も頼んでいない）'
+              : 'agent (nothing asked yet)'
             : pane.type === 'web'
-              ? pane.url || 'プレビュー'
+              ? pane.url || 'Preview'
               : pane.type === 'diff'
-                ? '変更（差分）'
+                ? 'Changes (diff)'
                 : pane.title
         const mark = !agent ? '' : agent.phase === 'waiting' ? 'waiting' : agent.phase === 'error' ? 'error' : agent.unread ? 'unread' : agent.asked && isBusy(agent) ? 'working' : ''
-        panes.push({ key: id, icon: pane.type, title, where: `${s.name} › ${t.name ? t.name : `タブ ${ti + 1}`}`, mark, run: () => focusPane(id) })
+        panes.push({ key: id, icon: pane.type, title, where: `${s.name} › ${t.name ? t.name : `Tab ${ti + 1}`}`, mark, run: () => focusPane(id) })
       }
     }
   }
@@ -78,19 +78,19 @@ const items = computed<Item[]>(() => {
   const urgent = panes.filter((p) => wantsUser(state.agents[p.key]))
   const rest = panes.filter((p) => !wantsUser(state.agents[p.key]) && p.key !== tab()?.focus)
   const here = panes.filter((p) => !wantsUser(state.agents[p.key]) && p.key === tab()?.focus)
-  const spaces: Item[] = state.spaces.map((s, i) => ({ key: `space:${s.id}`, icon: 'folder', title: s.name, where: 'スペース', mark: '', run: () => (state.active = i) }))
+  const spaces: Item[] = state.spaces.map((s, i) => ({ key: `space:${s.id}`, icon: 'folder', title: s.name, where: 'Space', mark: '', run: () => (state.active = i) }))
   const verbs: Item[] = [
-    { key: 'new:agent', icon: 'agent', title: '新しい agent タブ', where: '開く', mark: '', run: () => void place('agent', 'tab') },
-    { key: 'new:term', icon: 'term', title: '新しいターミナル タブ', where: '開く', mark: '', run: () => void place('term', 'tab') },
-    { key: 'open:diff', icon: 'diff', title: '変更（差分）を右に開く', where: '開く', mark: '', run: openDiff },
-    { key: 'open:web', icon: 'web', title: 'プレビューを右に開く', where: '開く', mark: '', run: openPreview },
+    { key: 'new:agent', icon: 'agent', title: 'New agent tab', where: 'Open', mark: '', run: () => void place('agent', 'tab') },
+    { key: 'new:term', icon: 'term', title: 'New terminal tab', where: 'Open', mark: '', run: () => void place('term', 'tab') },
+    { key: 'open:diff', icon: 'diff', title: 'Open Changes (diff) on the right', where: 'Open', mark: '', run: openDiff },
+    { key: 'open:web', icon: 'web', title: 'Open preview on the right', where: 'Open', mark: '', run: openPreview },
     ...paneVerbs(),
-    { key: 'new:space', icon: 'plus', title: '新しいスペース…', where: '開く', mark: '', run: () => (state.overlay = { type: 'space' }) },
-    { key: 'rename:tab', icon: 'edit', title: 'いまのタブの名前を変える', where: 'タブ', mark: '', run: () => startRenameTab() },
-    { key: 'rename:space', icon: 'edit', title: 'いまのスペースの名前を変える', where: 'スペース', mark: '', run: () => startRenameSpace(state.active) },
-    { key: 'close:space', icon: 'close', title: 'いまのスペースを削除…', where: 'スペース', mark: '', run: () => requestCloseSpace(state.active) },
-    { key: 'sidebar', icon: 'sidebar', title: 'サイドバーを畳む / 開く', where: '開く', mark: '', run: () => (state.sidebarFolded = !state.sidebarFolded) },
-    { key: 'settings', icon: 'gear', title: '設定…', where: '開く', mark: '', run: () => (state.overlay = { type: 'settings' }) },
+    { key: 'new:space', icon: 'plus', title: 'New space…', where: 'Open', mark: '', run: () => (state.overlay = { type: 'space' }) },
+    { key: 'rename:tab', icon: 'edit', title: 'Rename current tab', where: 'Tab', mark: '', run: () => startRenameTab() },
+    { key: 'rename:space', icon: 'edit', title: 'Rename current space', where: 'Space', mark: '', run: () => startRenameSpace(state.active) },
+    { key: 'close:space', icon: 'close', title: 'Delete current space…', where: 'Space', mark: '', run: () => requestCloseSpace(state.active) },
+    { key: 'sidebar', icon: 'sidebar', title: 'Toggle sidebar', where: 'Open', mark: '', run: () => (state.sidebarFolded = !state.sidebarFolded) },
+    { key: 'settings', icon: 'gear', title: 'Settings…', where: 'Open', mark: '', run: () => (state.overlay = { type: 'settings' }) },
   ]
   return [...urgent, ...rest, ...here, ...spaces, ...verbs]
 })
@@ -105,7 +105,7 @@ const found = computed(() => {
     const around = fuzzyScore(q, `${item.where} ${MARK[item.mark]} ${item.title}`)
     if (title === null && around === null) continue
     // Between equals, a place to go beats an action that would open something new.
-    const kind = item.where === '開く' ? 0 : item.where === 'スペース' ? 2 : 4
+    const kind = item.where === 'Open' ? 0 : item.where === 'Space' ? 2 : 4
     scored.push({ item, score: Math.max(title ?? -Infinity, (around ?? -Infinity) - 3) + kind })
   }
   return scored
@@ -137,7 +137,7 @@ onMounted(() => nextTick(() => field.value?.focus()))
 
 <template>
   <div class="switcher">
-    <input ref="field" v-model="query" class="field" placeholder="ペイン・スペース・操作を探す" spellcheck="false" @keydown="onKey" />
+    <input ref="field" v-model="query" class="field" placeholder="Search panes, spaces and actions" spellcheck="false" @keydown="onKey" />
     <div ref="list" class="found">
       <button v-for="(it, i) in found" :key="it.key" class="row" :class="{ on: i === sel }" @mouseenter="sel = i" @click="go(it)">
         <Icon :name="it.icon" :size="13" />
@@ -145,9 +145,9 @@ onMounted(() => nextTick(() => field.value?.focus()))
         <span v-if="it.mark" class="mark" :class="it.mark">{{ MARK[it.mark] }}</span>
         <span class="where">{{ it.where }}</span>
       </button>
-      <p v-if="!found.length" class="none">見つかりません</p>
+      <p v-if="!found.length" class="none">No matches</p>
     </div>
-    <p class="foot"><kbd>↑</kbd><kbd>↓</kbd> 選ぶ　<kbd>Enter</kbd> 移動　<kbd>Esc</kbd> やめる</p>
+    <p class="foot"><kbd>↑</kbd><kbd>↓</kbd> select&emsp;<kbd>Enter</kbd> go&emsp;<kbd>Esc</kbd> cancel</p>
   </div>
 </template>
 

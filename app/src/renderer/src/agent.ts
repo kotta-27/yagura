@@ -306,7 +306,7 @@ function endTask(task: TaskInfo, state: TaskInfo['state'], at: number | null) {
   task.endedAt = at
 }
 
-const RESTORED = 'ここまでが前回の会話（アプリを終了する前）'
+const RESTORED = 'Previous conversation above (before the app quit)'
 
 export function applyEvent(a: Agent, ev: any) {
   switch (ev.ev) {
@@ -442,7 +442,7 @@ export function applyEvent(a: Agent, ev: any) {
       const p = a.pending.find((x) => x.reqId === ev.reqId)
       a.pending = a.pending.filter((x) => x.reqId !== ev.reqId)
       if (ev.ev === 'permission_answered' && p && !ev.allow) {
-        a.entries.push({ kind: 'notice', text: ev.message ? `拒否: ${p.tool} — ${ev.message}` : `拒否: ${p.tool}`, error: true })
+        a.entries.push({ kind: 'notice', text: ev.message ? `Denied: ${p.tool} — ${ev.message}` : `Denied: ${p.tool}`, error: true })
       }
       if (!a.pending.length && a.phase === 'waiting') a.phase = 'running'
       break
@@ -501,7 +501,7 @@ export function applyEvent(a: Agent, ev: any) {
       flushStreaming(a)
       a.phase = 'closed'
       a.pending = []
-      a.entries.push({ kind: 'notice', text: 'セッション終了', error: false })
+      a.entries.push({ kind: 'notice', text: 'Session ended', error: false })
       break
     case 'error':
       if (a.resuming) {
@@ -512,7 +512,7 @@ export function applyEvent(a: Agent, ev: any) {
         a.phase = 'idle'
         a.pending = []
         a.turnStarted = null
-        a.entries.push({ kind: 'notice', text: `前の会話を引き継げませんでした（${ev.message}）。もう一度送ると、新しい会話として続けます`, error: true })
+        a.entries.push({ kind: 'notice', text: `Couldn't resume the previous conversation (${ev.message}). Send again to continue in a new conversation`, error: true })
         break
       }
       // Its session is not running (the failed start reports more than once); there is nothing to end.
@@ -691,15 +691,15 @@ export function currentTodo(a: Agent): { text: string; step: string } | null {
 export function agentDoing(a: Agent, home: string): string {
   if (a.phase === 'waiting') {
     const p = a.pending[0]
-    return p ? `承認待ち: ${toolLabel(p.tool)} ${toolSummary(p.tool, p.input, a.cwd, home)}`.trim() : '承認待ち'
+    return p ? `Needs approval: ${toolLabel(p.tool)} ${toolSummary(p.tool, p.input, a.cwd, home)}`.trim() : 'Needs approval'
   }
-  if (a.phase === 'starting') return '起動しています…'
+  if (a.phase === 'starting') return 'Starting…'
   const todo = currentTodo(a)
   if (todo) return `${todo.step} ${todo.text}`
-  if (a.phase === 'responding') return '書いています…'
+  if (a.phase === 'responding') return 'Writing…'
   const running = findTool(a.entries, (t) => t.status === 'running' && !t.sub)
   if (running) return `${toolLabel(running.name)} ${toolSummary(running.name, running.input, a.cwd, home)}`.trim()
-  return '考えています…'
+  return 'Thinking…'
 }
 
 // ── tool calls in a row, read as one line ───────────────────

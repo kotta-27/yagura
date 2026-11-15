@@ -2,7 +2,7 @@
 // would take those clicks), in a window and in full screen.
 export const visible = true
 
-export default async ({ page, assert, shot, menu, main, wait }) => {
+export default async ({ page, assert, shot, menu, wait, fullScreen }) => {
   await page.keyboard.press('Escape')
   /** Whether the open button's middle lies in a drag region: any element there (shown or not) with app-region: drag. */
   const dragged = () =>
@@ -17,8 +17,7 @@ export default async ({ page, assert, shot, menu, main, wait }) => {
     })
   for (const full of [false, true]) {
     if (full) {
-      await main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setFullScreen(true))
-      await wait(2500)
+      await fullScreen(true)
     }
     await menu('sidebar')
     await wait(400)
@@ -28,6 +27,5 @@ export default async ({ page, assert, shot, menu, main, wait }) => {
     await wait(400)
     assert.equal(await page.locator('.sidebar.folded').count(), 0, '開ける')
   }
-  await main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setFullScreen(false))
-  await wait(2500)
+  await fullScreen(false)
 }

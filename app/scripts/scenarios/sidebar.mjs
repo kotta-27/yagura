@@ -40,8 +40,8 @@ export default async ({ page, assert, shot, send, wait }) => {
   assert.match(rows[0], /Select をネイティブ化/, '要約で名前が出る')
   assert.match(rows[0], /2\/3 base-select の CSS を書いています/, 'To-do の今の段階')
   assert.match(rows[1], /古い select の使い所を探す.*Grep/, 'subagent はその下')
-  assert.match(rows[2], /テストを流して.*承認待ち: Bash npm test/, '要約がなければ依頼文、承認待ち')
-  assert.match(rows[3], /README の更新.*終わりました/, '見ていない完了')
+  assert.match(rows[2], /テストを流して.*Needs approval: Bash npm test/, '要約がなければ依頼文、承認待ち')
+  assert.match(rows[3], /README の更新.*Done \(unseen\)/, '見ていない完了')
   await shot('card', { x: 0, y: 0, width: 320, height: 420 })
 
   // (The scenario's agents start with one request on file, so this is p2's third.)

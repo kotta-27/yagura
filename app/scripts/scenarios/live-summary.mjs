@@ -13,8 +13,9 @@ export const files = {
 
 export default async ({ page, assert, shot, wait }) => {
   const row = page.locator('nav .space .sub.task').first()
-  const title = () => row.locator('.what').innerText().catch(() => '')
-  const doing = () => row.locator('.doing').innerText().catch(() => '')
+  // The row goes once the agent is done: do not wait out the default timeout for it.
+  const title = () => row.locator('.what').innerText({ timeout: 200 }).catch(() => '')
+  const doing = () => row.locator('.doing').innerText({ timeout: 200 }).catch(() => '')
   const done = () => page.locator('.done').count()
   const input = page.locator('.composer textarea')
 
@@ -33,7 +34,8 @@ export default async ({ page, assert, shot, wait }) => {
         seen.push({ at: ((Date.now() - t0) / 1000).toFixed(1) + 's', title: now, doing: step })
         last = now
       }
-      if ((await done()) > before) break
+      // Nobody answers a permission request here: the name is all this waits for.
+      if ((await done()) > before || step.startsWith('Needs approval')) break
       await wait(100)
     }
     await wait(5000) // a name made from the reply can come after the turn ends

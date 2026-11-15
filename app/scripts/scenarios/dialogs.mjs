@@ -5,11 +5,11 @@ export const workspace = (cwd) => ws([{ name: 'a', tabs: [['web']] }, { name: 'b
 
 export default async ({ page, assert, shot }) => {
   const open = () => page.locator('dialog[open]').count()
-  const openSettings = () => page.locator('.sidebar .full footer button', { hasText: '設定' }).click()
+  const openSettings = () => page.locator('.sidebar .full footer button', { hasText: 'Settings' }).click()
 
   await openSettings()
   assert.equal(await open(), 1)
-  assert.equal(await page.locator('dialog[open]').getAttribute('aria-label'), '設定')
+  assert.equal(await page.locator('dialog[open]').getAttribute('aria-label'), 'Settings')
   // Tab goes round inside the dialog, never to the panes behind it.
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press('Tab')
@@ -24,7 +24,7 @@ export default async ({ page, assert, shot }) => {
   assert.equal(await open(), 0, '外側をクリックすると閉じる')
 
   // A question: Enter answers yes (once), n answers no.
-  const row = (t) => page.locator('nav .space', { hasText: t })
+  const row = (t) => page.locator('nav .space', { has: page.locator('.name', { hasText: new RegExp(`^${t}$`) }) })
   await row('b').hover()
   await row('b').locator('.acts button').nth(1).click()
   await page.waitForTimeout(300)

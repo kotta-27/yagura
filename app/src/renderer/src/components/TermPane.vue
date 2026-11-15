@@ -80,7 +80,7 @@ onMounted(async () => {
       const url = findLocalUrl(data)
       if (url && url !== props.pane.localUrl) {
         props.pane.localUrl = url
-        flash(`${url} を見つけました — 「プレビュー」で右に表示`)
+        flash(`Found ${url} — use Preview to show it on the right`)
       }
     }),
     api.onPtyTitle((pid, title) => pid === id && (props.pane.title = title)),

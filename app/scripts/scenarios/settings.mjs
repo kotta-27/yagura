@@ -1,7 +1,7 @@
 // The settings dialog: native drop-downs (appearance: base-select) and the switches.
 export default async ({ page, assert, shot, config }) => {
   await page.keyboard.press('Escape')
-  await page.locator('.sidebar .full footer button', { hasText: '設定' }).click()
+  await page.locator('.sidebar .full footer button', { hasText: 'Settings' }).click()
   const selects = page.locator('dialog select')
   const isOpen = (i) => selects.nth(i).evaluate((el) => el.matches(':open'))
   assert.equal(await selects.count(), 3)
@@ -25,14 +25,14 @@ export default async ({ page, assert, shot, config }) => {
 
   // Picking with the pointer.
   await selects.nth(0).click()
-  await page.locator('dialog select').nth(0).locator('option', { hasText: 'ターミナル' }).click()
+  await page.locator('dialog select').nth(0).locator('option', { hasText: 'Terminal' }).click()
   assert.equal(config().new_tab, 'shell')
 
   const sound = page.locator('dialog .toggle').nth(2)
   assert.equal(await sound.getAttribute('aria-checked'), 'false')
   await sound.click()
   assert.equal(config().sound, true)
-  await page.locator('dialog label.check', { hasText: '音で' }).locator('text=agent の作業').click()
+  await page.locator('dialog label.check', { hasText: 'Play a sound' }).locator('text=Play a sound').click()
   assert.equal(config().sound, false, 'ラベルのクリックでも切り替わる')
   await shot('dialog')
 }

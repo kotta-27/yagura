@@ -40,7 +40,7 @@ const rows = computed(() =>
         key: pane,
         pane,
         title: a.summary || lastRequest(a) || 'agent',
-        doing: mark === 'done' ? '終わりました（未確認）' : agentDoing(a, state.home),
+        doing: mark === 'done' ? 'Done (unseen)' : agentDoing(a, state.home),
         since: mark === 'done' ? null : a.turnStarted,
         mark,
       })
@@ -56,7 +56,7 @@ const rows = computed(() =>
               key: e.toolUseId,
               pane,
               title: subagentTitle(e) || kindOf(e),
-              doing: waits ? '承認を待っています' : subagentDoing(e, a.cwd, state.home) || '始めています…',
+              doing: waits ? 'Waiting for approval' : subagentDoing(e, a.cwd, state.home) || 'Starting…',
               since: e.startedAt,
               depth,
               waits,
@@ -75,10 +75,10 @@ const elapsed = (since: number | null) => (since ? fmtElapsed((state.now - since
 const kindOf = (t: ToolEntry) => String(t.input.subagent_type || 'agent')
 
 function usageName(u: UsageItem) {
-  if (u.label === 'Current session') return '5時間'
-  if (u.label === 'Current week (all models)') return '週'
+  if (u.label === 'Current session') return '5-hour'
+  if (u.label === 'Current week (all models)') return 'Weekly'
   const m = u.label.match(/^Current week \((.+)\)$/)
-  return m ? `週 ${m[1]}` : u.label
+  return m ? `Weekly ${m[1]}` : u.label
 }
 
 /** "Nov 15 at 4:30am (Asia/Tokyo)" → "4:30am" today, else "Nov 20 2pm". */
@@ -93,13 +93,58 @@ function resetAt(u: UsageItem) {
 
 const level = (pct: number) => (pct >= 85 ? 'high' : pct >= 60 ? 'mid' : 'low')
 
+// ── the 5-hour window, first ────────────────────────────────
+// It is the limit met in a day's work: shown large, with the time left until it resets.
+// The weekly ones follow, small.
+
+const session = computed(() => state.usage.find((u) => u.label === 'Current session'))
+const weekly = computed(() => state.usage.filter((u) => u.label !== 'Current session'))
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** When a window resets, from "Nov 15 at 4:30am (Asia/Tokyo)" or "4:30am (…)" (today); read as local time. */
+function resetDate(u: UsageItem): Date | null {
+  if (!u.resets) return null
+  const s = u.resets.split(' (')[0].trim()
+  const m = /^(?:([A-Z][a-z]{2}) (\d{1,2})(?:,? (\d{4}))? at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(s)
+  if (!m) return null
+  const now = new Date(state.now)
+  let hour = Number(m[4]) % 12
+  if (m[6].toLowerCase() === 'pm') hour += 12
+  const d = new Date(now)
+  if (m[1]) d.setMonth(MONTHS.indexOf(m[1]), Number(m[2]))
+  if (m[3]) d.setFullYear(Number(m[3]))
+  d.setHours(hour, Number(m[5] ?? 0), 0, 0)
+  // A date without a year that has passed long ago is next year's (Dec → Jan).
+  if (!m[3] && d.getTime() < now.getTime() - 86_400_000 * 30) d.setFullYear(d.getFullYear() + 1)
+  return d
+}
+
+/** The time until a window resets: "1h 12m" (long) or "1:12" (short); '' when unknown or past. */
+function timeLeft(u: UsageItem, short = false): string {
+  const d = resetDate(u)
+  if (!d) return ''
+  const mins = Math.ceil((d.getTime() - state.now) / 60_000)
+  if (mins <= 0) return ''
+  const h = Math.floor(mins / 60)
+  const mm = mins % 60
+  if (short) return `${h}:${String(mm).padStart(2, '0')}`
+  return h ? `${h}h${mm ? ` ${mm}m` : ''}` : `${mm}m`
+}
+const sessionTip = computed(() => {
+  const u = session.value
+  if (!u) return ''
+  const left = timeLeft(u)
+  return `5-hour limit ${Math.round(u.pct)}%${left ? `\nResets in ${left} (${resetAt(u)})` : ''}`
+})
+
 /** What a space shows on the rail: its first letter, and the most pressing state of its agents. */
 const initial = (s: Space) => [...s.name.trim()][0]?.toUpperCase() ?? '·'
 function mark(s: Space) {
   const c = counts(s)
   return c.waiting ? 'wait' : c.error ? 'err' : c.unread ? 'done' : c.working ? 'work' : ''
 }
-const MARKS = { wait: '承認待ち', err: 'エラー', done: '完了', work: '作業中', '': '' }
+const MARKS = { wait: 'Needs approval', err: 'Error', done: 'Done', work: 'Working', '': '' }
 function tip(s: Space, i: number) {
   const n = rows.value[i]?.filter((r) => r.kind === 'sub').length
   return [s.name, MARKS[mark(s)], n ? `subagent ${n}` : ''].filter(Boolean).join(' — ')
@@ -134,21 +179,28 @@ const vSelectAll = {
     <!-- folded: a rail of marks -->
     <div class="rail" :inert="!state.sidebarFolded">
       <div class="lights drag" />
-      <button class="btn ghost small icon" title="サイドバーを開く (⌘B)" @click="fold"><Icon name="sidebar" :size="14" /></button>
+      <button class="btn ghost small icon" title="Open sidebar (⌘B)" @click="fold"><Icon name="sidebar" :size="14" /></button>
       <div class="tiles">
         <button v-for="(s, i) in state.spaces" :key="s.id" class="tile" :class="{ on: i === state.active }" :title="tip(s, i)" @click="state.active = i" @dblclick="startRenameSpace(i)">
           {{ initial(s) }}
           <i v-if="mark(s) === 'work'" class="spinner pip" />
           <span v-else-if="mark(s)" class="pip" :class="mark(s)" />
         </button>
-        <button class="tile add" title="新しいスペース (⇧⌘N)" @click="state.overlay = { type: 'space' }"><Icon name="plus" :size="12" /></button>
+        <button class="tile add" title="New space (⇧⌘N)" @click="state.overlay = { type: 'space' }"><Icon name="plus" :size="12" /></button>
       </div>
-      <div v-if="state.usage.length" class="gauges">
-        <div v-for="u in state.usage" :key="u.label" class="gauge" :class="level(u.pct)" :title="`${usageName(u)} ${Math.round(u.pct)}%${resetAt(u) ? '（' + resetAt(u) + ' にリセット）' : ''}`">
-          <div class="bar"><div :style="{ height: Math.min(100, u.pct) + '%' }" /></div>
+      <!-- the 5-hour window as a ring with its share, and the time left; the weekly ones as thin bars -->
+      <div v-if="session" class="ring-box" :title="sessionTip">
+        <div class="ring" :class="level(session.pct)" :style="{ '--p': Math.min(100, session.pct) }">
+          <span>{{ Math.round(session.pct) }}</span>
+        </div>
+        <span v-if="timeLeft(session, true)" class="ring-left">{{ timeLeft(session, true) }}</span>
+      </div>
+      <div v-if="weekly.length" class="gauges">
+        <div v-for="u in weekly" :key="u.label" class="gauge" :class="level(u.pct)" :title="`${usageName(u)} ${Math.round(u.pct)}%${resetAt(u) ? ' (resets ' + resetAt(u) + ')' : ''}`">
+          <div :style="{ width: Math.min(100, u.pct) + '%' }" />
         </div>
       </div>
-      <button class="btn ghost small icon" title="設定 (⌘,)" @click="state.overlay = { type: 'settings' }"><Icon name="gear" :size="13" /></button>
+      <button class="btn ghost small icon" title="Settings (⌘,)" @click="state.overlay = { type: 'settings' }"><Icon name="gear" :size="13" /></button>
     </div>
 
     <div class="full" :inert="state.sidebarFolded">
@@ -158,12 +210,12 @@ const vSelectAll = {
         <path d="M5 7l7-4 7 4M7 7v3h10V7M4 10h16M8 10l-2.5 11M16 10l2.5 11M7.2 14h9.6M6.3 18h11.4M7.2 14l10.5 4M16.8 14L6.3 18" />
       </svg>
       <span class="word">yagura</span>
-      <button class="btn ghost small icon no-drag fold" title="サイドバーを畳む (⌘B)" @click="fold"><Icon name="sidebar" :size="14" /></button>
+      <button class="btn ghost small icon no-drag fold" title="Collapse sidebar (⌘B)" @click="fold"><Icon name="sidebar" :size="14" /></button>
     </header>
 
     <div class="label">
-      <span>スペース</span>
-      <button class="btn ghost small icon no-drag" title="新しいスペース (⇧⌘N)" @click="state.overlay = { type: 'space' }"><Icon name="plus" :size="12" /></button>
+      <span>Spaces</span>
+      <button class="btn ghost small icon no-drag" title="New space (⇧⌘N)" @click="state.overlay = { type: 'space' }"><Icon name="plus" :size="12" /></button>
     </div>
     <nav>
       <div v-for="(s, i) in state.spaces" :key="s.id" class="space" :class="{ on: i === state.active, renaming: state.renamingSpace === s.id }">
@@ -173,27 +225,27 @@ const vSelectAll = {
           v-select-all
           class="field rename selectable"
           spellcheck="false"
-          placeholder="スペースの名前"
+          placeholder="Space name"
           @keydown.enter.prevent="!$event.isComposing && endRename(true)"
           @keydown.esc.stop="endRename(false)"
           @blur="endRename(true)"
         />
         <div v-else class="acts">
-          <button class="btn ghost small icon" title="名前を変える（ダブルクリックでも）" @click="startRenameSpace(i)"><Icon name="edit" :size="11" /></button>
-          <button v-if="state.spaces.length > 1" class="btn ghost small icon" title="スペースを削除" @click="requestCloseSpace(i)"><Icon name="close" :size="11" /></button>
+          <button class="btn ghost small icon" title="Rename (or double-click)" @click="startRenameSpace(i)"><Icon name="edit" :size="11" /></button>
+          <button v-if="state.spaces.length > 1" class="btn ghost small icon" title="Delete space" @click="requestCloseSpace(i)"><Icon name="close" :size="11" /></button>
         </div>
         <button class="pick" @click="state.active = i" @dblclick="startRenameSpace(i)">
           <span v-if="state.renamingSpace !== s.id" class="name">{{ s.name }}</span>
           <span class="meta">
             <Icon name="branch" :size="11" />
             <span class="branch">{{ s.branch ?? '—' }}</span>
-            <span class="tabs">{{ s.tabs.length }} タブ</span>
+            <span class="tabs">{{ s.tabs.length }} {{ s.tabs.length === 1 ? 'tab' : 'tabs' }}</span>
           </span>
           <span v-if="counts(s).waiting || counts(s).working || counts(s).error || counts(s).unread" class="badges">
-            <span v-if="counts(s).waiting" class="badge wait">承認待ち {{ counts(s).waiting }}</span>
-            <span v-if="counts(s).working" class="badge work"><i class="spinner" /> 作業中 {{ counts(s).working }}</span>
-            <span v-if="counts(s).unread" class="badge done">完了 {{ counts(s).unread }}</span>
-            <span v-if="counts(s).error" class="badge err">エラー {{ counts(s).error }}</span>
+            <span v-if="counts(s).waiting" class="badge wait">Needs approval {{ counts(s).waiting }}</span>
+            <span v-if="counts(s).working" class="badge work"><i class="spinner" /> Working {{ counts(s).working }}</span>
+            <span v-if="counts(s).unread" class="badge done">Done {{ counts(s).unread }}</span>
+            <span v-if="counts(s).error" class="badge err">Error {{ counts(s).error }}</span>
           </span>
         </button>
         <!-- what the space's agents are doing; a row leads to the agent -->
@@ -220,20 +272,28 @@ const vSelectAll = {
     </nav>
 
     <section v-if="state.usage.length" class="usage">
-      <div class="label"><span>利用枠</span></div>
-      <div v-for="u in state.usage" :key="u.label" class="meter" :class="level(u.pct)">
+      <div class="label"><span>Usage</span></div>
+      <div v-if="session" class="session" :class="level(session.pct)" :title="sessionTip">
         <div class="row">
-          <span>{{ usageName(u) }}</span>
-          <span class="pct">{{ Math.round(u.pct) }}%</span>
+          <span class="what">5-hour limit</span>
+          <span class="big">{{ Math.round(session.pct) }}<small>%</small></span>
         </div>
+        <div class="track"><div class="fill" :style="{ width: Math.min(100, session.pct) + '%' }" /></div>
+        <div v-if="resetAt(session)" class="when">
+          <b v-if="timeLeft(session)">{{ timeLeft(session) }} left</b>
+          <span>resets {{ resetAt(session) }}</span>
+        </div>
+      </div>
+      <div v-for="u in weekly" :key="u.label" class="meter" :class="level(u.pct)" :title="resetAt(u) ? `Resets ${resetAt(u)}` : ''">
+        <span class="name">{{ usageName(u) }}</span>
         <div class="track"><div class="fill" :style="{ width: Math.min(100, u.pct) + '%' }" /></div>
-        <div v-if="resetAt(u)" class="reset">{{ resetAt(u) }} にリセット</div>
+        <span class="pct">{{ Math.round(u.pct) }}%</span>
       </div>
     </section>
 
     <footer>
-      <button class="btn ghost small" @click="state.overlay = { type: 'settings' }"><Icon name="gear" :size="13" /> 設定</button>
-      <button class="btn ghost small" @click="state.overlay = { type: 'help' }"><Icon name="help" :size="13" /> キー</button>
+      <button class="btn ghost small" @click="state.overlay = { type: 'settings' }"><Icon name="gear" :size="13" /> Settings</button>
+      <button class="btn ghost small" @click="state.overlay = { type: 'help' }"><Icon name="help" :size="13" /> Keys</button>
     </footer>
     </div>
   </aside>
@@ -362,30 +422,68 @@ const vSelectAll = {
   background: var(--ink);
   color: var(--green);
 }
+.ring-box {
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+/* a ring filled to the share used, the number in it */
+.ring {
+  --c: var(--accent);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(closest-side, var(--ink) 74%, transparent 76%),
+    conic-gradient(var(--c) calc(var(--p) * 1%), var(--line) 0);
+}
+.ring.mid {
+  --c: var(--warn);
+}
+.ring.high {
+  --c: var(--red);
+}
+.ring span {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bright);
+}
+.ring.mid span {
+  color: var(--warn);
+}
+.ring.high span {
+  color: var(--red);
+}
+.ring-left {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+}
 .gauges {
   flex: none;
-  display: flex;
-  gap: 4px;
-  height: 40px;
+  display: grid;
+  gap: 3px;
+  width: 30px;
+  margin-top: 2px;
 }
-.gauge .bar {
-  position: relative;
-  width: 5px;
-  height: 100%;
+.gauge {
+  height: 3px;
   border-radius: 2px;
   background: var(--line);
   overflow: hidden;
 }
-.gauge .bar div {
-  position: absolute;
-  inset: auto 0 0 0;
-  background: var(--accent);
-  transition: height 0.4s;
+.gauge div {
+  height: 100%;
+  background: var(--dim);
 }
-.gauge.mid .bar div {
+.gauge.mid div {
   background: var(--warn);
 }
-.gauge.high .bar div {
+.gauge.high div {
   background: var(--red);
 }
 header {
@@ -667,30 +765,99 @@ nav {
   padding: 0 0 4px;
   border-top: 1px solid var(--line);
 }
-.meter {
-  padding: 2px 16px 8px;
-  font-size: 11.5px;
+/* the 5-hour window: large */
+.session {
+  --c: var(--accent);
+  margin: 0 10px 8px;
+  padding: 9px 10px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--c) 6%, var(--raised));
 }
-.meter .row {
+.session.mid {
+  --c: var(--warn);
+}
+.session.high {
+  --c: var(--red);
+  border-color: color-mix(in srgb, var(--red) 45%, transparent);
+}
+.session .row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.session .what {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+.session .big {
+  font-family: var(--mono);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--bright);
+}
+.session.mid .big,
+.session.high .big {
+  color: var(--c);
+}
+.session .big small {
+  margin-left: 1px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.session .track {
+  height: 7px;
+  margin: 7px 0 6px;
+  border-radius: 4px;
+}
+.session .fill {
+  background: var(--c);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--c) 60%, transparent);
+}
+.session .when {
   display: flex;
   justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.session .when b {
+  color: var(--text);
+  font-weight: 700;
+}
+/* the weekly ones: a line each */
+.meter {
+  display: grid;
+  grid-template-columns: 88px 1fr 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 16px 4px;
+  font-size: 11px;
   color: var(--dim);
+}
+.meter .name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pct {
   font-family: var(--mono);
-  color: var(--text);
+  text-align: right;
+  color: var(--dim);
 }
 .track {
-  height: 4px;
+  height: 3px;
   border-radius: 2px;
   background: var(--line);
   overflow: hidden;
-  margin: 3px 0 2px;
 }
 .fill {
   height: 100%;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--dim);
   transition: width 0.4s;
 }
 .meter.mid .fill {
@@ -704,10 +871,6 @@ nav {
 }
 .meter.high .pct {
   color: var(--red);
-}
-.reset {
-  color: var(--faint);
-  font-size: 10.5px;
 }
 footer {
   flex: none;

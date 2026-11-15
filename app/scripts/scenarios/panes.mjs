@@ -62,16 +62,16 @@ export default async ({ page, assert, shot, saved, wait, menu }) => {
   await header('web').locator('.kinds').click()
   await wait(150)
   await shot('kinds-menu')
-  await page.locator('[popover]:popover-open .item', { hasText: '変更' }).click()
+  await page.locator('[popover]:popover-open .item', { hasText: 'Changes' }).click()
   await wait(200)
   s = await shape(page)
-  assert.ok(where(s, '変更'), '変更になった')
+  assert.ok(where(s, 'Changes'), '変更になった')
   assert.ok(!where(s, 'web'), 'プレビューは消えた')
-  assert.ok(where(s, '変更').x < where(s, 'agent').x, 'プレビューのいた左に出る')
+  assert.ok(where(s, 'Changes').x < where(s, 'agent').x, 'プレビューのいた左に出る')
 
   // Changing a conversation asks first.
   await header('agent').locator('.kinds').click()
-  await page.locator('[popover]:popover-open .item', { hasText: 'プレビュー' }).click()
+  await page.locator('[popover]:popover-open .item', { hasText: 'Preview' }).click()
   await wait(250)
   assert.ok(await page.locator('dialog[open]').count(), '会話があると確認が出る')
   await page.keyboard.press('n')
@@ -79,8 +79,8 @@ export default async ({ page, assert, shot, saved, wait, menu }) => {
   assert.ok(where(await shape(page), 'agent'), 'やめると残る')
 
   // Out into a tab of its own.
-  await header('変更').locator('.kinds').click()
-  await page.locator('[popover]:popover-open .item', { hasText: '新しいタブ' }).click()
+  await header('Changes').locator('.kinds').click()
+  await page.locator('[popover]:popover-open .item', { hasText: 'new tab' }).click()
   await wait(200)
   const w = await saved()
   assert.equal(w.spaces[0].tabs.length, 2, '新しいタブができた')

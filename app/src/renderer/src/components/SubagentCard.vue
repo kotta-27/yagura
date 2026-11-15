@@ -57,8 +57,8 @@ const report = computed(() => {
 const now = computed(() => {
   // A report opens with a heading or a list as often as with a sentence; the row shows the words.
   if (!running.value) return firstLine(report.value).replace(/^(#+|[-*>]|\d+\.)\s+/, '').replace(/[*_`]/g, '')
-  if (waits.value) return '承認を待っています'
-  return subagentDoing(props.tool, props.cwd, state.home) || '始めています…'
+  if (waits.value) return 'Waiting for approval'
+  return subagentDoing(props.tool, props.cwd, state.home) || 'Starting…'
 })
 </script>
 
@@ -71,11 +71,11 @@ const now = computed(() => {
       </span>
       <span class="kind">{{ kind }}</span>
       <span class="what">{{ subagentTitle(tool) }}</span>
-      <span v-if="waits" class="tag warn">承認待ち</span>
-      <span v-else-if="background && running" class="tag">バックグラウンド</span>
-      <span v-else-if="phase === 'stopped'" class="tag">中断</span>
+      <span v-if="waits" class="tag warn">Needs approval</span>
+      <span v-else-if="background && running" class="tag">Background</span>
+      <span v-else-if="phase === 'stopped'" class="tag">Stopped</span>
       <span class="meta">
-        <span v-if="toolCount">ツール {{ toolCount }}</span>
+        <span v-if="toolCount">{{ toolCount }} tools</span>
         <span v-if="tokens">{{ tokens }}</span>
         <span v-if="elapsed" class="time">{{ elapsed }}</span>
       </span>
@@ -86,7 +86,7 @@ const now = computed(() => {
 
     <div v-if="tool.open" class="body">
       <details v-if="tool.input.prompt" class="prompt">
-        <summary>渡した指示</summary>
+        <summary>Prompt</summary>
         <pre class="selectable">{{ tool.input.prompt }}</pre>
       </details>
       <template v-for="b in groupEntries(tool.children)" :key="b.kind === 'group' ? b.key : b.index">
@@ -101,7 +101,7 @@ const now = computed(() => {
       </template>
       <div v-if="running && !tool.children.length" class="said">{{ now }}</div>
       <div v-if="report" class="report">
-        <div class="label">{{ phase === 'err' ? 'エラー' : '報告' }}</div>
+        <div class="label">{{ phase === 'err' ? 'Error' : 'Report' }}</div>
         <div class="md selectable" v-html="render(report)" />
       </div>
     </div>

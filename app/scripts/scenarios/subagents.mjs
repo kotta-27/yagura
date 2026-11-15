@@ -40,7 +40,7 @@ export default async (t) => {
   assert.match(await cards.first().locator('.now').innerText(), /Glob/, '入れ子の動きが見える')
   assert.equal(await page.locator('.card.waits .tag.warn').count(), 1, '承認待ちの印')
   assert.match(await page.locator('.approval .from').innerText(), /ルーティング定義を調べる/, '承認の発行元')
-  assert.match(await page.locator('.foot .live').innerText(), /subagent 3 本/)
+  assert.match(await page.locator('.foot .live').innerText(), /3 subagents/)
   await shot('closed')
   const scroll = page.locator('.scroll')
   await scroll.getByText('認証まわりの呼び出し元を探す', { exact: true }).click()

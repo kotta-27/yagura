@@ -1,5 +1,5 @@
 // The window's state: spaces, tabs, the split layout of each tab, and the panes in it.
-import { reactive, watch } from 'vue'
+import { reactive, toRaw, watch } from 'vue'
 import { applyEvent, requestCount, fileUrl, isBusy, newAgent, PERMISSION_MODES, toolLabel, toolSummary } from './agent'
 import { playDone } from './sound'
 import type { Agent, Attachment, ModelInfo, SlashCommand } from './agent'
@@ -57,12 +57,12 @@ export interface Viewport {
 
 /** The screens a web pane can lay its page out for, whatever its own size. */
 export const SCREENS: { name: string; view: Viewport | null }[] = [
-  { name: 'ペインに合わせる', view: null },
-  { name: 'スマホ', view: { width: 390, height: 844, mobile: true } },
-  { name: 'タブレット', view: { width: 768, height: 1024, mobile: true } },
+  { name: 'Fit pane', view: null },
+  { name: 'Phone', view: { width: 390, height: 844, mobile: true } },
+  { name: 'Tablet', view: { width: 768, height: 1024, mobile: true } },
   { name: 'PC', view: { width: 1280, height: null, mobile: false } },
-  { name: 'PC 広め', view: { width: 1440, height: null, mobile: false } },
-  { name: 'フル HD', view: { width: 1920, height: null, mobile: false } },
+  { name: 'PC wide', view: { width: 1440, height: null, mobile: false } },
+  { name: 'Full HD', view: { width: 1920, height: null, mobile: false } },
 ]
 
 /** The screen of a given width: one of the usual ones, else a window that wide. */
@@ -209,7 +209,7 @@ const newId = () => `p${state.seq++}`
 
 function createPane(type: PaneType, cwd: string, url?: string): Pane {
   const id = newId()
-  const pane: Pane = { id, type, cwd, title: type === 'agent' ? 'agent' : type === 'term' ? 'shell' : type === 'diff' ? '変更' : 'web' }
+  const pane: Pane = { id, type, cwd, title: type === 'agent' ? 'agent' : type === 'term' ? 'shell' : type === 'diff' ? 'Changes' : 'web' }
   if (type === 'web') {
     pane.url = url ?? ''
     pane.reloadTick = 0
@@ -240,7 +240,7 @@ function wake(agent: Agent) {
   agent.dormant = false
   agent.resuming = !!agent.sessionId
   agent.phase = 'starting'
-  if (!agent.sessionId) agent.entries.push({ kind: 'notice', text: '前の会話の続きとしては始められないため、新しい会話として続けます', error: false })
+  if (!agent.sessionId) agent.entries.push({ kind: 'notice', text: "Can't pick up the previous conversation, so this continues as a new one", error: false })
   void api.agent({ cmd: 'spawn', id: agent.id, cwd: agent.cwd, mode: agent.permMode, model: agent.modelChoice, preview: true, keep: true, resume: agent.sessionId ?? undefined })
 }
 
@@ -295,7 +295,7 @@ export function requestClose(id?: string) {
   if (!pane) return
   const agent = state.agents[pane.id]
   if (pane.type === 'agent' && agent?.asked) {
-    state.overlay = { type: 'confirm', title: 'ペインを閉じますか？', detail: 'Claude との会話は失われます', yes: '閉じる', run: () => closePane(pane.id) }
+    state.overlay = { type: 'confirm', title: 'Close this pane?', detail: 'The conversation with Claude will be lost', yes: 'Close', run: () => closePane(pane.id) }
   } else {
     closePane(pane.id)
   }
@@ -400,7 +400,7 @@ export function paneToNewTab(id: string) {
   const at = locate(id)
   if (!at) return
   const rest = without(at.tab.layout, id)
-  if (!rest) return flash('このタブのペインはこれだけです')
+  if (!rest) return flash('This is the only pane in this tab')
   at.tab.layout = rest
   if (at.tab.focus === id) at.tab.focus = leaves(rest)[0]
   at.tab.zoom = false
@@ -409,7 +409,7 @@ export function paneToNewTab(id: string) {
 }
 
 /** What a pane of a kind is called. */
-export const KIND_NAMES: Record<PaneType, string> = { agent: 'agent', term: 'ターミナル', web: 'プレビュー', diff: '変更' }
+export const KIND_NAMES: Record<PaneType, string> = { agent: 'agent', term: 'Terminal', web: 'Preview', diff: 'Changes' }
 
 /**
  * Shows something else in a pane's place: a new pane of another kind takes it, and the old
@@ -438,9 +438,9 @@ export function requestReplace(id: string, type: PaneType) {
   if (!talked && old.type !== 'term') return replacePane(id, type)
   state.overlay = {
     type: 'confirm',
-    title: `ここを${KIND_NAMES[type]}に切り替えますか？`,
-    detail: talked ? 'Claude との会話は失われます' : 'ターミナルは終了します',
-    yes: '切り替える',
+    title: `Switch this pane to ${KIND_NAMES[type]}?`,
+    detail: talked ? 'The conversation with Claude will be lost' : 'The shell will exit',
+    yes: 'Switch',
     run: () => replacePane(id, type),
   }
 }
@@ -458,7 +458,7 @@ export function nextAttention() {
   const from = ids.indexOf(tab()?.focus ?? '')
   const after = [...ids.slice(from + 1), ...ids.slice(0, from + 1)]
   const next = after.find((id) => state.agents[id]?.phase === 'waiting' && id !== tab()?.focus) ?? after.find((id) => state.agents[id]?.unread)
-  if (!next) return flash('対応が必要な agent はありません')
+  if (!next) return flash('No agent needs attention')
   focusPane(next)
 }
 
@@ -502,21 +502,21 @@ export function closeSpace(index: number) {
 export function requestCloseSpace(index: number) {
   const s = state.spaces[index]
   if (!s) return
-  if (state.spaces.length < 2) return flash('最後のスペースは削除できません', true)
+  if (state.spaces.length < 2) return flash("Can't delete the last space", true)
   const panes = s.tabs.flatMap((t) => leaves(t.layout))
   if (!panes.length) return closeSpace(index)
   const talks = panes.filter((id) => state.agents[id]?.asked).length
   const terms = panes.filter((id) => state.panes[id]?.type === 'term').length
   const detail = [
-    `${s.tabs.length} タブを閉じます`,
-    talks ? `Claude との会話 ${talks} 件は失われます` : '',
-    terms ? `ターミナル ${terms} 個は終了します` : '',
+    `${s.tabs.length} tab${s.tabs.length === 1 ? '' : 's'} will be closed`,
+    talks ? `${talks} conversation${talks === 1 ? '' : 's'} with Claude will be lost` : '',
+    terms ? `${terms} shell${terms === 1 ? '' : 's'} will exit` : '',
     // Only the space goes: what is on disk is the user's to remove.
-    s.branch?.startsWith('yagura/') ? `worktree のフォルダとブランチ ${s.branch} は残ります` : 'フォルダの中身はそのまま残ります',
+    s.branch?.startsWith('yagura/') ? `The worktree folder and branch ${s.branch} are kept` : 'The folder and its files are kept',
   ].filter(Boolean).join('。')
   // By id: the list may have changed by the time the answer comes.
   const run = () => closeSpace(state.spaces.findIndex((x) => x.id === s.id))
-  state.overlay = { type: 'confirm', title: `スペース「${s.name}」を削除しますか？`, detail, yes: '削除', run }
+  state.overlay = { type: 'confirm', title: `Delete space "${s.name}"?`, detail, yes: 'Delete', run }
 }
 
 /** Opens a space's name for editing in the sidebar. */
@@ -553,11 +553,11 @@ export function renameSpace(id: string, name: string) {
 export function sendMessage(agent: Agent) {
   const typed = agent.input.trim()
   if (!typed && !agent.attachments.length) return
-  if (agent.phase === 'closed' || agent.phase === 'error') return flash('このエージェントは終了しています。新しいタブで開いてください', true)
+  if (agent.phase === 'closed' || agent.phase === 'error') return flash('This agent has exited. Open a new tab to continue', true)
   if (agent.dormant) wake(agent)
   const reviews = agent.attachments.filter((a) => a.kind === 'review').map((a) => a.note ?? '')
   const pictures = agent.attachments.filter((a) => a.kind !== 'review')
-  const notes = pictures.filter((a) => a.note).map((a, i) => `選択範囲 ${i + 1}: ${a.note}`)
+  const notes = pictures.filter((a) => a.note).map((a, i) => `Selection ${i + 1}: ${a.note}`)
   const text = [typed, ...reviews, ...notes].filter(Boolean).join('\n\n')
   const images = pictures.map((a) => a.path)
   agent.input = ''
@@ -570,14 +570,16 @@ export function sendMessage(agent: Agent) {
     const last = [...agent.entries].reverse().find((e) => e.kind === 'assistant' && !e.sub)
     const context = last?.kind === 'assistant' ? last.text.slice(-800) : undefined
     // The request this is will be the next one in the conversation; its summary answers to that number.
-    agent.naming = { text: typed.slice(0, 1500), images: images.slice(0, 3), context, turn: requestCount(agent) + 1 }
-    void api.agent({ cmd: 'summarize', id: agent.id, ...agent.naming })
+    const naming = { text: typed.slice(0, 1500), images: images.slice(0, 3), context, turn: requestCount(agent) + 1 }
+    agent.naming = naming
+    // Sent as the plain object: read back through the agent, `images` is a reactive proxy, which IPC cannot clone.
+    void api.agent({ cmd: 'summarize', id: agent.id, ...naming })
   }
 }
 
 /** The first reply of a turn that says something (not just "ok"): the agent's own words for the work. */
 function renameFromReply(agent: Agent, text: string) {
-  const n = agent.naming
+  const n = toRaw(agent.naming)
   if (!n || text.trim().length < 20) return
   agent.naming = null
   void api.agent({ cmd: 'summarize', id: agent.id, ...n, plan: text.slice(0, 1200) })
@@ -604,7 +606,7 @@ export function setMode(agent: Agent, mode?: string) {
 export function setModel(agent: Agent, value: string) {
   agent.modelChoice = value === 'default' ? null : value
   agent.model = value
-  agent.entries.push({ kind: 'notice', text: `モデル: ${value}`, error: false })
+  agent.entries.push({ kind: 'notice', text: `Model: ${value}`, error: false })
   if (!agent.dormant) void api.agent({ cmd: 'model', id: agent.id, model: agent.modelChoice })
 }
 
@@ -678,9 +680,9 @@ export function attachPick(webPaneId: string, pick: Attachment) {
   const agent = agentBeside(webPaneId)
   if (!agent) return
   const n = agent.attachments.filter((a) => a.note && a.kind !== 'review').length + 1
-  agent.attachments.push({ ...pick, label: `選択範囲 ${n}` })
+  agent.attachments.push({ ...pick, label: `Selection ${n}` })
   focusPane(agent.id)
-  flash('選択範囲を agent の入力欄に添付しました。メッセージを書いて送信')
+  flash("Selection attached to the agent's input. Write a message and send")
 }
 
 // ── changes ─────────────────────────────────────────────────
@@ -710,15 +712,15 @@ export function baselinesNear(paneId: string): { path: string; snapshot: string 
 export function attachReview(diffPaneId: string, comments: ReviewComment[]) {
   const agent = agentBeside(diffPaneId)
   if (!agent || !comments.length) return
-  const body = comments.map((c, i) => `${i + 1}. ${c.file}:${c.line}${c.side === 'old' ? '（削除された行）' : ''}\n   > ${c.code.trim() || '（空行）'}\n   ${c.text.split('\n').join('\n   ')}`)
+  const body = comments.map((c, i) => `${i + 1}. ${c.file}:${c.line}${c.side === 'old' ? ' (deleted line)' : ''}\n   > ${c.code.trim() || '(empty line)'}\n   ${c.text.split('\n').join('\n   ')}`)
   agent.attachments.push({
     path: `review:${Date.now()}`,
-    label: `レビュー ${comments.length} 件`,
-    note: `差分へのレビューコメント（${comments.length} 件）:\n\n${body.join('\n\n')}`,
+    label: `${comments.length} review comment${comments.length === 1 ? '' : 's'}`,
+    note: `Review comments on the diff (${comments.length}):\n\n${body.join('\n\n')}`,
     kind: 'review',
   })
   focusPane(agent.id)
-  flash('レビューコメントを agent の入力欄に添付しました。そのまま送信できます')
+  flash("Review comments attached to the agent's input. Ready to send")
 }
 
 // ── start-up ────────────────────────────────────────────────
@@ -762,9 +764,9 @@ function onBridge(ev: any) {
     // Finished work is heard too, except a quick answer in the pane being looked at.
     if (ev.ev === 'result' && at && state.config.sound !== false && (!watched || ev.durationMs >= QUIET_UNDER_MS)) playDone(ev.ok !== false)
     if (at && !watched) {
-      const what = ev.ev === 'permission' ? '承認待ち' : ev.ok === false ? '中断・エラー' : '完了'
+      const what = ev.ev === 'permission' ? 'Needs approval' : ev.ok === false ? 'Stopped or failed' : 'Done'
       if (ev.ev === 'result') agent.unread = true
-      if (tab()?.focus !== ev.id) flash(`${at.space.name} / ${at.tab.name ?? `タブ ${at.ti + 1}`}: ${what}`)
+      if (tab()?.focus !== ev.id) flash(`${at.space.name} / ${at.tab.name ?? `Tab ${at.ti + 1}`}: ${what}`)
       if (!state.windowFocused && state.config.notify !== false) {
         const last = [...agent.entries].reverse().find((e) => e.kind === 'assistant' && !e.sub)
         const body = ev.ev === 'permission' ? `${toolLabel(ev.tool)} ${toolSummary(ev.tool, ev.input ?? {}, agent.cwd, state.home)}` : last?.kind === 'assistant' ? last.text.trim().split('\n')[0] : ''
@@ -788,7 +790,7 @@ export async function init() {
   zoomTo(s.zoom ?? 1)
   api.onZoom?.((f) => {
     zoomTo(f)
-    flash(`文字の大きさ ${Math.round(f * 100)}%`)
+    flash(`Text size ${Math.round(f * 100)}%`)
   })
   state.config = { ...state.config, ...s.config, agent: { ...state.config.agent, ...(s.config.agent ?? {}) } }
   state.usage = s.shared.usage ?? []

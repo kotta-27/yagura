@@ -26,7 +26,7 @@ const cut = computed(() => (props.limit && rows.value.length > props.limit ? row
     <div v-for="(r, i) in cut ? rows.slice(0, limit) : rows" :key="i" class="row" :class="{ add: r.sign === '+', del: r.sign === '-' }">
       <span class="sign">{{ r.sign }}</span><span class="text">{{ r.text || ' ' }}</span>
     </div>
-    <div v-if="cut" class="more">… ほか {{ cut }} 行</div>
+    <div v-if="cut" class="more">… {{ cut }} more lines</div>
   </div>
 </template>
 

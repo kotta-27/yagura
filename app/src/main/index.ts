@@ -101,7 +101,7 @@ function record(ev: BridgeEvent) {
   if (!log) return
   log.push(ev)
   // On disk a long output is cut: the conversation should come back, not every byte a command printed.
-  const text = ev.ev === 'tool_result' && typeof ev.text === 'string' && ev.text.length > MAX_KEPT_RESULT ? ev.text.slice(0, MAX_KEPT_RESULT) + '\n…（保存時に省略）' : ev.text
+  const text = ev.ev === 'tool_result' && typeof ev.text === 'string' && ev.text.length > MAX_KEPT_RESULT ? ev.text.slice(0, MAX_KEPT_RESULT) + '\n… (truncated when saved)' : ev.text
   try {
     appendFileSync(transcriptOf(ev.id), JSON.stringify(text === ev.text ? ev : { ...ev, text }) + '\n')
   } catch {
@@ -159,7 +159,7 @@ function startBridge() {
   const child = spawn(process.env.YAGURA_NODE ?? 'node', [script], { env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
   bridge = child
   child.on('error', (err) => {
-    bridgeError = `ブリッジを起動できません: ${err.message}`
+    bridgeError = `Couldn't start the bridge: ${err.message}`
     toWindow('bridge:event', { ev: 'error', id: null, message: bridgeError })
   })
   child.stderr.on('data', () => {})
@@ -179,7 +179,7 @@ function startBridge() {
   })
   child.on('exit', () => {
     if (bridge === child) bridge = null
-    toWindow('bridge:event', { ev: 'error', id: null, message: 'ブリッジが終了しました' })
+    toWindow('bridge:event', { ev: 'error', id: null, message: 'The bridge exited' })
   })
 }
 
@@ -346,13 +346,13 @@ ipcMain.handle('git:branch', (_e, cwd: string) => git(cwd, ['branch', '--show-cu
 /** Creates ~/.yagura/worktrees/<repo>/<name> on branch yagura/<name>. */
 ipcMain.handle('git:worktree', async (_e, dir: string, name: string) => {
   const root = await git(dir, ['rev-parse', '--show-toplevel'])
-  if (!root) return { error: 'git リポジトリではありません' }
+  if (!root) return { error: 'Not a git repository' }
   const path = join(STATE_DIR, 'worktrees', basename(root), name)
-  if (existsSync(path)) return { error: `既にあります: ${path}` }
+  if (existsSync(path)) return { error: `Already exists: ${path}` }
   const branch = `yagura/${name}`
   const exists = (await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])) !== null
   const made = await git(root, exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path])
-  return made === null ? { error: 'worktree を作れませんでした' } : { path, branch }
+  return made === null ? { error: "Couldn't create the worktree" } : { path, branch }
 })
 
 // ── notices ─────────────────────────────────────────────────
@@ -455,8 +455,8 @@ ipcMain.handle('diff:git', async (_e, cwd: string, scope: 'work' | 'last') => {
   const root = top.trim()
   const head = (await gitOut(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])) !== null
   if (scope === 'last') {
-    if (!head) return { repo: true, root, patch: '', note: 'まだコミットがありません' }
-    const shown = (await gitOut(root, ['show', '--no-color', '--no-ext-diff', '-M', '--format=%h %s（%an、%ar）', 'HEAD'])) ?? ''
+    if (!head) return { repo: true, root, patch: '', note: 'No commits yet' }
+    const shown = (await gitOut(root, ['show', '--no-color', '--no-ext-diff', '-M', '--format=%h %s (%an, %ar)', 'HEAD'])) ?? ''
     const cut = shown.indexOf('\n')
     return { repo: true, root, patch: shown.slice(cut + 1), note: shown.slice(0, cut) }
   }
@@ -471,7 +471,7 @@ ipcMain.handle('diff:git', async (_e, cwd: string, scope: 'work' | 'last') => {
     }
     return (await gitOut(root, ['diff', '--no-color', '--no-index', '--', '/dev/null', rel], [0, 1])) ?? ''
   })
-  const note = listed.length > fresh.length ? `新しいファイルは ${fresh.length} 件まで表示（ほか ${listed.length - fresh.length} 件）` : ''
+  const note = listed.length > fresh.length ? `Showing the first ${fresh.length} new files (${listed.length - fresh.length} more)` : ''
   return { repo: true, root, patch: tracked + parts.join(''), note }
 })
 
@@ -570,65 +570,65 @@ function buildMenu() {
   const template: MenuItemConstructorOptions[] = [
     {
       label: 'yagura',
-      submenu: [{ role: 'about' }, { type: 'separator' }, act('設定…', 'Cmd+,', 'settings'), { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { type: 'separator' }, { role: 'quit' }],
+      submenu: [{ role: 'about' }, { type: 'separator' }, act('Settings…', 'Cmd+,', 'settings'), { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { type: 'separator' }, { role: 'quit' }],
     },
     {
-      label: 'ファイル',
+      label: 'File',
       submenu: [
-        act('新しいタブ…', 'Cmd+T', 'new-tab'),
-        act('新しい agent タブ', 'Cmd+Shift+A', 'new', 'agent'),
-        act('新しいターミナル タブ', 'Cmd+Shift+T', 'new', 'term'),
-        act('新しいスペース…', 'Cmd+Shift+N', 'new-space'),
+        act('New tab…', 'Cmd+T', 'new-tab'),
+        act('New agent tab', 'Cmd+Shift+A', 'new', 'agent'),
+        act('New terminal tab', 'Cmd+Shift+T', 'new', 'term'),
+        act('New space…', 'Cmd+Shift+N', 'new-space'),
         { type: 'separator' },
-        act('ペインを閉じる', 'Cmd+W', 'close-pane'),
-        { label: 'ウィンドウを閉じる', accelerator: 'Cmd+Shift+W', role: 'close' },
+        act('Close pane', 'Cmd+W', 'close-pane'),
+        { label: 'Close window', accelerator: 'Cmd+Shift+W', role: 'close' },
       ],
     },
-    { label: '編集', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     {
-      label: 'ペイン',
+      label: 'Pane',
       submenu: [
-        act('右に分割…', 'Cmd+D', 'split', 'row'),
-        act('下に分割…', 'Cmd+Shift+D', 'split', 'col'),
-        act('最大化 / 戻す', 'Cmd+Shift+Enter', 'zoom'),
+        act('Split right…', 'Cmd+D', 'split', 'row'),
+        act('Split down…', 'Cmd+Shift+D', 'split', 'col'),
+        act('Maximize / restore', 'Cmd+Shift+Enter', 'zoom'),
         { type: 'separator' },
-        act('対応待ちの agent へ', 'Cmd+J', 'attention'),
-        act('ペインを探して移動…', 'Cmd+K', 'switcher'),
+        act('Go to agent needing attention', 'Cmd+J', 'attention'),
+        act('Go to pane…', 'Cmd+K', 'switcher'),
         { type: 'separator' },
-        act('プレビューを右に表示', 'Cmd+Shift+P', 'preview'),
-        act('変更（差分）を右に表示', 'Cmd+Shift+G', 'diff'),
-        act('範囲を選んで agent に渡す', 'Cmd+Shift+S', 'select'),
-        act('プレビューの表示サイズを切り替え', 'Cmd+Shift+M', 'viewport'),
+        act('Show preview on the right', 'Cmd+Shift+P', 'preview'),
+        act('Show changes on the right', 'Cmd+Shift+G', 'diff'),
+        act('Select an area for the agent', 'Cmd+Shift+S', 'select'),
+        act('Switch preview screen size', 'Cmd+Shift+M', 'viewport'),
         { type: 'separator' },
-        act('左のペインへ', 'Cmd+Alt+Left', 'focus', 'left'),
-        act('右のペインへ', 'Cmd+Alt+Right', 'focus', 'right'),
-        act('上のペインへ', 'Cmd+Alt+Up', 'focus', 'up'),
-        act('下のペインへ', 'Cmd+Alt+Down', 'focus', 'down'),
+        act('Focus left pane', 'Cmd+Alt+Left', 'focus', 'left'),
+        act('Focus right pane', 'Cmd+Alt+Right', 'focus', 'right'),
+        act('Focus pane above', 'Cmd+Alt+Up', 'focus', 'up'),
+        act('Focus pane below', 'Cmd+Alt+Down', 'focus', 'down'),
         { type: 'separator' },
-        act('ペインを左へ移す', 'Cmd+Alt+Shift+Left', 'move', 'left'),
-        act('ペインを右へ移す', 'Cmd+Alt+Shift+Right', 'move', 'right'),
-        act('ペインを上へ移す', 'Cmd+Alt+Shift+Up', 'move', 'up'),
-        act('ペインを下へ移す', 'Cmd+Alt+Shift+Down', 'move', 'down'),
+        act('Move pane left', 'Cmd+Alt+Shift+Left', 'move', 'left'),
+        act('Move pane right', 'Cmd+Alt+Shift+Right', 'move', 'right'),
+        act('Move pane up', 'Cmd+Alt+Shift+Up', 'move', 'up'),
+        act('Move pane down', 'Cmd+Alt+Shift+Down', 'move', 'down'),
       ],
     },
     {
-      label: 'タブ',
+      label: 'Tab',
       submenu: [
-        act('次のタブ', 'Cmd+Shift+]', 'tab-step', 1),
-        act('前のタブ', 'Cmd+Shift+[', 'tab-step', -1),
+        act('Next tab', 'Cmd+Shift+]', 'tab-step', 1),
+        act('Previous tab', 'Cmd+Shift+[', 'tab-step', -1),
         { type: 'separator' },
-        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => act(`タブ ${n}`, `Cmd+${n}`, 'tab', n - 1)),
+        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => act(`Tab ${n}`, `Cmd+${n}`, 'tab', n - 1)),
       ],
     },
-    { label: '表示', submenu: [act('サイドバーを畳む / 開く', 'Cmd+B', 'sidebar'), { type: 'separator' },
-      { id: 'zoom-in', label: '文字を大きく', accelerator: 'CmdOrCtrl+Plus', click: () => zoomBy(ZOOM_STEP) },
+    { label: 'View', submenu: [act('Toggle sidebar', 'Cmd+B', 'sidebar'), { type: 'separator' },
+      { id: 'zoom-in', label: 'Larger text', accelerator: 'CmdOrCtrl+Plus', click: () => zoomBy(ZOOM_STEP) },
       // ⌘= on a US keyboard and ⌘; on a JIS one are where "+" is, unshifted.
-      { label: '文字を大きく', accelerator: 'CmdOrCtrl+=', click: () => zoomBy(ZOOM_STEP), visible: false, acceleratorWorksWhenHidden: true },
-      { label: '文字を大きく', accelerator: 'CmdOrCtrl+;', click: () => zoomBy(ZOOM_STEP), visible: false, acceleratorWorksWhenHidden: true },
-      { id: 'zoom-out', label: '文字を小さく', accelerator: 'CmdOrCtrl+-', click: () => zoomBy(-ZOOM_STEP) },
-      { id: 'zoom-reset', label: '文字を元の大きさに', accelerator: 'CmdOrCtrl+0', click: () => zoomBy(null) },
+      { label: 'Larger text', accelerator: 'CmdOrCtrl+=', click: () => zoomBy(ZOOM_STEP), visible: false, acceleratorWorksWhenHidden: true },
+      { label: 'Larger text', accelerator: 'CmdOrCtrl+;', click: () => zoomBy(ZOOM_STEP), visible: false, acceleratorWorksWhenHidden: true },
+      { id: 'zoom-out', label: 'Smaller text', accelerator: 'CmdOrCtrl+-', click: () => zoomBy(-ZOOM_STEP) },
+      { id: 'zoom-reset', label: 'Reset text size', accelerator: 'CmdOrCtrl+0', click: () => zoomBy(null) },
       { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
-    { label: 'ウィンドウ', role: 'windowMenu' },
+    { label: 'Window', role: 'windowMenu' },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

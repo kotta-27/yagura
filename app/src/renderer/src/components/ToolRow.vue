@@ -26,8 +26,8 @@ const gist = computed(() => {
   const lines = t.result.split('\n').filter((l) => l.trim())
   if (t.status === 'err') return lines[0] ?? ''
   if (t.status !== 'ok' || !lines.length || t.images.length) return ''
-  if (t.name === 'Read') return `${linesOf(t.result).length} 行`
-  if (['Bash', 'Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(t.name)) return lines.length > 1 ? `${lines[0]}  (+${lines.length - 1} 行)` : lines[0]
+  if (t.name === 'Read') return `${linesOf(t.result).length} lines`
+  if (['Bash', 'Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(t.name)) return lines.length > 1 ? `${lines[0]}  (+${lines.length - 1} lines)` : lines[0]
   return ''
 })
 

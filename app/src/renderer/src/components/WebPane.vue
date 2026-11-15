@@ -80,8 +80,8 @@ const stageStyle = computed(() => {
 })
 const screenName = computed(() => {
   const v = props.pane.viewport
-  if (!v) return '合わせる'
-  const known = SCREENS.find((x) => x.view?.width === v.width)?.name ?? '幅'
+  if (!v) return 'Fit'
+  const known = SCREENS.find((x) => x.view?.width === v.width)?.name ?? 'Width'
   return `${known} ${v.width}`
 })
 const zoomNote = computed(() => (frame.value && frame.value.scale < 0.995 ? `${Math.round(frame.value.scale * 100)}%` : ''))
@@ -92,7 +92,7 @@ function setScreen(view: Viewport | null) {
 }
 function setCustom() {
   const n = Math.round(Number(customWidth.value))
-  if (!(n >= 240 && n <= 3840)) return flash('幅は 240〜3840 の数字で', true)
+  if (!(n >= 240 && n <= 3840)) return flash('Width must be a number from 240 to 3840', true)
   setScreen(screenOf(n))
   customWidth.value = ''
 }
@@ -135,7 +135,7 @@ onMounted(() => {
   on('page-title-updated', (e) => (props.pane.title = e.title || props.pane.title))
   on('did-fail-load', (e) => {
     // -3 is "aborted": a newer navigation replaced this one.
-    if (e.isMainFrame && e.errorCode !== -3) failed.value = `${e.errorDescription}（${e.validatedURL}）`
+    if (e.isMainFrame && e.errorCode !== -3) failed.value = `${e.errorDescription} (${e.validatedURL})`
   })
   // Clicks inside the page never reach this window; its focus is how we hear of them.
   on('focus', () => focusPane(props.pane.id))
@@ -167,7 +167,7 @@ const marquee = ref<Box | null>(null)
 const capturing = ref(false)
 
 function startSelect() {
-  if (!ready || !props.pane.url) return flash('ページを開いてから選んでください', true)
+  if (!ready || !props.pane.url) return flash('Open a page first', true)
   selecting.value = true
   hover.value = null
   marquee.value = null
@@ -225,16 +225,16 @@ async function onUp() {
     const cut = { x, y, width: Math.min(view.width, area.x + area.width + pad) - x, height: Math.min(view.height, area.y + area.height + pad) - y }
     const shot = await api.captureWeb(el.getWebContentsId(), cut)
     if (!shot) throw new Error('capture failed')
-    const screen = frame.value ? `。画面幅 ${frame.value.width}px（${frame.value.mobile ? 'モバイル' : 'PC'}）として表示中` : ''
-    let note = `${props.pane.url} で選んだ範囲（添付画像）。ページ内の位置 x=${Math.round(cut.x / k)} y=${Math.round(cut.y / k)} 幅=${Math.round(cut.width / k)} 高さ=${Math.round(cut.height / k)}（CSS px）${screen}`
+    const screen = frame.value ? `. Shown at a screen width of ${frame.value.width}px (${frame.value.mobile ? 'mobile' : 'desktop'})` : ''
+    let note = `Area selected on ${props.pane.url} (attached image). Position in the page: x=${Math.round(cut.x / k)} y=${Math.round(cut.y / k)} width=${Math.round(cut.width / k)} height=${Math.round(cut.height / k)} (CSS px)${screen}`
     if (elements.length) {
-      note += '\n範囲内の要素:\n' + elements.slice(0, 6).map((it) => `- \`${it.selector}\`${it.text ? ` — 「${it.text.slice(0, 60)}」` : ''}`).join('\n')
-      note += `\n先頭の要素の HTML: ${elements[0].html}`
+      note += '\nElements in the area:\n' + elements.slice(0, 6).map((it) => `- \`${it.selector}\`${it.text ? ` — "${it.text.slice(0, 60)}"` : ''}`).join('\n')
+      note += `\nHTML of the first element: ${elements[0].html}`
     }
     cancelSelect()
     attachPick(props.pane.id, { path: shot.path, label: '', note })
   } catch {
-    flash('範囲を切り取れませんでした', true)
+    flash("Couldn't capture the area", true)
     cancelSelect()
   } finally {
     capturing.value = false
@@ -247,21 +247,21 @@ const boxStyle = (b: Box) => ({ left: b.x + 'px', top: b.y + 'px', width: b.widt
 <template>
   <div class="web">
     <div class="bar">
-      <button class="btn ghost small icon" title="戻る" :disabled="!canBack" @click="wv?.goBack()"><Icon name="back" :size="13" /></button>
-      <button class="btn ghost small icon" title="進む" :disabled="!canForward" @click="wv?.goForward()"><Icon name="forward" :size="13" /></button>
-      <button class="btn ghost small icon" title="再読み込み" @click="wv?.reload()"><i v-if="loading" class="spinner" /><Icon v-else name="reload" :size="13" /></button>
+      <button class="btn ghost small icon" title="Back" :disabled="!canBack" @click="wv?.goBack()"><Icon name="back" :size="13" /></button>
+      <button class="btn ghost small icon" title="Forward" :disabled="!canForward" @click="wv?.goForward()"><Icon name="forward" :size="13" /></button>
+      <button class="btn ghost small icon" title="Reload" @click="wv?.reload()"><i v-if="loading" class="spinner" /><Icon v-else name="reload" :size="13" /></button>
       <input
         ref="addressInput"
         :value="shownAddress"
         class="field address selectable"
-        placeholder="URL（例: localhost:3000）またはファイルのパス"
+        placeholder="URL (e.g. localhost:3000) or file path"
         spellcheck="false"
         @input="address = ($event.target as HTMLInputElement).value"
         @keydown.enter.prevent="!$event.isComposing && navigate(address)"
         @focus="($event.target as HTMLInputElement).select()"
       />
       <div class="size">
-        <button class="btn small" :class="{ set: !!pane.viewport }" title="表示サイズ（⇧⌘M で切り替え）" @click="sizeMenu = !sizeMenu">
+        <button class="btn small" :class="{ set: !!pane.viewport }" title="Screen size (⇧⌘M to switch)" @click="sizeMenu = !sizeMenu">
           <Icon name="screen" :size="13" /><span class="word">{{ screenName }}</span><span v-if="zoomNote" class="zoom">{{ zoomNote }}</span>
         </button>
         <template v-if="sizeMenu">
@@ -269,19 +269,19 @@ const boxStyle = (b: Box) => ({ left: b.x + 'px', top: b.y + 'px', width: b.widt
           <div class="size-menu" @keydown.esc="sizeMenu = false">
             <button v-for="x in SCREENS" :key="x.name" class="choice" :class="{ on: (x.view?.width ?? 0) === (pane.viewport?.width ?? 0) }" @click="setScreen(x.view)">
               <span>{{ x.name }}</span>
-              <span class="dim">{{ x.view ? (x.view.height ? `${x.view.width} × ${x.view.height}` : `幅 ${x.view.width}`) : '' }}</span>
+              <span class="dim">{{ x.view ? (x.view.height ? `${x.view.width} × ${x.view.height}` : `width ${x.view.width}`) : '' }}</span>
             </button>
             <form class="custom" @submit.prevent="setCustom">
-              <span>幅を指定</span>
+              <span>Custom width</span>
               <input v-model="customWidth" class="field" inputmode="numeric" placeholder="px" spellcheck="false" />
             </form>
           </div>
         </template>
       </div>
-      <button class="btn small" :class="{ primary: selecting }" title="範囲を選んで agent に渡す (⇧⌘S)" @click="selecting ? cancelSelect() : startSelect()">
-        <Icon name="pick" :size="13" /><span class="word">{{ selecting ? '選択中' : '範囲を選ぶ' }}</span>
+      <button class="btn small" :class="{ primary: selecting }" title="Select an area and send it to the agent (⇧⌘S)" @click="selecting ? cancelSelect() : startSelect()">
+        <Icon name="pick" :size="13" /><span class="word">{{ selecting ? 'Selecting' : 'Select area' }}</span>
       </button>
-      <button class="btn ghost small icon" title="ブラウザで開く" :disabled="!pane.url" @click="pane.url && api.openUrl(pane.url)"><Icon name="external" :size="13" /></button>
+      <button class="btn ghost small icon" title="Open in browser" :disabled="!pane.url" @click="pane.url && api.openUrl(pane.url)"><Icon name="external" :size="13" /></button>
     </div>
 
     <div ref="viewEl" class="view" :class="{ framed: !!frame }">
@@ -301,19 +301,19 @@ const boxStyle = (b: Box) => ({ left: b.x + 'px', top: b.y + 'px', width: b.widt
         >
           <div v-if="hover && !marquee" class="hover" :style="boxStyle(hover)"><span>{{ hover.tag }}</span></div>
           <div v-if="marquee" class="marquee" :style="boxStyle(marquee)" />
-          <div class="pick-hint">ドラッグで囲む ／ クリックで要素を選ぶ　<kbd>Esc</kbd> やめる</div>
+          <div class="pick-hint">Drag to select an area / click to pick an element&emsp;<kbd>Esc</kbd> cancel</div>
         </div>
       </div>
 
       <div v-if="!pane.url" class="blank">
         <Icon name="web" :size="26" />
-        <p>上の欄に URL を入れて Enter</p>
-        <p class="hint">開発サーバーなら <code>localhost:3000</code> のように</p>
+        <p>Enter a URL above</p>
+        <p class="hint">For a dev server, try <code>localhost:3000</code></p>
       </div>
       <div v-else-if="failed" class="blank err">
-        <p>開けませんでした</p>
+        <p>Couldn't open the page</p>
         <p class="hint">{{ failed }}</p>
-        <button class="btn" @click="navigate(pane.url!)"><Icon name="reload" :size="13" /> もう一度</button>
+        <button class="btn" @click="navigate(pane.url!)"><Icon name="reload" :size="13" /> Try again</button>
       </div>
     </div>
   </div>

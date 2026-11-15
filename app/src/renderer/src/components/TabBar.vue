@@ -25,7 +25,7 @@ function closeTab(t: Tab) {
   const ids = leaves(t.layout)
   const talked = ids.some((id) => state.agents[id]?.asked)
   const run = () => ids.forEach(closePane)
-  if (talked) state.overlay = { type: 'confirm', title: 'タブを閉じますか？', detail: 'Claude との会話は失われます', yes: '閉じる', run }
+  if (talked) state.overlay = { type: 'confirm', title: 'Close this tab?', detail: 'The conversation with Claude will be lost', yes: 'Close', run }
   else run()
 }
 
@@ -61,7 +61,7 @@ const vSelectAll = {
         <span class="num">{{ i + 1 }}</span>
         <i v-if="look(t).working" class="spinner work" />
         <span v-else-if="look(t).waiting" class="dot" />
-        <span v-else-if="look(t).unread" class="dot done" title="完了（未確認）" />
+        <span v-else-if="look(t).unread" class="dot done" title="Done (unseen)" />
         <Icon v-else :name="look(t).type" :size="13" />
         <!-- the field sits in a button: its keys and clicks stay its own -->
         <input
@@ -78,11 +78,11 @@ const vSelectAll = {
           @keydown.stop="$event.key === 'Enter' ? !$event.isComposing && endRename(true) : $event.key === 'Escape' && endRename(false)"
           @blur="endRename(true)"
         />
-        <span v-else class="title" title="ダブルクリックで名前を変える">{{ look(t).title }}</span>
+        <span v-else class="title" title="Double-click to rename">{{ look(t).title }}</span>
         <span v-if="look(t).more" class="more">+{{ look(t).more }}</span>
-        <span class="x" title="タブを閉じる" @click.stop="closeTab(t)"><Icon name="close" :size="10" /></span>
+        <span class="x" title="Close tab" @click.stop="closeTab(t)"><Icon name="close" :size="10" /></span>
       </button>
-      <button class="add no-drag" title="新しいタブ (⌘T)" @click="state.overlay = { type: 'chooser', place: 'tab' }"><Icon name="plus" :size="13" /></button>
+      <button class="add no-drag" title="New tab (⌘T)" @click="state.overlay = { type: 'chooser', place: 'tab' }"><Icon name="plus" :size="13" /></button>
     </div>
     <div v-if="s()" class="where"><Icon name="folder" :size="12" /> {{ tilde(s()!.cwd) }}</div>
   </div>

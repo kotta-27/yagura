@@ -77,15 +77,15 @@ const working = computed(() => {
   const running = [...a.entries].reverse().find((e) => e.kind === 'tool' && e.status === 'running')
   // Subagents the turn is waiting on; ones left in the background are counted below the input instead.
   const subs = subagents.value.filter((t) => t.status === 'running')
-  let verb = '考えています…'
+  let verb = 'Thinking…'
   let detail = ''
-  if (a.phase === 'starting') verb = 'Claude Code を起動しています…'
-  else if (a.phase === 'responding') verb = '書いています…'
+  if (a.phase === 'starting') verb = 'Starting Claude Code…'
+  else if (a.phase === 'responding') verb = 'Writing…'
   else if (subs.length) {
-    verb = subs.length > 1 ? `subagent ${subs.length} 本が作業しています…` : 'subagent が作業しています…'
+    verb = subs.length > 1 ? `${subs.length} subagents working…` : 'subagent working…'
     detail = subs.length > 1 ? '' : String(subs[0].input.description ?? '')
   } else if (running?.kind === 'tool') {
-    verb = `${toolLabel(running.name)} を実行しています…`
+    verb = `Running ${toolLabel(running.name)}…`
     detail = toolSummary(running.name, running.input, a.cwd, state.home)
   }
   // Tool calls this turn, subagents' own included.
@@ -122,8 +122,8 @@ function deny() {
 
 const input = ref<HTMLTextAreaElement>()
 const LOCAL = [
-  { name: 'model', description: 'モデルを切り替える', argumentHint: '[モデル名]' },
-  { name: 'mode', description: '権限モードを切り替える', argumentHint: `[${PERMISSION_MODES.join('|')}]` },
+  { name: 'model', description: 'Switch model', argumentHint: '[model]' },
+  { name: 'mode', description: 'Switch permission mode', argumentHint: `[${PERMISSION_MODES.join('|')}]` },
 ]
 
 const completions = computed(() => {
@@ -301,7 +301,7 @@ async function onPaste(e: ClipboardEvent) {
   e.preventDefault()
   for (const f of files) {
     const path = await api.saveImage(new Uint8Array(await f.arrayBuffer()), f.type.split('/')[1] ?? 'png')
-    agent.value.attachments.push({ path, label: f.name && f.name !== 'image.png' ? f.name : '貼り付けた画像' })
+    agent.value.attachments.push({ path, label: f.name && f.name !== 'image.png' ? f.name : 'Pasted image' })
   }
 }
 
@@ -334,11 +334,11 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
     <div ref="scroller" class="scroll" @scroll="onScroll" @click="onLink">
       <div v-if="!agent.entries.length" class="hello">
         <div class="lantern" :class="agent.phase" />
-        <p v-if="agent.phase === 'starting'" class="state shimmer">Claude Code を起動しています…</p>
-        <p v-else-if="agent.phase === 'error'" class="state err">起動できませんでした</p>
-        <p v-else class="state">準備できました</p>
+        <p v-if="agent.phase === 'starting'" class="state shimmer">Starting Claude Code…</p>
+        <p v-else-if="agent.phase === 'error'" class="state err">Couldn't start</p>
+        <p v-else class="state">Ready</p>
         <p class="where">{{ tilde(agent.cwd) }}</p>
-        <p class="tips"><kbd>/</kbd> コマンド　<kbd>⌘V</kbd> 画像を貼る　<kbd>⇧Tab</kbd> 権限モード</p>
+        <p class="tips"><kbd>/</kbd> commands&emsp;<kbd>⌘V</kbd> paste image&emsp;<kbd>⇧Tab</kbd> permission mode</p>
       </div>
 
       <template v-for="b in blocks" :key="b.kind === 'group' ? b.key : b.index">
@@ -352,7 +352,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
                 <div v-if="e.images.length" class="pics">
                   <button v-for="(p, n) in e.images" :key="p" class="pic" @click="showImage(p)">
                     <img :src="fileSrc(p)" alt="" />
-                    <span v-if="e.notes[n]" class="tag">選択範囲 {{ n + 1 }}</span>
+                    <span v-if="e.notes[n]" class="tag">Selection {{ n + 1 }}</span>
                   </button>
                 </div>
                 <details v-for="(r, n) in e.reviews" :key="n" class="notes" open>
@@ -360,7 +360,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
                   <pre class="selectable">{{ r.split('\n').slice(2).join('\n') }}</pre>
                 </details>
                 <details v-if="e.notes.length" class="notes">
-                  <summary>選択範囲の情報 {{ e.notes.length }} 件（一緒に送信）</summary>
+                  <summary>Selection details: {{ e.notes.length }} (sent along)</summary>
                   <pre class="selectable">{{ e.notes.join('\n') }}</pre>
                 </details>
               </div>
@@ -372,10 +372,10 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
             <ToolRow v-else-if="e.kind === 'tool'" :tool="e" :cwd="agent.cwd" />
             <div v-else-if="e.kind === 'notice'" class="notice" :class="{ err: e.error }">{{ e.text }}</div>
             <div v-else-if="e.kind === 'done'" class="done" :class="{ err: !e.ok }">
-              <span>{{ e.ok ? '完了' : '失敗' }}</span>
+              <span>{{ e.ok ? 'Done' : 'Failed' }}</span>
               <span>{{ e.turns }} turns</span>
               <span>{{ e.secs.toFixed(1) }}s</span>
-              <span v-if="state.showCost">${{ e.cost.toFixed(2) }} API換算</span>
+              <span v-if="state.showCost">${{ e.cost.toFixed(2) }} API cost</span>
             </div>
           </template>
         </template>
@@ -389,8 +389,8 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
           <div><span class="shimmer">{{ working.verb }}</span><span v-if="working.detail" class="detail">{{ working.detail }}</span></div>
           <div class="sub">
             <span class="time">{{ working.elapsed }}</span>
-            <span v-if="working.tools">ツール {{ working.tools }} 回</span>
-            <span><kbd>Esc</kbd> で中断</span>
+            <span v-if="working.tools">{{ working.tools }} {{ working.tools === 1 ? 'tool' : 'tools' }}</span>
+            <span><kbd>Esc</kbd> to interrupt</span>
           </div>
         </div>
       </div>
@@ -398,8 +398,8 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
 
     <section v-if="pending" class="approval">
       <header>
-        <span class="ask">{{ pending.tool === 'ExitPlanMode' ? '計画を承認しますか？' : `${toolLabel(pending.tool)} を許可しますか？` }}</span>
-        <span v-if="pendingFrom" class="from" :title="pendingFrom">{{ pendingFrom }} から</span>
+        <span class="ask">{{ pending.tool === 'ExitPlanMode' ? 'Approve the plan?' : `Allow ${toolLabel(pending.tool)}?` }}</span>
+        <span v-if="pendingFrom" class="from" :title="pendingFrom">from {{ pendingFrom }}</span>
         <span v-if="agent.pending.length > 1" class="count">1 / {{ agent.pending.length }}</span>
       </header>
       <div class="what">
@@ -420,14 +420,14 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
         <pre v-else class="selectable">{{ JSON.stringify(pending.input, null, 2) }}</pre>
       </div>
       <footer v-if="!denying">
-        <button class="btn primary" @click="answer(agent, true)"><kbd>y</kbd> 許可</button>
-        <button class="btn" @click="answer(agent, true, true)"><kbd>a</kbd> 常に許可</button>
-        <button class="btn" @click="answer(agent, false)"><kbd>n</kbd> 拒否</button>
-        <button class="btn" @click="startDeny"><kbd>e</kbd> 理由を書いて拒否</button>
+        <button class="btn primary" @click="answer(agent, true)"><kbd>y</kbd> Allow</button>
+        <button class="btn" @click="answer(agent, true, true)"><kbd>a</kbd> Always allow</button>
+        <button class="btn" @click="answer(agent, false)"><kbd>n</kbd> Deny</button>
+        <button class="btn" @click="startDeny"><kbd>e</kbd> Deny with a reason</button>
       </footer>
       <footer v-else>
-        <input ref="reasonInput" v-model="reason" class="field" placeholder="拒否の理由（Claude に伝わります）" @keydown.enter.prevent="!$event.isComposing && deny()" @keydown.esc="denying = false" />
-        <button class="btn primary" @click="deny">拒否して伝える</button>
+        <input ref="reasonInput" v-model="reason" class="field" placeholder="Reason (Claude will see it)" @keydown.enter.prevent="!$event.isComposing && deny()" @keydown.esc="denying = false" />
+        <button class="btn primary" @click="deny">Deny</button>
       </footer>
     </section>
 
@@ -439,14 +439,14 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
         </button>
       </div>
       <div v-if="fileMatches.length" class="menu">
-        <div class="menu-title">ファイル</div>
+        <div class="menu-title">Files</div>
         <button v-for="(f, i) in fileMatches" :key="f" class="item" :class="{ on: i === fileSel }" @mouseenter="fileSel = i" @click="useFile()">
           <span class="cmd-name">{{ f.slice(f.lastIndexOf('/') + 1) }}</span>
           <span class="desc">{{ f.slice(0, f.lastIndexOf('/') + 1) }}</span>
         </button>
       </div>
       <div v-if="modelMenu" class="menu">
-        <div class="menu-title">モデル</div>
+        <div class="menu-title">Model</div>
         <button v-for="(m, i) in models" :key="m.value" class="item" :class="{ on: i === modelSel }" @mouseenter="modelSel = i" @click="pickModel(i)">
           <span class="cmd-name"><Icon v-if="i === currentModel" name="check" :size="12" class="tick" />{{ m.displayName }}</span>
           <span class="desc">{{ m.description }}</span>
@@ -458,7 +458,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
           <div v-if="at.kind === 'review'" class="shot words" :title="at.note"><Icon name="note" :size="13" />{{ at.note?.split('\n').slice(2).join('\n') }}</div>
           <button v-else class="shot" @click="showImage(at.path, at.label)"><img :src="fileSrc(at.path)" alt="" /></button>
           <figcaption>{{ at.label }}</figcaption>
-          <button class="remove" title="外す" @click="agent.attachments.splice(i, 1)"><Icon name="close" :size="9" /></button>
+          <button class="remove" title="Remove" @click="agent.attachments.splice(i, 1)"><Icon name="close" :size="9" /></button>
         </figure>
       </div>
 
@@ -469,7 +469,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
           v-model="agent.input"
           rows="1"
           class="selectable"
-          :placeholder="agent.dormant ? 'メッセージを送ると、前回の続きから再開します' : 'メッセージ（画像は貼り付け・ドロップ）'"
+          :placeholder="agent.dormant ? 'Send a message to resume where you left off' : 'Message (paste or drop images)'"
           spellcheck="false"
           @keydown="onKey"
           @keyup="track"
@@ -477,18 +477,18 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
           @paste="onPaste"
           @input="grow"
         />
-        <button v-if="busy" class="btn icon stop" title="中断 (Esc)" @click="interrupt(agent)"><Icon name="stop" :size="12" /></button>
-        <button v-else class="btn icon primary" title="送信 (Enter)" :disabled="!agent.input.trim() && !agent.attachments.length" @click="submit"><Icon name="send" :size="13" /></button>
+        <button v-if="busy" class="btn icon stop" title="Interrupt (Esc)" @click="interrupt(agent)"><Icon name="stop" :size="12" /></button>
+        <button v-else class="btn icon primary" title="Send (Enter)" :disabled="!agent.input.trim() && !agent.attachments.length" @click="submit"><Icon name="send" :size="13" /></button>
       </div>
 
       <div class="foot">
-        <button class="chip" title="権限モード (⇧Tab)" @click="setMode(agent)">権限 <b>{{ agent.permMode }}</b></button>
-        <button class="chip" title="モデル (/model)" @click="modelMenu ? (modelMenu = false) : openModels()">モデル <b>{{ modelLabel }}</b></button>
-        <span v-if="subagents.length" class="count live" title="subagent が作業中"><i class="spinner" /> subagent {{ subagents.length }} 本</span>
+        <button class="chip" title="Permission mode (⇧Tab)" @click="setMode(agent)">Permissions <b>{{ agent.permMode }}</b></button>
+        <button class="chip" title="Model (/model)" @click="modelMenu ? (modelMenu = false) : openModels()">Model <b>{{ modelLabel }}</b></button>
+        <span v-if="subagents.length" class="count live" title="subagents working"><i class="spinner" /> {{ subagents.length }} {{ subagents.length === 1 ? 'subagent' : 'subagents' }}</span>
         <span v-if="agent.turns" class="count">{{ agent.turns }} turns</span>
-        <span v-if="state.showCost && agent.cost" class="count">${{ agent.cost.toFixed(2) }} API換算</span>
+        <span v-if="state.showCost && agent.cost" class="count">${{ agent.cost.toFixed(2) }} API cost</span>
         <span class="grow" />
-        <span class="hint"><kbd>Enter</kbd> 送信　<kbd>⇧Enter</kbd> 改行</span>
+        <span class="hint"><kbd>Enter</kbd> send&emsp;<kbd>⇧Enter</kbd> new line</span>
       </div>
     </div>
   </div>
@@ -503,7 +503,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
   min-height: 0;
 }
 .agent.dropping::after {
-  content: 'ここに画像を置く';
+  content: 'Drop images here';
   position: absolute;
   inset: 8px;
   display: grid;

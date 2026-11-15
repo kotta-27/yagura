@@ -114,14 +114,14 @@ function startMove(e: MouseEvent, t: Tab, id: string) {
   window.addEventListener('keydown', cancel, true)
 }
 
-const DROP_NAMES = { left: '左に置く', right: '右に置く', up: '上に置く', down: '下に置く', swap: '入れ替える' }
+const DROP_NAMES = { left: 'Place left', right: 'Place right', up: 'Place above', down: 'Place below', swap: 'Swap' }
 
 function headline(id: string) {
   const pane = state.panes[id]
   const agent = state.agents[id]
   if (!agent) return { title: pane.title, note: '' }
   const note =
-    agent.phase === 'waiting' ? `承認待ち · ${agent.activity ?? ''}` : agent.asked && isBusy(agent) ? (agent.activity ? `実行中 · ${agent.activity}` : '作業中') : agent.phase === 'error' ? 'エラー' : ''
+    agent.phase === 'waiting' ? `Needs approval · ${agent.activity ?? ''}` : agent.asked && isBusy(agent) ? (agent.activity ? `Running · ${agent.activity}` : 'Working') : agent.phase === 'error' ? 'Error' : ''
   return { title: 'agent', note }
 }
 </script>
@@ -138,15 +138,15 @@ function headline(id: string) {
           @mousedown.capture="t.focus !== r.id && focusPane(r.id)"
         >
           <section class="pane" :class="{ focus: t.focus === r.id, lone: leaves(t.layout).length === 1 }">
-            <header v-if="leaves(t.layout).length > 1" title="ドラッグでほかのペインの上下左右へ" @mousedown="startMove($event, t, r.id)">
+            <header v-if="leaves(t.layout).length > 1" title="Drag onto another pane to move it" @mousedown="startMove($event, t, r.id)">
               <Icon :name="state.panes[r.id].type" :size="12" />
               <span class="title">{{ headline(r.id).title }}</span>
               <span v-if="headline(r.id).note" class="note">{{ headline(r.id).note }}</span>
               <span class="grow" />
               <!-- what this place shows: another kind takes it -->
-              <button class="btn ghost small icon kinds" :popovertarget="`kinds-${r.id}`" title="ここに表示するものを切り替える"><Icon name="swap" :size="11" /></button>
+              <button class="btn ghost small icon kinds" :popovertarget="`kinds-${r.id}`" title="Change what this pane shows"><Icon name="swap" :size="11" /></button>
               <div :id="`kinds-${r.id}`" popover class="menu">
-                <div class="menu-title">ここに表示する</div>
+                <div class="menu-title">Show here</div>
                 <button
                   v-for="k in KINDS"
                   :key="k"
@@ -160,10 +160,10 @@ function headline(id: string) {
                   <Icon :name="k" :size="13" />{{ KIND_NAMES[k] }}<Icon v-if="state.panes[r.id].type === k" name="check" :size="12" class="tick" />
                 </button>
                 <hr />
-                <button class="item" :popovertarget="`kinds-${r.id}`" popovertargetaction="hide" @click="paneToNewTab(r.id)"><Icon name="plus" :size="13" />新しいタブに出す</button>
+                <button class="item" :popovertarget="`kinds-${r.id}`" popovertargetaction="hide" @click="paneToNewTab(r.id)"><Icon name="plus" :size="13" />Move to new tab</button>
               </div>
-              <button class="btn ghost small icon" :title="t.zoom ? '元に戻す' : '最大化'" @click="t.zoom = !t.zoom"><Icon name="zoom" :size="11" /></button>
-              <button class="btn ghost small icon" title="閉じる (⌘W)" @click="requestClose(r.id)"><Icon name="close" :size="11" /></button>
+              <button class="btn ghost small icon" :title="t.zoom ? 'Restore' : 'Maximize'" @click="t.zoom = !t.zoom"><Icon name="zoom" :size="11" /></button>
+              <button class="btn ghost small icon" title="Close (⌘W)" @click="requestClose(r.id)"><Icon name="close" :size="11" /></button>
             </header>
             <div class="body">
               <AgentPane v-if="state.panes[r.id].type === 'agent'" :pane="state.panes[r.id]" :focused="t.focus === r.id && si === state.active && ti === s.active" />
@@ -189,8 +189,8 @@ function headline(id: string) {
         </div>
       </div>
       <div v-if="si === state.active && !s.tabs.length" class="empty">
-        <p>このスペースにはタブがありません</p>
-        <button class="btn primary" @click="state.overlay = { type: 'chooser', place: 'tab' }"><Icon name="plus" :size="13" /> タブを開く</button>
+        <p>No tabs in this space</p>
+        <button class="btn primary" @click="state.overlay = { type: 'chooser', place: 'tab' }"><Icon name="plus" :size="13" /> Open a tab</button>
         <p class="hint"><kbd>⌘T</kbd></p>
       </div>
     </template>

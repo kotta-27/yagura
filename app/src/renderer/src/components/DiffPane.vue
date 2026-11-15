@@ -13,9 +13,9 @@ const props = defineProps<{ pane: Pane; focused: boolean }>()
 const api = window.yagura
 
 const SCOPES: { id: DiffScope; name: string; hint: string }[] = [
-  { id: 'work', name: '未コミット', hint: 'HEAD からの変更と、新しいファイル' },
-  { id: 'last', name: '直前のコミット', hint: '最後のコミットが変えたもの' },
-  { id: 'agent', name: 'agent の変更', hint: 'この Space の agent が Edit / Write で変えたファイル（git がなくても見られる）' },
+  { id: 'work', name: 'Uncommitted', hint: 'Changes since HEAD, plus new files' },
+  { id: 'last', name: 'Last commit', hint: 'What the last commit changed' },
+  { id: 'agent', name: 'Agent edits', hint: "Files this space's agents changed with Edit / Write (works without git)" },
 ]
 /** Files longer than this start folded, so one generated file does not bury the rest. */
 const BIG = 800
@@ -355,12 +355,12 @@ watch(
       </div>
       <span class="grow" />
       <span v-if="files.length" class="totals">
-        {{ files.length }} ファイル <b class="add">+{{ totals.add }}</b> <b class="del">−{{ totals.del }}</b>
+        {{ files.length }} {{ files.length === 1 ? 'file' : 'files' }} <b class="add">+{{ totals.add }}</b> <b class="del">−{{ totals.del }}</b>
       </span>
-      <button class="btn ghost small" :title="split ? '重ねて表示 (s)' : '左右に並べて表示 (s)'" @click="pane.split = !split">
-        <Icon :name="split ? 'splitCol' : 'splitRow'" :size="12" /> {{ split ? '重ねる' : '並べる' }}
+      <button class="btn ghost small" :title="split ? 'Unified view (s)' : 'Side-by-side view (s)'" @click="pane.split = !split">
+        <Icon :name="split ? 'splitCol' : 'splitRow'" :size="12" /> {{ split ? 'Unified' : 'Side by side' }}
       </button>
-      <button class="btn ghost small icon" title="読み直す (r)" @click="load()"><i v-if="info.busy" class="spinner" /><Icon v-else name="reload" :size="12" /></button>
+      <button class="btn ghost small icon" title="Refresh (r)" @click="load()"><i v-if="info.busy" class="spinner" /><Icon v-else name="reload" :size="12" /></button>
     </div>
     <p v-if="info.note" class="about">{{ info.note }}</p>
 
@@ -377,26 +377,26 @@ watch(
       </nav>
 
       <div ref="stream" class="stream selectable" @scroll.passive="onScroll">
-        <div v-if="!info.loaded" class="blank"><i class="spinner" /> 差分を読んでいます…</div>
+        <div v-if="!info.loaded" class="blank"><i class="spinner" /> Loading diff…</div>
         <div v-else-if="scope !== 'agent' && !info.repo" class="blank">
-          <p>ここは git リポジトリではありません</p>
-          <p class="hint">agent が編集したファイルなら、編集前との差分を見られます</p>
-          <button class="btn primary" @click="pane.scope = 'agent'">agent の変更を見る</button>
+          <p>Not a git repository</p>
+          <p class="hint">Files edited by an agent can still be compared with their earlier version</p>
+          <button class="btn primary" @click="pane.scope = 'agent'">Show agent edits</button>
         </div>
         <div v-else-if="!files.length" class="blank">
           <template v-if="scope === 'agent'">
-            <p>この Space の agent は、まだファイルを編集していません</p>
-            <p class="hint">Edit / Write での編集が対象です。Bash で書き換えたものは{{ info.repo ? '「未コミット」で見られます' : '拾えません（git があれば「未コミット」で見られます）' }}</p>
+            <p>No agent in this space has edited files yet</p>
+            <p class="hint">Only edits made with Edit / Write show here. Changes made through Bash {{ info.repo ? 'show under Uncommitted' : "aren't tracked (with git, they show under Uncommitted)" }}</p>
           </template>
-          <p v-else>{{ scope === 'work' ? '変更はありません' : (info.note || '表示するものがありません') }}</p>
+          <p v-else>{{ scope === 'work' ? 'No changes' : (info.note || 'Nothing to show') }}</p>
         </div>
 
         <div v-if="adrift.length" class="adrift">
-          <p>行が差分からなくなったコメント</p>
+          <p>Comments on lines no longer in the diff</p>
           <div v-for="c in adrift" :key="c.id" class="note">
             <span class="where">{{ c.file }}:{{ c.line }}</span>
             <span class="text">{{ c.text }}</span>
-            <button class="btn ghost small" @click="drop(c)">消す</button>
+            <button class="btn ghost small" @click="drop(c)">Delete</button>
           </div>
         </div>
 
@@ -409,12 +409,12 @@ watch(
             >
             <span v-if="f.add || f.del" class="count"><b class="add">+{{ f.add }}</b> <b class="del">−{{ f.del }}</b></span>
             <span class="grow" />
-            <button v-if="absOf(f) && f.status !== 'deleted'" class="btn ghost small icon" title="ファイルを開く" @click.stop="api.openPath(absOf(f)!)"><Icon name="external" :size="11" /></button>
+            <button v-if="absOf(f) && f.status !== 'deleted'" class="btn ghost small icon" title="Open file" @click.stop="api.openPath(absOf(f)!)"><Icon name="external" :size="11" /></button>
           </header>
 
           <template v-if="isOpen(f)">
-            <p v-if="f.binary" class="plain">バイナリ、または大きすぎるファイル（中身は表示しません）</p>
-            <p v-else-if="!f.hunks.length" class="plain">{{ f.status === 'renamed' ? '名前だけの変更' : '中身の変更はありません（権限や空ファイル）' }}</p>
+            <p v-if="f.binary" class="plain">Binary or too large (contents not shown)</p>
+            <p v-else-if="!f.hunks.length" class="plain">{{ f.status === 'renamed' ? 'Renamed only' : 'No content changes (mode change or empty file)' }}</p>
             <div v-for="(x, xi) in f.hunks" :key="xi" class="hunk" :class="{ on: hunkStart[fi] + xi === current }" :data-h="hunkStart[fi] + xi" @mousedown="current = hunkStart[fi] + xi">
               <div class="range">
                 <span>{{ x.range }}</span><span class="context">{{ x.context }}</span>
@@ -424,14 +424,14 @@ watch(
                   <template v-if="r.left">
                     <span class="no" :class="r.left.type">{{ r.left.old }}</span>
                     <div class="cell" :class="r.left.type">
-                      <button class="plus" title="この行にコメント" @click="write(f.path, r.left)">+</button><Code :line="r.left" />
+                      <button class="plus" title="Comment on this line" @click="write(f.path, r.left)">+</button><Code :line="r.left" />
                     </div>
                   </template>
                   <template v-else><span class="no none" /><div class="cell none" /></template>
                   <template v-if="r.right">
                     <span class="no" :class="r.right.type">{{ r.right.new }}</span>
                     <div class="cell" :class="r.right.type">
-                      <button class="plus" title="この行にコメント" @click="write(f.path, r.right)">+</button><Code :line="r.right" />
+                      <button class="plus" title="Comment on this line" @click="write(f.path, r.right)">+</button><Code :line="r.right" />
                     </div>
                   </template>
                   <template v-else><span class="no none" /><div class="cell none" /></template>
@@ -440,41 +440,41 @@ watch(
                   <span class="no" :class="(r.right ?? r.left)!.type">{{ r.left?.old }}</span>
                   <span class="no" :class="(r.right ?? r.left)!.type">{{ r.right?.new }}</span>
                   <div class="cell signed" :class="(r.right ?? r.left)!.type">
-                    <button class="plus" title="この行にコメント" @click="write(f.path, (r.right ?? r.left)!)">+</button><Code :line="(r.right ?? r.left)!" />
+                    <button class="plus" title="Comment on this line" @click="write(f.path, (r.right ?? r.left)!)">+</button><Code :line="(r.right ?? r.left)!" />
                   </div>
                 </div>
 
                 <template v-for="k in keysOf(f.path, r)" :key="k">
                   <template v-for="c in byLine.get(k)" :key="c.id">
                     <div v-if="draft?.id !== c.id" class="note" @click="rewrite(c)">
-                      <span class="where">{{ c.side === 'old' ? '削除行' : '行' }} {{ c.line }}</span>
+                      <span class="where">{{ c.side === 'old' ? 'Deleted line' : 'Line' }} {{ c.line }}</span>
                       <span class="text">{{ c.text }}</span>
-                      <button class="btn ghost small" @click.stop="drop(c)">消す</button>
+                      <button class="btn ghost small" @click.stop="drop(c)">Delete</button>
                     </div>
                   </template>
                   <div v-if="draft?.key === k" class="note writing">
-                    <textarea ref="draftInput" v-model="draft.text" rows="2" placeholder="この行へのコメント（agent への指摘）" spellcheck="false" @keydown.stop="onDraftKey" />
+                    <textarea ref="draftInput" v-model="draft.text" rows="2" placeholder="Comment on this line (for the agent)" spellcheck="false" @keydown.stop="onDraftKey" />
                     <div class="acts">
-                      <span class="hint"><kbd>Enter</kbd> 残す　<kbd>⇧Enter</kbd> 改行　<kbd>Esc</kbd> やめる</span>
-                      <button class="btn small primary" @click="keep">コメントを残す</button>
+                      <span class="hint"><kbd>Enter</kbd> save&emsp;<kbd>⇧Enter</kbd> new line&emsp;<kbd>Esc</kbd> cancel</span>
+                      <button class="btn small primary" @click="keep">Comment</button>
                     </div>
                   </div>
                 </template>
               </template>
             </div>
           </template>
-          <button v-else-if="sizeOf(f) > BIG && !folded.has(f.path)" class="plain open" @click="toggle(f)">大きな差分（{{ sizeOf(f) }} 行）— 開く</button>
+          <button v-else-if="sizeOf(f) > BIG && !folded.has(f.path)" class="plain open" @click="toggle(f)">Large diff ({{ sizeOf(f) }} lines) — show</button>
         </section>
       </div>
     </div>
 
     <div v-if="comments.length" class="review">
-      <span>コメント {{ comments.length }} 件</span>
+      <span>{{ comments.length }} {{ comments.length === 1 ? 'comment' : 'comments' }}</span>
       <span class="grow" />
-      <button class="btn ghost small" @click="pane.comments = []">すべて消す</button>
-      <button class="btn small primary" title="agent の入力欄に添付する (⌘Enter)" @click="send"><Icon name="send" :size="12" /> agent に渡す</button>
+      <button class="btn ghost small" @click="pane.comments = []">Delete all</button>
+      <button class="btn small primary" title="Attach to the agent's input (⌘Enter)" @click="send"><Icon name="send" :size="12" /> Send to agent</button>
     </div>
-    <div v-else-if="files.length" class="keys"><kbd>j</kbd><kbd>k</kbd> hunk　<kbd>[</kbd><kbd>]</kbd> ファイル　<kbd>c</kbd> コメント　<kbd>s</kbd> 並べ方　<kbd>r</kbd> 読み直す</div>
+    <div v-else-if="files.length" class="keys"><kbd>j</kbd><kbd>k</kbd> hunk&emsp;<kbd>[</kbd><kbd>]</kbd> file&emsp;<kbd>c</kbd> comment&emsp;<kbd>s</kbd> layout&emsp;<kbd>r</kbd> refresh</div>
   </div>
 </template>
 

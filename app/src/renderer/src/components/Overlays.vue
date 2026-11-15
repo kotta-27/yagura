@@ -17,15 +17,15 @@ const close = () => (state.overlay = null)
 const shown = ref(state.overlay)
 
 const KINDS: { key: string; type: PaneType; name: string; desc: string }[] = [
-  { key: 'a', type: 'agent', name: 'agent', desc: 'Claude と会話して作業する' },
-  { key: 's', type: 'term', name: 'ターミナル', desc: 'シェル（本物の Claude Code もここで claude）' },
-  { key: 'w', type: 'web', name: 'プレビュー', desc: 'ページを表示して、範囲を選んで指示' },
-  { key: 'd', type: 'diff', name: '変更', desc: 'コードの差分を読み、行にコメントして agent に渡す' },
+  { key: 'a', type: 'agent', name: 'agent', desc: 'Work with Claude in a conversation' },
+  { key: 's', type: 'term', name: 'Terminal', desc: 'A shell (run claude here for the real Claude Code)' },
+  { key: 'w', type: 'web', name: 'Preview', desc: 'Show a page, select an area and give instructions' },
+  { key: 'd', type: 'diff', name: 'Changes', desc: 'Read the diff, comment on lines and send them to an agent' },
 ]
 const chooserTitle = computed(() => {
   const o = state.overlay
   if (o?.type !== 'chooser') return ''
-  return o.place === 'tab' ? '新しいタブ' : o.place === 'row' ? '右に分割' : '下に分割'
+  return o.place === 'tab' ? 'New tab' : o.place === 'row' ? 'Split right' : 'Split down'
 })
 function choose(type: PaneType) {
   const o = state.overlay
@@ -46,9 +46,9 @@ async function pickDir() {
 async function submitSpace() {
   const dir = untilde(form.dir.trim())
   form.error = ''
-  if (!(await api.dirExists(dir))) return void (form.error = `フォルダがありません: ${form.dir}`)
+  if (!(await api.dirExists(dir))) return void (form.error = `Folder not found: ${form.dir}`)
   if (form.worktree) {
-    if (!slug.value) return void (form.error = 'worktree には英数字の名前が必要です')
+    if (!slug.value) return void (form.error = 'A worktree needs an alphanumeric name')
     const r = await api.gitWorktree(dir, slug.value)
     if (r.error) return void (form.error = r.error)
     close()
@@ -60,33 +60,33 @@ async function submitSpace() {
 
 // ── keys ────────────────────────────────────────────────────
 const SHORTCUTS: [string, string][] = [
-  ['⌘T', '新しいタブ（種類を選ぶ）'],
-  ['⇧⌘A  ⇧⌘T', 'agent / ターミナルのタブをすぐ開く'],
-  ['⌘D  ⇧⌘D', '右 / 下に分割'],
-  ['⌘W', 'ペインを閉じる'],
-  ['⌥⌘←→↑↓', 'ペインを移動'],
-  ['⇧⌥⌘←→↑↓', 'ペインをその方向へ移す（隣と入れ替え、なければ端へ）'],
-  ['⇧⌘↩', 'ペインを最大化 / 戻す'],
-  ['⌘1–9  ⇧⌘[ ]', 'タブを選ぶ / 前後'],
-  ['⇧⌘N', '新しいスペース'],
-  ['⇧⌘P', 'プレビューを右に開く'],
-  ['⇧⌘S', 'プレビューで範囲を選んで agent に渡す'],
-  ['⇧⌘M', 'プレビューの表示サイズを切り替え（スマホ・タブレット・PC）'],
-  ['⇧⌘G', '変更（差分）を右に開く'],
-  ['⌘K', 'ペイン・スペース・操作を探して移動'],
-  ['⌘J', '対応待ち（承認待ち・完了）の agent へ'],
-  ['⌘B', 'サイドバーを畳む / 開く'],
-  ['⌘+  ⌘-  ⌘0', '文字を大きく / 小さく / 元の大きさに'],
-  ['⌘,', '設定'],
+  ['⌘T', 'New tab (choose a kind)'],
+  ['⇧⌘A  ⇧⌘T', 'Open an agent / terminal tab right away'],
+  ['⌘D  ⇧⌘D', 'Split right / down'],
+  ['⌘W', 'Close pane'],
+  ['⌥⌘←→↑↓', 'Move between panes'],
+  ['⇧⌥⌘←→↑↓', 'Move pane in that direction (swaps with its neighbor, or goes to the edge)'],
+  ['⇧⌘↩', 'Maximize / restore pane'],
+  ['⌘1–9  ⇧⌘[ ]', 'Go to tab / previous / next'],
+  ['⇧⌘N', 'New space'],
+  ['⇧⌘P', 'Open preview on the right'],
+  ['⇧⌘S', 'Select an area in the preview and send it to an agent'],
+  ['⇧⌘M', 'Switch preview size (phone / tablet / desktop)'],
+  ['⇧⌘G', 'Open Changes (diff) on the right'],
+  ['⌘K', 'Find and go to panes, spaces and actions'],
+  ['⌘J', 'Go to the agent that needs you (approval or done)'],
+  ['⌘B', 'Toggle sidebar'],
+  ['⌘+  ⌘-  ⌘0', 'Zoom in / Zoom out / Reset zoom'],
+  ['⌘,', 'Settings'],
 ]
 const AGENT_KEYS: [string, string][] = [
-  ['Enter  ⇧Enter', '送信 / 改行'],
-  ['/', 'コマンド（/model、/compact など）'],
-  ['y a n e', '承認 / 常に許可 / 拒否 / 理由を書いて拒否（入力が空のとき）'],
-  ['⇧Tab', '権限モードを切り替える'],
-  ['Esc', '作業を中断'],
-  ['⌘V  ドロップ', '画像を添付'],
-  ['@', 'ファイル名を補完して差し込む'],
+  ['Enter  ⇧Enter', 'Send / new line'],
+  ['/', 'Commands (/model, /compact, …)'],
+  ['y a n e', 'Approve / always allow / deny / deny with a reason (when the input is empty)'],
+  ['⇧Tab', 'Switch permission mode'],
+  ['Esc', 'Interrupt'],
+  ['⌘V  Drop', 'Attach an image'],
+  ['@', 'Complete and insert a file name'],
 ]
 
 function onKey(e: KeyboardEvent) {
@@ -156,7 +156,7 @@ const label = computed(() => {
   if (o.type === 'chooser') return chooserTitle.value
   if (o.type === 'confirm') return o.title
   if (o.type === 'image') return o.label
-  return { space: '新しいスペース', settings: '設定', help: 'キー', switcher: '移動' }[o.type] ?? ''
+  return { space: 'New space', settings: 'Settings', help: 'Keyboard shortcuts', switcher: 'Go to' }[o.type] ?? ''
 })
 
 // Keys are heard on the window, wherever the focus happens to be.
@@ -193,70 +193,70 @@ const models = computed(() => (state.models.length ? state.models : [{ value: 'd
             <span class="name">{{ k.name }}</span>
             <span class="desc">{{ k.desc }}</span>
           </button>
-          <p class="foot"><kbd>Enter</kbd> で既定（{{ state.config.new_tab === 'shell' || state.config.new_tab === 'term' ? 'ターミナル' : state.config.new_tab }}）　<kbd>Esc</kbd> やめる</p>
+          <p class="foot"><kbd>Enter</kbd> default ({{ state.config.new_tab === 'shell' || state.config.new_tab === 'term' ? 'terminal' : state.config.new_tab === 'web' ? 'preview' : state.config.new_tab }})&emsp;<kbd>Esc</kbd> cancel</p>
         </template>
 
         <template v-else-if="shown.type === 'space'">
-          <h2>新しいスペース</h2>
+          <h2>New space</h2>
           <form @submit.prevent="submitSpace">
-            <label>名前<input ref="nameInput" v-model="form.name" class="field" placeholder="空ならフォルダ名" spellcheck="false" /></label>
+            <label>Name<input ref="nameInput" v-model="form.name" class="field" placeholder="Defaults to the folder name" spellcheck="false" /></label>
             <label>
-              場所
+              Location
               <span class="with-button">
                 <input v-model="form.dir" class="field" spellcheck="false" />
-                <button type="button" class="btn icon" title="フォルダを選ぶ" @click="pickDir"><Icon name="folder" :size="13" /></button>
+                <button type="button" class="btn icon" title="Choose folder" @click="pickDir"><Icon name="folder" :size="13" /></button>
               </span>
             </label>
             <label class="check">
               <Toggle v-model="form.worktree" />
-              git worktree を作って、そこを場所にする
+              Create a git worktree and use it as the location
               <span v-if="form.worktree && slug" class="branch">→ yagura/{{ slug }}</span>
             </label>
             <p v-if="form.error" class="error">{{ form.error }}</p>
             <div class="actions">
-              <button type="button" class="btn ghost" @click="close">やめる</button>
-              <button type="submit" class="btn primary">作成</button>
+              <button type="button" class="btn ghost" @click="close">Cancel</button>
+              <button type="submit" class="btn primary">Create</button>
             </div>
           </form>
         </template>
 
         <template v-else-if="shown.type === 'settings'">
-          <h2>設定</h2>
+          <h2>Settings</h2>
           <div class="settings">
             <label>
-              新しいタブの既定（Enter で開くもの）
+              Default for new tabs (opened with Enter)
               <select v-model="state.config.new_tab" class="field" @change="saveConfig">
                 <option value="agent">agent</option>
-                <option value="shell">ターミナル</option>
-                <option value="web">プレビュー</option>
+                <option value="shell">Terminal</option>
+                <option value="web">Preview</option>
               </select>
             </label>
             <label>
-              agent のモデル
+              agent model
               <select v-model="state.config.agent.model" class="field" @change="saveConfig">
                 <option v-for="m in models" :key="m.value" :value="m.value">{{ m.displayName }}</option>
               </select>
             </label>
             <label>
-              agent の権限モード
+              agent permission mode
               <select v-model="state.config.agent.mode" class="field" @change="saveConfig">
                 <option v-for="m in PERMISSION_MODES" :key="m" :value="m">{{ m }}</option>
               </select>
             </label>
-            <label class="check"><Toggle v-model="state.showCost" /> API 換算の金額を表示する</label>
-            <label class="check"><Toggle :model-value="state.config.notify !== false" @change="(on) => ((state.config.notify = on), saveConfig())" /> ほかのアプリを使っているとき、完了と承認待ちを通知する</label>
-            <label class="check"><Toggle :model-value="state.config.sound !== false" @change="(on) => ((state.config.sound = on), saveConfig(), on && playDone(true))" /> agent の作業が終わったら音で知らせる</label>
+            <label class="check"><Toggle v-model="state.showCost" /> Show cost at API rates</label>
+            <label class="check"><Toggle :model-value="state.config.notify !== false" @change="(on) => ((state.config.notify = on), saveConfig())" /> Notify when an agent is done or waiting for approval while you're in another app</label>
+            <label class="check"><Toggle :model-value="state.config.sound !== false" @change="(on) => ((state.config.sound = on), saveConfig(), on && playDone(true))" /> Play a sound when an agent finishes</label>
           </div>
-          <p class="foot">変更はすぐ保存され、新しく開く agent から効きます</p>
-          <div class="actions"><button class="btn primary" @click="close">閉じる</button></div>
+          <p class="foot">Changes are saved right away and apply to newly opened agents</p>
+          <div class="actions"><button class="btn primary" @click="close">Close</button></div>
         </template>
 
         <template v-else-if="shown.type === 'help'">
-          <h2>キー</h2>
+          <h2>Keyboard shortcuts</h2>
           <dl>
             <template v-for="[k, d] in SHORTCUTS" :key="k"><dt><kbd>{{ k }}</kbd></dt><dd>{{ d }}</dd></template>
           </dl>
-          <h3>agent の入力欄</h3>
+          <h3>agent input</h3>
           <dl>
             <template v-for="[k, d] in AGENT_KEYS" :key="k"><dt><kbd>{{ k }}</kbd></dt><dd>{{ d }}</dd></template>
           </dl>
@@ -266,7 +266,7 @@ const models = computed(() => (state.models.length ? state.models : [{ value: 'd
           <h2>{{ shown.title }}</h2>
           <p class="detail">{{ shown.detail }}</p>
           <div class="actions">
-            <button class="btn ghost" @click="close">やめる</button>
+            <button class="btn ghost" @click="close">Cancel</button>
             <button class="btn primary" @click="(shown as any).run(), close()"><kbd>y</kbd> {{ shown.yes }}</button>
           </div>
         </template>

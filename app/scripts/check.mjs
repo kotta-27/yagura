@@ -37,7 +37,7 @@ export function workspace(spaces, { active = 0, folded = false } = {}, cwd) {
       const ids = kinds.map((k) => {
         const p = id()
         const type = k === 'shell' ? 'term' : k
-        panes[p] = { id: p, type, cwd: s.cwd ?? cwd, title: type === 'agent' ? 'agent' : type === 'term' ? 'shell' : type === 'diff' ? '変更' : 'web', ...(type === 'web' ? { url: 'about:blank' } : {}) }
+        panes[p] = { id: p, type, cwd: s.cwd ?? cwd, title: type === 'agent' ? 'agent' : type === 'term' ? 'shell' : type === 'diff' ? 'Changes' : 'web', ...(type === 'web' ? { url: 'about:blank' } : {}) }
         return p
       })
       // Panes side by side, in a row.
@@ -57,7 +57,7 @@ function build() {
 
 async function load(name) {
   const file = join(SCENARIOS, `${name}.mjs`)
-  if (!existsSync(file)) throw new Error(`シナリオがありません: ${name}（scripts/scenarios/${name}.mjs）`)
+  if (!existsSync(file)) throw new Error(`No such scenario: ${name} (scripts/scenarios/${name}.mjs)`)
   return import(file)
 }
 
@@ -119,6 +119,12 @@ function kit({ app, page, dir, state, cwd, ws }) {
     config: () => JSON.parse(readFileSync(join(state, 'config.json'), 'utf8')),
     /** Does what a menu item (or its shortcut) does: `menu('move', 'right')`. Tests cannot press the app menu's keys. */
     menu: (action, arg) => app.evaluate(({ BrowserWindow }, [a, x]) => BrowserWindow.getAllWindows()[0].webContents.send('menu', a, x), [action, arg]),
+    /** Goes in or out of full screen and waits until macOS is done (the animation takes a varying time). */
+    async fullScreen(on) {
+      await app.evaluate(({ BrowserWindow }, v) => BrowserWindow.getAllWindows()[0].setFullScreen(v), on)
+      for (let i = 0; i < 50 && (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())) !== on; i++) await page.waitForTimeout(200)
+      await page.waitForTimeout(800)
+    },
     /** Runs in the main process, with Electron's module. */
     main: (fn, arg) => app.evaluate(fn, arg),
   }
@@ -151,7 +157,7 @@ async function main() {
     const scenario = name ? await load(name) : { workspace: (cwd) => workspace([{ name: 'sandbox', tabs: [['agent']] }], {}, cwd) }
     const inst = await launch(`sandbox${name ? '-' + name : ''}`, { ...scenario, config: { sound: true, ...scenario.config } }, true)
     if (name && scenario.setup) await scenario.setup(kit(inst))
-    console.log(`別インスタンスを開きました（状態: ${inst.state}）。ウィンドウを閉じると終わります`)
+    console.log(`Opened a separate instance (state: ${inst.state}). Close its window to end.`)
     await new Promise((r) => inst.app.on('close', r))
     return
   }
@@ -162,7 +168,7 @@ async function main() {
   const list = names.length ? names : offline
   let failed = 0
   for (const n of list) if (!(await run(n))) failed++
-  console.log(failed ? `${failed} / ${list.length} 失敗` : `${list.length} 件すべて通過`)
+  console.log(failed ? `${failed} / ${list.length} failed` : `all ${list.length} passed`)
   process.exitCode = failed ? 1 : 0
 }
 
