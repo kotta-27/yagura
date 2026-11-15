@@ -20,6 +20,7 @@ use crate::config::Config;
 use crate::gfx::{Gfx, Placement};
 use crate::backend::RemoteBackend;
 use crate::bridge::{Bridge, BridgeEvent, ModelInfo, SlashCmd, UsageItem, WebElement};
+use crate::diff::{DiffAction, DiffPane};
 use crate::input::TextInput;
 use crate::layout::{Dir, Node, Toward, neighbor};
 use crate::proto::{ClientMsg, socket_path};
@@ -47,12 +48,16 @@ pub enum Ev {
     PtyExit(PaneId),
     Bridge(BridgeEvent),
     BridgeExited,
+    /// A background job finished (a changes pane's look at git): draw again.
+    Wake,
 }
 
 pub enum Pane {
     Term(Box<TermPane>),
     Agent(Box<Agent>),
     Web(Box<WebPane>),
+    /// The changes: what is uncommitted, the last commit, or what the agents edited.
+    Diff(Box<DiffPane>),
 }
 
 impl Pane {
@@ -61,7 +66,7 @@ impl Pane {
         match self {
             Pane::Term(t) => Some((&t.gfx, t.scroll > 0)),
             Pane::Web(w) => Some((&w.gfx, false)),
-            Pane::Agent(_) => None,
+            Pane::Agent(_) | Pane::Diff(_) => None,
         }
     }
 
@@ -69,7 +74,7 @@ impl Pane {
         match self {
             Pane::Term(t) => Some(&mut t.gfx),
             Pane::Web(w) => Some(&mut w.gfx),
-            Pane::Agent(_) => None,
+            Pane::Agent(_) | Pane::Diff(_) => None,
         }
     }
 
@@ -78,6 +83,16 @@ impl Pane {
             Pane::Term(t) => t.title(),
             Pane::Agent(_) => "agent".into(),
             Pane::Web(w) => w.label(),
+            Pane::Diff(_) => "Changes".into(),
+        }
+    }
+
+    fn kind(&self) -> NewKind {
+        match self {
+            Pane::Term(_) => NewKind::Shell,
+            Pane::Agent(_) => NewKind::Agent,
+            Pane::Web(_) => NewKind::Web,
+            Pane::Diff(_) => NewKind::Diff,
         }
     }
 }
@@ -86,6 +101,8 @@ pub struct Tab {
     pub layout: Node,
     pub focus: PaneId,
     pub zoom: bool,
+    /// The name the user gave it; without one it goes by its focused pane.
+    pub name: Option<String>,
 }
 
 pub struct Space {
@@ -96,18 +113,34 @@ pub struct Space {
     pub active: usize,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NewKind {
     Shell,
     Agent,
     /// A page; the URL is asked for when the pane opens.
     Web,
+    /// The changes (the diff), to review and comment on.
+    Diff,
+}
+
+impl NewKind {
+    /// What a pane of this kind is called in a sentence (the app's names).
+    pub fn name(self) -> &'static str {
+        match self {
+            NewKind::Agent => "agent",
+            NewKind::Shell => "Terminal",
+            NewKind::Web => "Preview",
+            NewKind::Diff => "Changes",
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 pub enum Place {
     NewTab,
     Split(Dir),
+    /// In the focused pane's place, which closes.
+    Here,
 }
 
 pub struct SpaceForm {
@@ -118,8 +151,18 @@ pub struct SpaceForm {
     pub error: Option<String>,
 }
 
+/// What a rename overlay names.
+#[derive(Clone, Copy)]
+pub enum RenameTarget {
+    /// The tab that holds this pane (tabs have no id of their own; indices shift as tabs close).
+    Tab(PaneId),
+    Space(usize),
+}
+
 pub enum Overlay {
     None,
+    /// A one-line name field: Enter keeps it, Esc leaves things as they were.
+    Rename { target: RenameTarget, input: TextInput },
     Help,
     NewSpace(SpaceForm),
     Choose(Place),
@@ -136,8 +179,11 @@ pub enum Overlay {
 #[derive(Clone)]
 pub enum Confirm {
     Quit,
+    /// Delete the current space.
     CloseSpace,
     ClosePane(PaneId, String),
+    /// Show another kind of pane in this one's place.
+    Replace(PaneId, NewKind),
 }
 
 /// Clickable regions recorded during the last draw; later ones lie on top.
@@ -299,6 +345,7 @@ impl Server {
             if self.quit {
                 return;
             }
+            dirty |= self.refresh_diffs();
             if dirty && (urgent || last_draw.elapsed() >= Duration::from_millis(16)) {
                 let t0 = Instant::now();
                 self.draw();
@@ -346,6 +393,7 @@ impl Server {
                 Pane::Term(t) => t.kill(),
                 Pane::Agent(a) => a.close(&mut self.bridge),
                 Pane::Web(w) => w.close(&mut self.bridge),
+                Pane::Diff(_) => {}
             }
             // Frames never sent would stay behind in shared memory.
             if let Some(gfx) = pane.gfx_mut() {
@@ -358,6 +406,12 @@ impl Server {
     }
 
     fn draw(&mut self) {
+        // The pane in view has been seen.
+        if let Some(id) = self.focused()
+            && let Some(Pane::Agent(a)) = self.panes.get_mut(&id)
+        {
+            a.unread = false;
+        }
         let Some(mut c) = self.client.take() else { return };
         if c.term.draw(|f| ui::draw(f, self)).is_ok() {
             let bytes = self.sync_graphics();
@@ -468,12 +522,13 @@ impl Server {
             if std::mem::take(&mut t.url_fresh)
                 && let Some(url) = t.local_url.clone()
             {
-                self.flash(format!("{url} を見つけました — {} o で右に表示", crate::style::pfx()), false);
+                self.flash(format!("Found {url}: {} o shows it on the right", crate::style::pfx()), false);
                 return true;
             }
             return visible;
         }
         match ev {
+            Ev::Wake => return true,
             Ev::Accept(stream) => self.accept(stream),
             Ev::Client(id, msg) => self.on_client(id, msg),
             Ev::ClientGone(id) => {
@@ -485,7 +540,7 @@ impl Server {
             Ev::Pty(..) => {}
             Ev::PtyExit(id) => self.close_pane(id),
             Ev::Bridge(ev) => self.on_bridge(ev),
-            Ev::BridgeExited => self.flash("bridge が終了しました（~/.yagura/bridge.log）", true),
+            Ev::BridgeExited => self.flash("The bridge exited (see ~/.yagura/bridge.log)", true),
         }
         true
     }
@@ -567,7 +622,7 @@ impl Server {
             match pane {
                 Pane::Agent(a) => a.reset_protocols(),
                 Pane::Web(w) => w.on_attach(),
-                Pane::Term(_) => {}
+                Pane::Term(_) | Pane::Diff(_) => {}
             }
         }
         if self.spaces.is_empty() {
@@ -588,7 +643,7 @@ impl Server {
                         Pane::Term(Box::new(t))
                     }
                     Err(e) => {
-                        self.flash(format!("起動できません: {e}"), true);
+                        self.flash(format!("Can't start a shell: {e}"), true);
                         return None;
                     }
                 }
@@ -604,6 +659,15 @@ impl Server {
                 let mut w = WebPane::new(format!("w{id}"), url.into());
                 w.url_edit = Some(TextInput::new(url));
                 Pane::Web(Box::new(w))
+            }
+            NewKind::Diff => {
+                let mut d = DiffPane::new(cwd);
+                // Git runs off the loop; when a look finishes, the loop draws again.
+                let tx = self.tx.clone();
+                d.wake = Some(std::sync::Arc::new(move || {
+                    let _ = tx.send(Ev::Wake);
+                }));
+                Pane::Diff(Box::new(d))
             }
         };
         self.panes.insert(id, pane);
@@ -623,32 +687,76 @@ impl Server {
     }
 
     fn place(&mut self, kind: NewKind, place: Place) {
+        if let Place::Here = place {
+            return self.request_replace(kind);
+        }
         let Some(cwd) = self.space().map(|s| s.cwd.clone()) else { return };
         let Some(id) = self.new_pane(kind, cwd) else { return };
         self.put(id, place);
     }
 
-    /// Shows a page beside the focused pane: the dev server it printed, or the last one seen.
-    fn open_web_here(&mut self) {
-        // What a pane has to show: the server a shell printed, or what an agent made or runs.
+    /// A page to show near a pane: the server a shell printed, or what an agent made or runs.
+    /// That pane first, then its tab, then the rest of its space.
+    fn preview_url_near(&self, from: PaneId) -> Option<String> {
         let target = |p: &Pane| match p {
             Pane::Term(t) => t.local_url.clone(),
             Pane::Agent(a) => a.preview_target().map(|(url, _)| url),
-            Pane::Web(_) => None,
+            Pane::Web(_) | Pane::Diff(_) => None,
         };
-        let of = |ids: Vec<PaneId>| ids.iter().filter_map(|id| self.panes.get(id)).find_map(target);
-        // The focused pane first, then its tab, then the rest of the space.
-        let url = of(self.focused().into_iter().collect())
-            .or_else(|| of(self.tab().map(|t| t.layout.panes()).unwrap_or_default()))
-            .or_else(|| of(self.space().map(|s| s.tabs.iter().flat_map(|t| t.layout.panes()).collect()).unwrap_or_default()));
+        let (si, ti) = self.locate(from)?;
+        let space = &self.spaces[si];
+        std::iter::once(from)
+            .chain(space.tabs[ti].layout.panes())
+            .chain(space.tabs.iter().flat_map(|t| t.layout.panes()))
+            .filter_map(|id| self.panes.get(&id))
+            .find_map(target)
+    }
+
+    /// A new web pane on `url`; without one it opens on a guess with the address up for editing.
+    fn add_web(&mut self, url: Option<String>) -> PaneId {
         let id = self.next_id;
         self.next_id += 1;
-        let mut w = WebPane::new(format!("w{id}"), url.clone().unwrap_or_else(|| "http://localhost:3000".into()));
+        let guess = "http://localhost:3000";
+        let mut w = WebPane::new(format!("w{id}"), url.clone().unwrap_or_else(|| guess.into()));
         if url.is_none() {
-            w.url_edit = Some(TextInput::new("http://localhost:3000"));
+            w.url_edit = Some(TextInput::new(guess));
         }
         self.panes.insert(id, Pane::Web(Box::new(w)));
+        id
+    }
+
+    /// Shows a page beside the focused pane: the dev server it printed, or the last one seen.
+    fn open_web_here(&mut self) {
+        let url = self.focused().and_then(|id| self.preview_url_near(id));
+        let id = self.add_web(url);
         self.put(id, Place::Split(Dir::Right));
+    }
+
+    /// Shows the page an agent asked for: in a web pane of its tab if there is one, else in a
+    /// new one beside it. Focus stays where it is.
+    fn show_preview(&mut self, agent: PaneId) {
+        let Some(Pane::Agent(a)) = self.panes.get(&agent) else { return };
+        let Some((url, _)) = a.preview_target() else { return };
+        let Some((si, ti)) = self.locate(agent) else { return };
+        let open = self.spaces[si].tabs[ti].layout.panes().into_iter().find(|id| matches!(self.panes.get(id), Some(Pane::Web(_))));
+        match open.and_then(|id| self.panes.get_mut(&id)) {
+            Some(Pane::Web(w)) => {
+                w.url_edit = None;
+                w.navigate(&url, &mut self.bridge);
+            }
+            _ => {
+                let id = self.add_web(Some(url));
+                self.spaces[si].tabs[ti].layout.split(agent, id, Dir::Right);
+            }
+        }
+        self.spaces[si].tabs[ti].zoom = false;
+    }
+
+    /// Rings the attached terminal's bell.
+    fn bell(&mut self) {
+        if let Some(c) = self.client.as_mut() {
+            let _ = c.term.backend_mut().write_raw(b"\x07");
+        }
     }
 
     /// Attaches a picked area of a page to an agent's input and moves there, so the message
@@ -657,19 +765,19 @@ impl Server {
     fn attach_pick(&mut self, web: PaneId, picture: PathBuf, url: &str, rect: CssRect, elements: &[WebElement]) {
         let Some((si, ti)) = self.locate(web) else { return };
         let mut note = format!(
-            "{url} で選んだ範囲（添付画像）。ページ内の位置 x={:.0} y={:.0} 幅={:.0} 高さ={:.0}（CSS px）\n",
+            "Area selected on {url} (attached image). Position in the page: x={:.0} y={:.0} width={:.0} height={:.0} (CSS px)\n",
             rect.x, rect.y, rect.w, rect.h
         );
         if !elements.is_empty() {
-            note.push_str("範囲内の要素:\n");
+            note.push_str("Elements in the area:\n");
             for e in elements.iter().take(6) {
                 note.push_str(&format!("- `{}`", e.selector));
                 if !e.text.is_empty() {
-                    note.push_str(&format!(" — 「{}」", truncate(&e.text, 60)));
+                    note.push_str(&format!(" — \"{}\"", truncate(&e.text, 60)));
                 }
                 note.push('\n');
             }
-            note.push_str(&format!("先頭の要素の HTML: {}\n", elements[0].html));
+            note.push_str(&format!("HTML of the first element: {}\n", elements[0].html));
         }
 
         let usable = |s: &Server, id: &PaneId| {
@@ -698,7 +806,7 @@ impl Server {
         self.active = si;
         self.spaces[si].active = tab;
         self.spaces[si].tabs[tab].focus = agent;
-        self.flash("選択範囲を agent の入力欄に添付しました。メッセージを書いて Enter", false);
+        self.flash("Selection attached to the agent's input. Write a message and press Enter", false);
     }
 
     /// Puts an existing pane into the current tab, or a new tab.
@@ -713,7 +821,7 @@ impl Server {
                 tab.zoom = false;
             }
             _ => {
-                space.tabs.push(Tab { layout: Node::Leaf(id), focus: id, zoom: false });
+                space.tabs.push(Tab { layout: Node::Leaf(id), focus: id, zoom: false, name: None });
                 space.active = space.tabs.len() - 1;
             }
         }
@@ -731,6 +839,7 @@ impl Server {
                     w.close(&mut self.bridge);
                     self.gfx_out.extend(w.gfx.teardown());
                 }
+                Pane::Diff(_) => {}
             }
         }
         if matches!(self.overlay, Overlay::Image(p) if p == id) {
@@ -749,6 +858,99 @@ impl Server {
             None => {
                 space.tabs.remove(ti);
                 space.active = space.active.min(space.tabs.len().saturating_sub(1));
+            }
+        }
+    }
+
+    /// Switches the focused pane to another kind, asking first when that ends a conversation or a shell.
+    fn request_replace(&mut self, kind: NewKind) {
+        let Some(id) = self.focused() else { return };
+        let ends = match self.panes.get(&id) {
+            Some(p) if p.kind() == kind => return,
+            Some(Pane::Agent(a)) => !a.entries.is_empty(),
+            Some(Pane::Term(_)) => true,
+            Some(Pane::Web(_)) | Some(Pane::Diff(_)) | None => false,
+        };
+        if ends {
+            self.overlay = Overlay::Confirm(Confirm::Replace(id, kind));
+        } else {
+            self.replace_pane(id, kind);
+        }
+    }
+
+    /// A new pane of `kind` takes `old`'s place, and `old` ends. A page opens on what the
+    /// panes nearby have to show, as `o` would.
+    fn replace_pane(&mut self, old: PaneId, kind: NewKind) {
+        let Some((si, ti)) = self.locate(old) else { return };
+        let new = match kind {
+            NewKind::Web => {
+                let url = self.preview_url_near(old);
+                self.add_web(url)
+            }
+            _ => {
+                let Some(id) = self.new_pane(kind, self.spaces[si].cwd.clone()) else { return };
+                id
+            }
+        };
+        let tab = &mut self.spaces[si].tabs[ti];
+        tab.layout.swap(old, new);
+        if tab.focus == old {
+            tab.focus = new;
+        }
+        self.close_pane(old);
+    }
+
+    /// Moves the focused pane one step toward a side (see `Node::move_toward`).
+    fn move_toward(&mut self, toward: Toward) {
+        let Some(id) = self.focused() else { return };
+        if let Some(tab) = self.tab_mut()
+            && tab.layout.move_toward(id, toward)
+        {
+            tab.zoom = false;
+        }
+    }
+
+    /// Takes the focused pane out of its tab into a tab of its own, right after it.
+    fn pane_to_new_tab(&mut self) {
+        let Some(id) = self.focused() else { return };
+        let space = &mut self.spaces[self.active];
+        let ti = space.active;
+        let tab = &mut space.tabs[ti];
+        let layout = std::mem::replace(&mut tab.layout, Node::Leaf(id));
+        let Some(rest) = layout.remove(id) else {
+            // It was the whole tab, and the tab is left as it was.
+            return self.flash("Only pane in this tab", false);
+        };
+        tab.focus = rest.panes()[0];
+        tab.layout = rest;
+        tab.zoom = false;
+        space.tabs.insert(ti + 1, Tab { layout: Node::Leaf(id), focus: id, zoom: false, name: None });
+        space.active = ti + 1;
+    }
+
+    fn start_rename(&mut self, target: RenameTarget) {
+        let current = match target {
+            RenameTarget::Tab(_) => self.tab().and_then(|t| t.name.clone()),
+            RenameTarget::Space(i) => self.spaces.get(i).map(|s| s.name.clone()),
+        };
+        self.overlay = Overlay::Rename { target, input: TextInput::new(current.as_deref().unwrap_or("")) };
+    }
+
+    /// Names a tab (empty: it goes by its focused pane again) or a space (empty: unchanged).
+    fn rename(&mut self, target: RenameTarget, name: &str) {
+        let name = name.trim();
+        match target {
+            RenameTarget::Tab(pane) => {
+                if let Some((si, ti)) = self.locate(pane) {
+                    self.spaces[si].tabs[ti].name = (!name.is_empty()).then(|| name.to_string());
+                }
+            }
+            RenameTarget::Space(i) => {
+                if let Some(space) = self.spaces.get_mut(i)
+                    && !name.is_empty()
+                {
+                    space.name = name.to_string();
+                }
             }
         }
     }
@@ -789,14 +991,14 @@ impl Server {
         let dir = expand_tilde(form.dir.text.trim());
         if !dir.is_dir() {
             form.field = 1;
-            form.error = Some(format!("ディレクトリがありません: {}", dir.display()));
+            form.error = Some(format!("No such folder: {}", dir.display()));
             return;
         }
         let name = form.name.text.trim().to_string();
         let (cwd, branch) = if form.worktree {
             let Some(slug) = worktree::slugify(&name) else {
                 form.field = 0;
-                form.error = Some("worktree には英数字の名前が必要です".into());
+                form.error = Some("A worktree needs a name with letters or digits".into());
                 return;
             };
             match worktree::create(&dir, &slug) {
@@ -813,16 +1015,69 @@ impl Server {
         self.create_space((!name.is_empty()).then_some(name), cwd, branch, None);
     }
 
+    /// Deletes the current space, asking first when something in it would end.
+    /// The last one stays: there is always a space to show.
+    fn request_close_space(&mut self) {
+        if self.spaces.len() < 2 {
+            return self.flash("Can't delete the last space", true);
+        }
+        match self.space() {
+            Some(s) if s.tabs.is_empty() => self.close_space(),
+            Some(_) => self.overlay = Overlay::Confirm(Confirm::CloseSpace),
+            None => {}
+        }
+    }
+
+    /// Title, detail and the word on the yes key of a confirmation.
+    pub fn confirm_text(&self, what: &Confirm) -> (String, String, &'static str) {
+        match what {
+            Confirm::Quit => ("Quit yagura?".into(), "Every shell and agent in it exits too".into(), "Quit"),
+            Confirm::CloseSpace => {
+                let Some(space) = self.space() else { return (String::new(), String::new(), "Delete") };
+                let ids: Vec<PaneId> = space.tabs.iter().flat_map(|t| t.layout.panes()).collect();
+                let talks = ids.iter().filter(|id| matches!(self.panes.get(id), Some(Pane::Agent(a)) if !a.entries.is_empty())).count();
+                let shells = ids.iter().filter(|id| matches!(self.panes.get(id), Some(Pane::Term(_)))).count();
+                let count = |n: usize, one: &str, many: &str| match n {
+                    0 => None,
+                    1 => Some(format!("1 {one}")),
+                    n => Some(format!("{n} {many}")),
+                };
+                // Only the space goes: what is on disk is the user's to remove.
+                let kept = match &space.branch {
+                    Some(b) if b.starts_with("yagura/") => format!("the worktree and branch {b} are kept"),
+                    _ => "the folder is kept".into(),
+                };
+                let detail = [
+                    count(space.tabs.len(), "tab closes", "tabs close"),
+                    count(talks, "conversation is lost", "conversations are lost"),
+                    count(shells, "shell exits", "shells exit"),
+                    Some(kept),
+                ];
+                let detail = detail.into_iter().flatten().collect::<Vec<_>>().join("; ");
+                (format!("Delete space \u{201c}{}\u{201d}?", space.name), detail, "Delete")
+            }
+            Confirm::ClosePane(_, why) => ("Close this pane?".into(), why.clone(), "Close"),
+            Confirm::Replace(id, kind) => {
+                let why = match self.panes.get(id) {
+                    Some(Pane::Agent(_)) => "The conversation will be lost",
+                    _ => "The shell will exit",
+                };
+                (format!("Switch this pane to {}?", kind.name()), why.into(), "Switch")
+            }
+        }
+    }
+
     fn close_space(&mut self) {
+        if self.spaces.len() < 2 {
+            return;
+        }
         let Some(space) = self.spaces.get(self.active) else { return };
         let ids: Vec<PaneId> = space.tabs.iter().flat_map(|t| t.layout.panes()).collect();
         for id in ids {
             self.close_pane(id);
         }
-        if self.spaces.len() > 1 {
-            self.spaces.remove(self.active);
-            self.active = self.active.min(self.spaces.len() - 1);
-        }
+        self.spaces.remove(self.active);
+        self.active = self.active.min(self.spaces.len() - 1);
     }
 
     fn open_space_form(&mut self) {
@@ -850,16 +1105,13 @@ impl Server {
         let pair = |v: &str, shown: &str| (v.to_string(), shown.to_string());
         let models = if self.models.is_empty() { fallback_models() } else { self.models.clone() };
         vec![
-            (
-                "新規タブの既定",
-                vec![pair("agent", "agent"), pair("shell", "shell")],
-                self.config.new_tab.clone(),
-            ),
-            ("agent の種類", vec![pair("claude", "Claude（codex などは今後）")], self.config.agent.kind.clone()),
-            ("モデル", models.iter().map(|m| (m.value.clone(), m.display_name.clone())).collect(), self.config.agent.model.clone()),
-            ("権限モード", PERMISSION_MODES.iter().map(|m| pair(m, m)).collect(), self.config.agent.mode.clone()),
-            // No choices: Enter waits for a key press instead.
-            ("コマンドキー", Vec::new(), crate::config::key_label(&self.config.prefix)),
+            ("New tab opens", vec![pair("agent", "agent"), pair("shell", "shell")], self.config.new_tab.clone()),
+            ("Agent", vec![pair("claude", "Claude (others later)")], self.config.agent.kind.clone()),
+            ("Model", models.iter().map(|m| (m.value.clone(), m.display_name.clone())).collect(), self.config.agent.model.clone()),
+            ("Permission mode", PERMISSION_MODES.iter().map(|m| pair(m, m)).collect(), self.config.agent.mode.clone()),
+            ("Sound when done", vec![pair("on", "On"), pair("off", "Off")], (if self.config.sound { "on" } else { "off" }).into()),
+            // No choices: Enter waits for a key press instead. Stays last (CapturePrefix returns to it).
+            ("Command key", Vec::new(), crate::config::key_label(&self.config.prefix)),
         ]
     }
 
@@ -876,7 +1128,9 @@ impl Server {
             0 => self.config.new_tab = next,
             1 => self.config.agent.kind = next,
             2 => self.config.agent.model = next,
-            _ => self.config.agent.mode = next,
+            3 => self.config.agent.mode = next,
+            4 => self.config.sound = next == "on",
+            _ => {}
         }
         self.config.save();
     }
@@ -915,6 +1169,7 @@ impl Server {
                         Confirm::Quit => self.quit = true,
                         Confirm::CloseSpace => self.close_space(),
                         Confirm::ClosePane(id, _) => self.close_pane(id),
+                        Confirm::Replace(id, kind) => self.replace_pane(id, kind),
                     }
                 }
                 return;
@@ -927,6 +1182,7 @@ impl Server {
                     KeyCode::Char('a') => NewKind::Agent,
                     KeyCode::Char('s') => NewKind::Shell,
                     KeyCode::Char('w') => NewKind::Web,
+                    KeyCode::Char('d') => NewKind::Diff,
                     _ => return,
                 };
                 self.place(kind, place);
@@ -955,7 +1211,7 @@ impl Server {
                     self.config.save();
                     self.overlay = back;
                 } else {
-                    self.flash("Ctrl か Option と組み合わせたキー、またはファンクションキーを押してください", true);
+                    self.flash("Press a key with Ctrl or Option, or a function key", true);
                 }
                 return;
             }
@@ -976,10 +1232,25 @@ impl Server {
                     KeyCode::Char('c') => {
                         if let Some(p) = a.selected_image_path().map(|p| p.to_path_buf()) {
                             copy_to_clipboard(&p.to_string_lossy());
-                            self.flash(format!("コピー: {}", tilde(&p)), false);
+                            self.flash(format!("Copied: {}", tilde(&p)), false);
                         }
                     }
                     _ => self.overlay = Overlay::None,
+                }
+                return;
+            }
+            Overlay::Rename { target, input } => {
+                match k.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    // A terminal IME keeps Enter while it composes; only a committed Enter gets here.
+                    KeyCode::Enter => {
+                        let (target, name) = (*target, input.take());
+                        self.overlay = Overlay::None;
+                        self.rename(target, &name);
+                    }
+                    _ => {
+                        input.handle_key(k);
+                    }
                 }
                 return;
             }
@@ -1021,6 +1292,11 @@ impl Server {
                 w.on_key(k, &mut self.bridge);
                 None
             }
+            Some(Pane::Diff(d)) => {
+                let action = d.on_key(k);
+                self.on_diff_action(id, action);
+                None
+            }
             None => None,
         };
         if let Some(Notice::Flash(msg, err)) = notice {
@@ -1033,13 +1309,34 @@ impl Server {
         match k.code {
             // The command key twice sends the key itself to the pane.
             _ if crate::config::is_key(&self.config.prefix, &k) => self.send_key_to_focus(k),
-            KeyCode::Char('t') | KeyCode::Char('c') => self.overlay = Overlay::Choose(Place::NewTab),
+            KeyCode::Char('t') => self.overlay = Overlay::Choose(Place::NewTab),
+            KeyCode::Char('c') => {
+                if self.focused().is_some() {
+                    self.overlay = Overlay::Choose(Place::Here);
+                }
+            }
+            KeyCode::Char('T') => self.pane_to_new_tab(),
+            KeyCode::Char('e') => {
+                if let Some(t) = self.tab() {
+                    self.start_rename(RenameTarget::Tab(t.focus));
+                }
+            }
+            KeyCode::Char('E') => {
+                if self.space().is_some() {
+                    self.start_rename(RenameTarget::Space(self.active));
+                }
+            }
             KeyCode::Char('|') | KeyCode::Char('%') | KeyCode::Char('\\') => self.overlay = Overlay::Choose(Place::Split(Dir::Right)),
             KeyCode::Char('-') | KeyCode::Char('"') => self.overlay = Overlay::Choose(Place::Split(Dir::Down)),
-            KeyCode::Char('h') | KeyCode::Left => self.focus_toward(Toward::Left),
-            KeyCode::Char('l') | KeyCode::Right => self.focus_toward(Toward::Right),
-            KeyCode::Char('k') | KeyCode::Up => self.focus_toward(Toward::Up),
-            KeyCode::Char('j') | KeyCode::Down => self.focus_toward(Toward::Down),
+            KeyCode::Char('h') => self.focus_toward(Toward::Left),
+            KeyCode::Char('l') => self.focus_toward(Toward::Right),
+            KeyCode::Char('k') => self.focus_toward(Toward::Up),
+            KeyCode::Char('j') => self.focus_toward(Toward::Down),
+            // Arrows move the pane itself.
+            KeyCode::Left => self.move_toward(Toward::Left),
+            KeyCode::Right => self.move_toward(Toward::Right),
+            KeyCode::Up => self.move_toward(Toward::Up),
+            KeyCode::Down => self.move_toward(Toward::Down),
             KeyCode::Char(c @ ('H' | 'J' | 'K' | 'L')) => {
                 let (dir, grow) = match c {
                     'H' => (Dir::Right, false),
@@ -1059,18 +1356,14 @@ impl Server {
             KeyCode::Char(')') => self.step_space(1),
             KeyCode::Char('(') => self.step_space(-1),
             KeyCode::Char('S') => self.open_space_form(),
-            KeyCode::Char('X') => {
-                if self.space().is_some() {
-                    self.overlay = Overlay::Confirm(Confirm::CloseSpace);
-                }
-            }
+            KeyCode::Char('X') => self.request_close_space(),
             KeyCode::Char('x') => {
                 // An idle shell closes at once; a conversation or a running program asks first.
                 if let Some(id) = self.focused() {
                     let keep = match self.panes.get(&id) {
-                        Some(Pane::Agent(a)) => (!a.entries.is_empty()).then(|| "Claude との会話は失われます".to_string()),
-                        Some(Pane::Term(t)) => t.running().map(|name| format!("実行中の {name} も終了します")),
-                        Some(Pane::Web(_)) | None => None,
+                        Some(Pane::Agent(a)) => (!a.entries.is_empty()).then(|| "The conversation with Claude will be lost".to_string()),
+                        Some(Pane::Term(t)) => t.running().map(|name| format!("{name} is running and will exit")),
+                        Some(Pane::Web(_)) | Some(Pane::Diff(_)) | None => None,
                     };
                     if let Some(why) = keep {
                         self.overlay = Overlay::Confirm(Confirm::ClosePane(id, why));
@@ -1102,7 +1395,7 @@ impl Server {
             KeyCode::Char('o') => self.open_web_here(),
             KeyCode::Char('v') => match self.focused().and_then(|id| self.panes.get_mut(&id)) {
                 Some(Pane::Web(w)) => w.start_select(),
-                _ => self.flash(format!("範囲選択は web ペインで使えます（{} o で開く）", crate::style::pfx()), true),
+                _ => self.flash(format!("Area selection works in a web pane ({} o opens one)", crate::style::pfx()), true),
             },
             KeyCode::Char('g') => {
                 if let Some(id) = self.focused()
@@ -1125,6 +1418,9 @@ impl Server {
                         Some(Pane::Term(t)) => t.scroll_by(if up { 20 } else { -20 }),
                         Some(Pane::Agent(a)) => a.scroll = if up { a.scroll.saturating_add(20) } else { a.scroll.saturating_sub(20) },
                         Some(Pane::Web(w)) => w.on_key(KeyEvent::from(k.code), &mut self.bridge),
+                        Some(Pane::Diff(d)) => {
+                            d.on_key(KeyEvent::from(k.code));
+                        }
                         None => {}
                     }
                 }
@@ -1146,6 +1442,10 @@ impl Server {
     }
 
     fn on_paste(&mut self, s: &str) {
+        if let Overlay::Rename { input, .. } = &mut self.overlay {
+            // A name is one line.
+            return input.insert_str(&s.replace(['\r', '\n'], " "));
+        }
         if let Overlay::NewSpace(form) = &mut self.overlay {
             let field = if form.field == 0 { &mut form.name } else { &mut form.dir };
             return field.insert_str(s);
@@ -1155,7 +1455,7 @@ impl Server {
             Some(Pane::Term(t)) => t.on_paste(s),
             Some(Pane::Agent(a)) => a.on_paste(s),
             Some(Pane::Web(w)) => w.on_paste(s, &mut self.bridge),
-            None => {}
+            Some(Pane::Diff(_)) | None => {}
         }
     }
 
@@ -1201,8 +1501,93 @@ impl Server {
             Some(Pane::Term(t)) => t.on_mouse(m, m.column - rect.x, m.row - rect.y),
             Some(Pane::Agent(a)) if wheel => a.on_wheel(m.kind == MouseEventKind::ScrollUp),
             Some(Pane::Web(w)) => w.on_mouse(m, &mut self.bridge),
+            Some(Pane::Diff(d)) if wheel => d.on_wheel(m.kind == MouseEventKind::ScrollUp),
+            Some(Pane::Diff(d)) if m.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
+                let action = d.on_click(m.column - rect.x, m.row - rect.y);
+                self.on_diff_action(id, action);
+            }
             _ => {}
         }
+    }
+
+    // ── the changes pane ────────────────────────────────────
+
+    /// The copies taken before the agents of a pane's space first edited each file. Only
+    /// copies in yagura's own folder are read, whatever a session reports.
+    fn baselines_near(&self, id: PaneId) -> Vec<(PathBuf, Option<PathBuf>)> {
+        let Some((si, _)) = self.locate(id) else { return Vec::new() };
+        let kept = crate::bridge::state_dir().join("baselines");
+        let mut out: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+        for pid in self.spaces[si].tabs.iter().flat_map(|t| t.layout.panes()) {
+            if let Some(Pane::Agent(a)) = self.panes.get(&pid) {
+                for (path, snap) in &a.baselines {
+                    if snap.as_ref().is_some_and(|s| !s.starts_with(&kept)) || out.iter().any(|(p, _)| p == path) {
+                        continue;
+                    }
+                    out.push((path.clone(), snap.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    fn on_diff_action(&mut self, id: PaneId, action: Option<DiffAction>) {
+        match action {
+            Some(DiffAction::Reload) => {
+                let baselines = self.baselines_near(id);
+                if let Some(Pane::Diff(d)) = self.panes.get_mut(&id) {
+                    d.load(&baselines);
+                }
+            }
+            Some(DiffAction::Send(review)) => self.send_review(id, review),
+            None => {}
+        }
+    }
+
+    /// Puts review comments into the input of an agent near the changes pane, and goes there:
+    /// one in its tab, else in its space.
+    fn send_review(&mut self, from: PaneId, review: String) {
+        let Some((si, ti)) = self.locate(from) else { return };
+        let space = &self.spaces[si];
+        let usable = |id: &PaneId| matches!(self.panes.get(id), Some(Pane::Agent(a)) if !matches!(a.state, AgentState::Closed | AgentState::Error));
+        let target = space.tabs[ti].layout.panes().into_iter().find(usable).or_else(|| space.tabs.iter().flat_map(|t| t.layout.panes()).find(usable));
+        let Some(target) = target else {
+            return self.flash("No agent in this space to send the comments to", true);
+        };
+        if let Some(Pane::Agent(a)) = self.panes.get_mut(&target) {
+            if !a.input.text.trim().is_empty() {
+                a.input.insert_str("\n\n");
+            }
+            a.input.insert_str(&review);
+        }
+        self.focus_pane(target);
+        self.flash("Comments added to the agent's input: write anything else and send", false);
+    }
+
+    /// Brings a pane into view: its space, its tab, and the focus in it.
+    fn focus_pane(&mut self, id: PaneId) {
+        let Some((si, ti)) = self.locate(id) else { return };
+        self.active = si;
+        self.spaces[si].active = ti;
+        self.spaces[si].tabs[ti].focus = id;
+    }
+
+    /// Changes panes in view look at git again when they are due; true when one has something new.
+    fn refresh_diffs(&mut self) -> bool {
+        let Some(tab) = self.tab() else { return false };
+        let ids: Vec<PaneId> = tab.layout.panes();
+        let mut changed = false;
+        for id in ids {
+            let due = matches!(self.panes.get(&id), Some(Pane::Diff(d)) if d.due());
+            let baselines = if due { self.baselines_near(id) } else { Vec::new() };
+            if let Some(Pane::Diff(d)) = self.panes.get_mut(&id) {
+                if due {
+                    d.load(&baselines);
+                }
+                changed |= d.poll();
+            }
+        }
+        changed
     }
 
     // ── bridge ──────────────────────────────────────────────
@@ -1222,7 +1607,7 @@ impl Server {
             }
             BridgeEvent::RateLimit { status, kind, utilization, resets_at } => {
                 if status == "rejected" {
-                    self.flash("利用枠の上限に達しました", true);
+                    self.flash("Usage limit reached", true);
                 }
                 let kind = kind.clone().unwrap_or_else(|| "unknown".into());
                 self.limits.insert(kind, Limit { status: status.clone(), utilization: *utilization, resets_at: *resets_at });
@@ -1282,14 +1667,32 @@ impl Server {
             return;
         }
         let Some(Pane::Agent(a)) = self.panes.get_mut(&pane_id) else { return };
+        let previewed = matches!(ev, BridgeEvent::Preview { .. });
         let note = a.on_event(ev);
         let touched = a.touched.take();
+        for cmd in std::mem::take(&mut a.outbox) {
+            self.bridge.send(cmd);
+        }
+        if previewed {
+            self.show_preview(pane_id);
+        }
+        // Finished while nobody looked: marked until the pane is seen.
+        if note.as_deref() == Some("done") && self.focused() != Some(pane_id)
+            && let Some(Pane::Agent(a)) = self.panes.get_mut(&pane_id)
+        {
+            a.unread = true;
+        }
+        // Heard too when the terminal window is in the background, even on the focused pane.
+        if note.as_deref() == Some("done") && self.config.sound && !(self.client_focused && self.focused() == Some(pane_id)) {
+            self.bell();
+        }
         if let Some(note) = note
             && self.focused() != Some(pane_id)
             && let Some((si, ti)) = self.locate(pane_id)
         {
-            let where_ = format!("{} / タブ {}", self.spaces[si].name, ti + 1);
-            self.flash(format!("{where_}: {note}"), false);
+            let space = &self.spaces[si];
+            let tab = space.tabs[ti].name.clone().unwrap_or_else(|| format!("tab {}", ti + 1));
+            self.flash(format!("{} / {tab}: {note}", space.name), false);
         }
         // Pages showing a local file the agent just changed (or one beside it) reload.
         if let Some(path) = touched {
@@ -1335,7 +1738,14 @@ fn bridge_id(ev: &BridgeEvent) -> Option<String> {
         | BridgeEvent::WebFrame { id, .. }
         | BridgeEvent::WebUrl { id, .. }
         | BridgeEvent::WebError { id, .. }
-        | BridgeEvent::WebCapture { id, .. } => Some(id.clone()),
+        | BridgeEvent::WebCapture { id, .. }
+        | BridgeEvent::Task { id, .. }
+        | BridgeEvent::TaskProgress { id, .. }
+        | BridgeEvent::TaskUpdate { id, .. }
+        | BridgeEvent::TaskDone { id, .. }
+        | BridgeEvent::Summary { id, .. }
+        | BridgeEvent::Baseline { id, .. }
+        | BridgeEvent::Preview { id, .. } => Some(id.clone()),
         BridgeEvent::Error { id, .. } => id.clone(),
         BridgeEvent::Ready | BridgeEvent::RateLimit { .. } | BridgeEvent::Usage { .. } => None,
     }

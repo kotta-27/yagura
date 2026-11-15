@@ -35,7 +35,7 @@ fn start_server(sock: &Path) -> anyhow::Result<UnixStream> {
             Ok(())
         });
     }
-    cmd.spawn().context("サーバーを起動できません")?;
+    cmd.spawn().context("Can't start the server")?;
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if let Ok(s) = UnixStream::connect(sock) {
@@ -44,11 +44,11 @@ fn start_server(sock: &Path) -> anyhow::Result<UnixStream> {
         std::thread::sleep(Duration::from_millis(50));
     }
     let log = std::fs::read_to_string(dir.join("server.log")).unwrap_or_default();
-    bail!("サーバーに接続できません: {}", log.lines().last().unwrap_or("（~/.yagura/server.log）"))
+    bail!("Can't connect to the server: {}", log.lines().last().unwrap_or("(see ~/.yagura/server.log)"))
 }
 
 pub fn kill() -> anyhow::Result<()> {
-    let mut s = UnixStream::connect(socket_path()).context("サーバーは動いていません")?;
+    let mut s = UnixStream::connect(socket_path()).context("The server isn't running")?;
     writeln!(s, "{}", serde_json::to_string(&ClientMsg::Kill)?)?;
     Ok(())
 }

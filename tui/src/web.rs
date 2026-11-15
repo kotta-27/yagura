@@ -392,7 +392,7 @@ impl WebPane {
             None => {
                 let msg = match &self.error {
                     Some(e) => Span::styled(truncate(e, body.width as usize), fg(RED)),
-                    None => Span::styled("ページを開いています…", fg(BLUE)),
+                    None => Span::styled("Opening the page…", fg(BLUE)),
                 };
                 f.render_widget(Paragraph::new(msg).alignment(ratatui::layout::Alignment::Center), centered(body, body.width, 1));
             }
@@ -403,12 +403,12 @@ impl WebPane {
         f.render_widget(ratatui::widgets::Block::new().style(Style::new().bg(BAR)), bar);
         self.buttons.clear();
         if self.select.is_some() {
-            let right = Line::from(vec![key("Esc"), hint(" やめる ")]);
+            let right = Line::from(vec![key("Esc"), hint(" cancel ")]);
             let room = (bar.width as usize).saturating_sub(right.width() + 12);
             f.render_widget(
                 Paragraph::new(Line::from(vec![
-                    Span::styled(" 範囲選択 ", Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD)),
-                    hint(&truncate("  ドラッグで囲む / クリックで要素を指す → agent の入力欄に添付", room)),
+                    Span::styled(" Select area ", Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD)),
+                    hint(&truncate("  Drag to select an area, or click an element; it goes to the agent's input", room)),
                 ])),
                 bar,
             );
@@ -427,7 +427,7 @@ impl WebPane {
             return;
         }
         // Labels act as buttons; the key that does the same follows each, when there is room.
-        let items = [("範囲を選んで指示", "v", WebButton::Select), ("URL", "g", WebButton::Url), ("再読込", "r", WebButton::Reload)];
+        let items = [("Select area", "v", WebButton::Select), ("URL", "g", WebButton::Url), ("Reload", "r", WebButton::Reload)];
         let with_keys = bar.width >= 78;
         let mut spans = Vec::new();
         let mut widths = Vec::new();

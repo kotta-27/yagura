@@ -144,6 +144,11 @@ which clears when you look at the pane. Notifications can be turned off in Setti
 A sound plays when an agent finishes (two rising notes when done, two falling notes when stopped or failed). Replies shorter than 10 seconds
 in the pane you're looking at stay silent. It can be turned off in Settings (turning it back on plays it once).
 
+### Themes
+
+Settings → Theme switches the colours at once: Night (default), Indigo, Ember, Sakura and Paper (light).
+The terminal follows. Themes live in `app/src/shared/themes.ts`; to add one, append an entry with every colour of the palette.
+
 ### The agent input
 
 `@` completes file names from the pane's folder (`Tab` / `Enter` inserts, `Esc` closes).
@@ -200,7 +205,7 @@ when a URL appears in a shell also work with a click.
 
 | Key | Action |
 |---|---|
-| `t` / `\|` / `-` | New tab / split right / split down (choose agent, shell or web) |
+| `t` / `\|` / `-` | New tab / split right / split down (choose agent, shell, web or changes) |
 | `h j k l` / `H J K L` | Move between panes / resize |
 | `1-9` `n` `p` | Switch tabs |
 | `S` `(` `)` | New space / previous / next space |
@@ -210,9 +215,16 @@ when a URL appears in a shell also work with a click.
 | `v` | Select an area in a web pane (drag / click). On release the image is attached to the agent's input, where you write and send the message |
 | `g` `r` | Web pane URL input / reload |
 | `,` | Settings (command key, default for new tabs, agent model and permission mode) |
+| `←↑↓→` | Move the pane (swaps with its neighbor, or goes to that edge of the tab) |
+| `c` / `T` | Change what the pane shows, in place / move the pane to a new tab |
+| `e` / `E` | Rename the tab / the space |
 | `d` `q` | Detach / quit |
 
-In an agent pane: `Enter` sends, `⇧Enter` adds a line, `y a n e` answer approvals, `⇧Tab` cycles the permission mode, `⌃C` interrupts, `⌃V` or drop attaches images.
+In an agent pane: `Enter` sends, `⇧Enter` adds a line, `y a n e` answer approvals, `⇧Tab` cycles the permission mode, `⌃C` interrupts, `⌃V` or drop attaches images, `⌃O` expands or collapses folded tool runs and subagents.
+In a changes pane: `j` `k` hunk, `[` `]` file, `1` `2` `3` uncommitted / last commit / agent edits, `c` comment on the hunk, `⌃S` send the comments to the agent, `r` refresh.
+
+The terminal version shows what the app does: subagent cards, folded tool runs, each agent's task and current step in the sidebar,
+the 5-hour limit with its countdown, a changes pane, and a bell when an agent finishes while you look elsewhere (`sound` in the config).
 
 ## How the web pane is drawn
 

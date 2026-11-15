@@ -6,7 +6,7 @@ use anyhow::{Context, bail};
 use crate::bridge::state_dir;
 
 fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().context("git を起動できません")?;
+    let out = Command::new("git").arg("-C").arg(dir).args(args).output().context("Can't run git")?;
     if !out.status.success() {
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -19,11 +19,11 @@ pub fn current_branch(dir: &Path) -> Option<String> {
 
 /// Creates ~/.yagura/worktrees/<repo>/<name> on branch yagura/<name>.
 pub fn create(dir: &Path, name: &str) -> anyhow::Result<(PathBuf, String)> {
-    let root = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"]).context("git リポジトリではありません")?);
+    let root = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"]).context("Not a git repository")?);
     let repo = root.file_name().and_then(|s| s.to_str()).unwrap_or("repo");
     let path = state_dir().join("worktrees").join(repo).join(name);
     if path.exists() {
-        bail!("既にあります: {}", path.display());
+        bail!("Already exists: {}", path.display());
     }
     let branch = format!("yagura/{name}");
     let path_str = path.to_string_lossy().to_string();

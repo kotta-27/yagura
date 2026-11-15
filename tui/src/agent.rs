@@ -20,8 +20,8 @@ const IMAGE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
 /// Slash commands yagura answers itself; everything else goes to the session as a prompt.
 const LOCAL_COMMANDS: [(&str, &str, &str); 2] = [
-    ("model", "モデルを切り替える", "[モデル名]"),
-    ("mode", "権限モードを切り替える", "[default|acceptEdits|plan|auto]"),
+    ("model", "Switch the model", "[model]"),
+    ("mode", "Switch the permission mode", "[default|acceptEdits|plan|auto]"),
 ];
 
 /// Aliases Claude Code accepts, offered until a session reports its own list.
@@ -54,6 +54,7 @@ impl AgentState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
     Running,
     Ok,
@@ -62,11 +63,107 @@ pub enum ToolStatus {
 
 pub enum Entry {
     User { text: String, images: Vec<usize> },
+    /// `sub`: said by a subagent (the entry sits in that subagent call's `children`).
     Assistant { text: String, sub: bool },
     Thinking { text: String },
-    Tool { name: String, input: Value, status: ToolStatus, result: String, images: Vec<usize>, sub: bool },
+    Tool {
+        /// The tool-use id, by which results, tasks and approvals find the call.
+        id: String,
+        name: String,
+        input: Value,
+        status: ToolStatus,
+        result: String,
+        images: Vec<usize>,
+        /// Made by a subagent.
+        sub: bool,
+        /// For a subagent call (Agent / Task): what it said and did, in order.
+        children: Vec<Entry>,
+        started: Instant,
+        ended: Option<Instant>,
+        /// For a subagent call: its run as the session reports it.
+        task: Option<TaskInfo>,
+        /// Opened in the view, to show what is inside.
+        open: bool,
+    },
     Notice { text: String, error: bool },
     Done { ok: bool, cost: f64, turns: u32, secs: f64 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    Running,
+    Completed,
+    Failed,
+    Stopped,
+}
+
+/// A subagent's run: where it runs, how it ended, what it used.
+pub struct TaskInfo {
+    pub id: String,
+    /// It runs on while the conversation continues; its tool call returned at once.
+    pub background: bool,
+    pub state: TaskState,
+    pub tokens: u64,
+    pub tools: u64,
+    pub ms: u64,
+    pub last: Option<String>,
+    /// What it reported at the end (a background run's result comes here).
+    pub summary: String,
+    pub ended: Option<Instant>,
+}
+
+/// A subagent call's state, all told. One in the background outlives its tool call.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SubState {
+    Running,
+    Ok,
+    Err,
+    Stopped,
+}
+
+pub fn is_agent_tool(name: &str) -> bool {
+    matches!(name, "Agent" | "Task")
+}
+
+impl Entry {
+    /// For a subagent call, its state; None for anything else.
+    pub fn sub_state(&self) -> Option<SubState> {
+        let Entry::Tool { name, status, task, .. } = self else { return None };
+        if !is_agent_tool(name) {
+            return None;
+        }
+        Some(match task {
+            Some(t) if t.background => match t.state {
+                TaskState::Running if *status == ToolStatus::Err => SubState::Err,
+                TaskState::Running => SubState::Running,
+                TaskState::Completed => SubState::Ok,
+                TaskState::Failed => SubState::Err,
+                TaskState::Stopped => SubState::Stopped,
+            },
+            _ => match status {
+                ToolStatus::Running => SubState::Running,
+                ToolStatus::Ok => SubState::Ok,
+                ToolStatus::Err => SubState::Err,
+            },
+        })
+    }
+}
+
+/// An item of the agent's to-do list.
+#[derive(Clone)]
+pub struct Todo {
+    pub content: String,
+    /// The same, as what is being done ("Fixing …").
+    pub active_form: String,
+    pub status: String,
+}
+
+/// The request being named, until the agent's first reply has named it again.
+struct Naming {
+    text: String,
+    images: Vec<PathBuf>,
+    context: Option<String>,
+    turn: u32,
 }
 
 pub struct Permission {
@@ -74,6 +171,38 @@ pub struct Permission {
     pub tool: String,
     pub input: Value,
     pub reason: Option<String>,
+    /// The call asked about, and whether a subagent made it.
+    pub tool_use_id: Option<String>,
+    pub from_sub: bool,
+}
+
+/// The entry at a path of indices (each one into the children of the one before).
+fn entry_at<'a>(list: &'a [Entry], path: &[usize]) -> Option<&'a Entry> {
+    let (&first, rest) = path.split_first()?;
+    let e = list.get(first)?;
+    if rest.is_empty() {
+        return Some(e);
+    }
+    match e {
+        Entry::Tool { children, .. } => entry_at(children, rest),
+        _ => None,
+    }
+}
+
+fn entry_at_mut<'a>(list: &'a mut [Entry], path: &[usize]) -> Option<&'a mut Entry> {
+    let (&first, rest) = path.split_first()?;
+    let e = list.get_mut(first)?;
+    if rest.is_empty() {
+        return Some(e);
+    }
+    match e {
+        Entry::Tool { children, .. } => entry_at_mut(children, rest),
+        _ => None,
+    }
+}
+
+fn first_words(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
 }
 
 #[derive(Clone, Copy)]
@@ -191,7 +320,21 @@ pub struct Agent {
     pub complete_sel: usize,
     /// Model picked before the session started; passed when it spawns.
     model_choice: Option<String>,
-    tools: HashMap<String, usize>,
+    /// Every tool call (subagents' included), by its id: where it sits in `entries`.
+    tools: HashMap<String, Vec<usize>>,
+    /// What the work is called, in a few words (made from each request by a small model).
+    pub summary: Option<String>,
+    /// Its to-do list, as it last wrote it.
+    pub todos: Vec<Todo>,
+    naming: Option<Naming>,
+    /// Each file it edited → the copy taken just before the first edit (None: the file was new).
+    pub baselines: Vec<(PathBuf, Option<PathBuf>)>,
+    /// Commands for the bridge that came of an event; the server sends them.
+    pub outbox: Vec<Value>,
+    /// It finished a turn while the user was looking elsewhere.
+    pub unread: bool,
+    /// The detailed transcript (⌃O): every run of calls and every subagent shown opened.
+    pub expanded: bool,
 }
 
 fn is_image(p: &Path) -> bool {
@@ -264,6 +407,13 @@ impl Agent {
             preview: None,
             touched: None,
             tools: HashMap::new(),
+            summary: None,
+            todos: Vec::new(),
+            naming: None,
+            baselines: Vec::new(),
+            outbox: Vec::new(),
+            unread: false,
+            expanded: false,
         }
     }
 
@@ -278,6 +428,150 @@ impl Agent {
         if !self.streaming.is_empty() {
             let text = std::mem::take(&mut self.streaming);
             self.entries.push(Entry::Assistant { text, sub: false });
+        }
+    }
+
+    /// Puts an entry where it belongs: under the subagent call it came from, or in the conversation.
+    /// Returns where it went.
+    fn push_entry(&mut self, sub: Option<&str>, e: Entry) -> Vec<usize> {
+        let parent = sub.and_then(|s| self.tools.get(s)).cloned();
+        if let Some(p) = parent
+            && let Some(Entry::Tool { children, .. }) = entry_at_mut(&mut self.entries, &p)
+        {
+            let mut path = p;
+            path.push(children.len());
+            children.push(e);
+            return path;
+        }
+        self.entries.push(e);
+        vec![self.entries.len() - 1]
+    }
+
+    fn tool_mut(&mut self, id: &str) -> Option<&mut Entry> {
+        let path = self.tools.get(id)?.clone();
+        entry_at_mut(&mut self.entries, &path)
+    }
+
+    pub fn tool(&self, id: &str) -> Option<&Entry> {
+        entry_at(&self.entries, self.tools.get(id)?)
+    }
+
+    /// The task info of a subagent call, found by its tool-use id or else its task id.
+    fn task_mut(&mut self, tool_use_id: Option<&str>, task_id: &str) -> Option<&mut TaskInfo> {
+        let id = match tool_use_id.filter(|t| self.tools.contains_key(*t)) {
+            Some(t) => t.to_string(),
+            None => self.tools.keys().find(|k| matches!(self.tool(k), Some(Entry::Tool { task: Some(t), .. }) if t.id == task_id))?.clone(),
+        };
+        match self.tool_mut(&id)? {
+            Entry::Tool { task: Some(t), .. } if t.id == task_id => Some(t),
+            _ => None,
+        }
+    }
+
+    /// How many requests the conversation has had: the number of the one under way.
+    pub fn request_count(&self) -> u32 {
+        self.entries.iter().filter(|e| matches!(e, Entry::User { .. })).count() as u32
+    }
+
+    /// The first line of the last request, for when there is no summary yet.
+    pub fn last_request(&self) -> String {
+        self.entries
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Entry::User { text, .. } => text.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    /// The step of its to-do list under way, and how far along: ("Fixing …", "2/3").
+    pub fn current_todo(&self) -> Option<(String, String)> {
+        let now = self.todos.iter().find(|t| t.status == "in_progress")?;
+        let done = self.todos.iter().filter(|t| t.status == "completed").count();
+        let text = if now.active_form.is_empty() { now.content.clone() } else { now.active_form.clone() };
+        Some((text, format!("{}/{}", done + 1, self.todos.len())))
+    }
+
+    /// Subagent calls with a request for approval waiting somewhere inside them.
+    pub fn held_subagents(&self) -> std::collections::HashSet<String> {
+        let mut held = std::collections::HashSet::new();
+        for p in &self.pending {
+            let Some(path) = p.tool_use_id.as_deref().and_then(|id| self.tools.get(id)) else { continue };
+            for k in 1..path.len() {
+                if let Some(Entry::Tool { id, .. }) = entry_at(&self.entries, &path[..k]) {
+                    held.insert(id.clone());
+                }
+            }
+        }
+        held
+    }
+
+    /// Subagents at work, each with how deep it is (1: started by the agent itself).
+    pub fn running_subagents(&self) -> Vec<(usize, &Entry)> {
+        fn walk<'a>(list: &'a [Entry], depth: usize, out: &mut Vec<(usize, &'a Entry)>) {
+            for e in list {
+                if let Entry::Tool { children, .. } = e {
+                    let running = e.sub_state() == Some(SubState::Running);
+                    if running {
+                        out.push((depth, e));
+                    }
+                    walk(children, if running { depth + 1 } else { depth }, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.entries, 1, &mut out);
+        out
+    }
+
+    /// What a subagent is doing right now, in one line (its innermost running subagent's too).
+    pub fn subagent_doing(&self, e: &Entry) -> String {
+        let Entry::Tool { children, task, .. } = e else { return String::new() };
+        for c in children.iter().rev() {
+            match c {
+                Entry::Assistant { text, .. } => return text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string(),
+                Entry::Tool { name, input, .. } => {
+                    let line = format!("{name} {}", crate::agent_ui::tool_summary(name, input, &self.cwd)).trim().to_string();
+                    if c.sub_state() == Some(SubState::Running) {
+                        let inner = self.subagent_doing(c);
+                        if !inner.is_empty() {
+                            return format!("{line} › {inner}");
+                        }
+                    }
+                    return line;
+                }
+                _ => {}
+            }
+        }
+        task.as_ref().and_then(|t| t.last.clone()).unwrap_or_default()
+    }
+
+    /// What the agent is doing right now, in one line, for the sidebar.
+    pub fn doing(&self) -> String {
+        match self.state {
+            AgentState::Waiting => {
+                return match self.pending.front() {
+                    Some(p) => format!("Needs approval: {} {}", p.tool, crate::agent_ui::tool_summary(&p.tool, &p.input, &self.cwd)).trim().to_string(),
+                    None => "Needs approval".into(),
+                };
+            }
+            AgentState::Starting => return "Starting…".into(),
+            _ => {}
+        }
+        if let Some((text, step)) = self.current_todo() {
+            return format!("{step} {text}");
+        }
+        if self.state == AgentState::Responding {
+            return "Writing…".into();
+        }
+        let running = self.entries.iter().rev().find_map(|e| match e {
+            Entry::Tool { name, input, status: ToolStatus::Running, .. } => Some((name, input)),
+            _ => None,
+        });
+        match running {
+            Some((name, input)) => format!("{name} {}", crate::agent_ui::tool_summary(name, input, &self.cwd)).trim().to_string(),
+            None => "Thinking…".into(),
         }
     }
 
@@ -387,6 +681,11 @@ impl Agent {
                 KeyCode::Esc => self.model_menu = None,
                 _ => {}
             }
+            return None;
+        }
+        // ⌃O as in Claude Code: the detailed transcript, and back.
+        if k.code == KeyCode::Char('o') && k.modifiers.contains(KeyModifiers::CONTROL) {
+            self.expanded = !self.expanded;
             return None;
         }
         let comps = self.completions();
@@ -508,7 +807,7 @@ impl Agent {
             .map(|p| {
                 if self.notes.iter().any(|(n, _)| n == p) {
                     picks += 1;
-                    format!("選択範囲 {picks}")
+                    format!("Selection {picks}")
                 } else {
                     p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
                 }
@@ -525,7 +824,14 @@ impl Agent {
         self.started = Instant::now();
         bridge.send(json!({
             "cmd": "spawn", "id": self.id, "cwd": self.cwd, "mode": self.perm_mode, "model": self.model_choice,
+            "baseline": self.baseline_dir(), "preview": true,
         }));
+    }
+
+    /// Where the bridge keeps the copies of files from before the session first edits them.
+    fn baseline_dir(&self) -> PathBuf {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        crate::bridge::state_dir().join("baselines").join(format!("tui-{}-{secs}", self.id))
     }
 
     fn submit(&mut self, bridge: &mut Bridge) -> Option<Notice> {
@@ -533,7 +839,7 @@ impl Agent {
             return None;
         }
         if matches!(self.state, AgentState::Closed | AgentState::Error) {
-            return Some(Notice::Flash("このエージェントは終了しています。新しいペインで開いてください".into(), true));
+            return Some(Notice::Flash("This agent has exited. Open a new pane to continue".into(), true));
         }
         if let Some(rest) = self.input.text.trim().strip_prefix('/') {
             let (name, arg) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(n, a)| (n, a.trim()));
@@ -557,7 +863,7 @@ impl Agent {
                             bridge.send(json!({"cmd": "mode", "id": self.id, "mode": arg}));
                         }
                     } else {
-                        return Some(Notice::Flash(format!("権限モードは {}", PERMISSION_MODES.join(" / ")), true));
+                        return Some(Notice::Flash(format!("Permission modes: {}", PERMISSION_MODES.join(" / ")), true));
                     }
                     return None;
                 }
@@ -571,11 +877,29 @@ impl Agent {
             .into_iter()
             .filter(|(p, _)| paths.contains(p))
             .enumerate()
-            .map(|(i, (_, note))| format!("選択範囲 {}: {note}", i + 1))
+            .map(|(i, (_, note))| format!("Selection {}: {note}", i + 1))
             .collect();
         let text = if notes.is_empty() { text } else { format!("{text}\n\n{}", notes.join("\n")).trim().to_string() };
         let images = paths.iter().filter_map(|p| self.push_image(p)).collect();
+        // The sidebar names the work: at once from the request (a picture with it often says
+        // more than its words), and again once the agent's first reply says what it will do.
+        let context = self.entries.iter().rev().find_map(|e| match e {
+            Entry::Assistant { text, sub: false } => Some(text.chars().rev().take(800).collect::<Vec<_>>().into_iter().rev().collect::<String>()),
+            _ => None,
+        });
         self.entries.push(Entry::User { text: text.clone(), images });
+        self.summary = None;
+        self.todos.clear();
+        self.unread = false;
+        self.naming = None;
+        if !text.is_empty() {
+            let naming = Naming { text: first_words(&text, 1500), images: paths.iter().take(3).cloned().collect(), context, turn: self.request_count() };
+            bridge.send(json!({
+                "cmd": "summarize", "id": self.id, "text": naming.text, "images": naming.images,
+                "context": naming.context, "turn": naming.turn,
+            }));
+            self.naming = Some(naming);
+        }
         self.scroll = 0;
         self.turn_started = Some(Instant::now());
         if self.state == AgentState::New {
@@ -584,6 +908,7 @@ impl Agent {
             bridge.send(json!({
                 "cmd": "spawn", "id": self.id, "cwd": self.cwd, "prompt": text,
                 "images": paths, "mode": self.perm_mode, "model": self.model_choice,
+                "baseline": self.baseline_dir(), "preview": true,
             }));
         } else {
             self.state = AgentState::Running;
@@ -599,7 +924,7 @@ impl Agent {
         }
         self.model_choice = model.clone();
         self.model = Some(value.to_string());
-        self.entries.push(Entry::Notice { text: format!("モデル: {value}"), error: false });
+        self.entries.push(Entry::Notice { text: format!("Model: {value}"), error: false });
         None
     }
 
@@ -621,7 +946,7 @@ impl Agent {
             self.attachments.push(path);
             None
         } else {
-            Some(Notice::Flash("クリップボードに画像がありません".into(), true))
+            Some(Notice::Flash("No image on the clipboard".into(), true))
         }
     }
 
@@ -629,8 +954,8 @@ impl Agent {
         let p = self.pending.pop_front()?;
         if !allow {
             let text = match message.as_deref() {
-                Some(m) if !m.trim().is_empty() => format!("拒否: {} — {m}", p.tool),
-                _ => format!("拒否: {}", p.tool),
+                Some(m) if !m.trim().is_empty() => format!("Denied: {} — {m}", p.tool),
+                _ => format!("Denied: {}", p.tool),
             };
             self.entries.push(Entry::Notice { text, error: true });
         }
@@ -649,7 +974,7 @@ impl Agent {
             return;
         }
         self.flush_streaming();
-        self.entries.push(Entry::Notice { text: "中断しました".into(), error: true });
+        self.entries.push(Entry::Notice { text: "Interrupted".into(), error: true });
         bridge.send(json!({"cmd": "interrupt", "id": self.id}));
     }
 
@@ -694,8 +1019,18 @@ impl Agent {
             BridgeEvent::Text { text, sub, .. } => {
                 if sub.is_none() {
                     self.streaming.clear();
+                    // The agent's first words on a request say what it will do: name the work again from them.
+                    if text.trim().chars().count() >= 20
+                        && let Some(n) = self.naming.take()
+                    {
+                        self.outbox.push(json!({
+                            "cmd": "summarize", "id": self.id, "text": n.text, "images": n.images,
+                            "context": n.context, "turn": n.turn, "plan": first_words(&text, 1200),
+                        }));
+                    }
                 }
-                self.entries.push(Entry::Assistant { text, sub: sub.is_some() });
+                let nested = sub.is_some();
+                self.push_entry(sub.as_deref(), Entry::Assistant { text, sub: nested });
             }
             BridgeEvent::Thinking { text, sub: None, .. } => self.entries.push(Entry::Thinking { text }),
             BridgeEvent::Thinking { .. } => {}
@@ -703,31 +1038,46 @@ impl Agent {
                 self.flush_streaming();
                 if sub.is_none() {
                     self.activity = Some(name.clone());
+                    if name == "TodoWrite"
+                        && let Some(list) = input.get("todos").and_then(Value::as_array)
+                    {
+                        let field = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                        self.todos = list
+                            .iter()
+                            .map(|t| Todo { content: field(t, "content"), active_form: field(t, "activeForm"), status: field(t, "status") })
+                            .collect();
+                    }
                 }
                 if self.state != AgentState::Waiting {
                     self.state = AgentState::Running;
                 }
                 self.note_tool(&name, &input);
-                self.tools.insert(tool_use_id, self.entries.len());
-                self.entries.push(Entry::Tool {
+                let entry = Entry::Tool {
+                    id: tool_use_id.clone(),
                     name,
                     input,
                     status: ToolStatus::Running,
                     result: String::new(),
                     images: Vec::new(),
                     sub: sub.is_some(),
-                });
+                    children: Vec::new(),
+                    started: Instant::now(),
+                    ended: None,
+                    task: None,
+                    open: false,
+                };
+                let path = self.push_entry(sub.as_deref(), entry);
+                self.tools.insert(tool_use_id, path);
             }
             BridgeEvent::ToolResult { tool_use_id, text, images, is_error, .. } => {
-                let ix = self.tools.get(&tool_use_id).copied();
                 // The bridge names files by hash; label them after the file the tool read.
-                let label = ix.and_then(|ix| match &self.entries[ix] {
-                    Entry::Tool { input, .. } => input
+                let label = match self.tool(&tool_use_id) {
+                    Some(Entry::Tool { input, .. }) => input
                         .get("file_path")
                         .and_then(Value::as_str)
                         .and_then(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().to_string())),
                     _ => None,
-                });
+                };
                 let added: Vec<usize> = images
                     .iter()
                     .filter_map(|i| {
@@ -738,8 +1088,7 @@ impl Agent {
                         Some(ix)
                     })
                     .collect();
-                if let Some(ix) = ix
-                    && let Some(Entry::Tool { name, input, .. }) = self.entries.get(ix)
+                if let Some(Entry::Tool { name, input, .. }) = self.tool(&tool_use_id)
                     && !is_error
                 {
                     // A server announces its address in the command's output; a written file
@@ -752,20 +1101,102 @@ impl Agent {
                         self.touched = input.get("file_path").and_then(Value::as_str).map(PathBuf::from);
                     }
                 }
-                if let Some(ix) = ix
-                    && let Some(Entry::Tool { status, result, images, .. }) = self.entries.get_mut(ix)
-                {
+                if let Some(Entry::Tool { status, result, images, ended, task, .. }) = self.tool_mut(&tool_use_id) {
                     *status = if is_error { ToolStatus::Err } else { ToolStatus::Ok };
                     *result = text;
+                    *ended = Some(Instant::now());
                     images.extend(added);
+                    // A subagent the call waited for is over with it; one in the background runs on.
+                    if let Some(t) = task
+                        && t.state == TaskState::Running
+                        && (!t.background || is_error)
+                    {
+                        t.state = if is_error { TaskState::Failed } else { TaskState::Completed };
+                        t.ended = Some(Instant::now());
+                    }
                 }
             }
-            BridgeEvent::Permission { req_id, tool, input, reason, .. } => {
+            BridgeEvent::Permission { req_id, tool, input, reason, tool_use_id, from_sub, .. } => {
                 self.flush_streaming();
                 self.state = AgentState::Waiting;
                 self.activity = Some(tool.clone());
-                self.pending.push_back(Permission { req_id, tool, input, reason });
-                return Some("承認待ち".into());
+                self.pending.push_back(Permission { req_id, tool, input, reason, tool_use_id, from_sub: from_sub.unwrap_or(false) });
+                return Some("needs approval".into());
+            }
+            BridgeEvent::Task { task_id, tool_use_id, background, .. } => {
+                if let Some(Entry::Tool { name, task, .. }) = self.tool_mut(&tool_use_id)
+                    && is_agent_tool(name)
+                {
+                    *task = Some(TaskInfo {
+                        id: task_id,
+                        background,
+                        state: TaskState::Running,
+                        tokens: 0,
+                        tools: 0,
+                        ms: 0,
+                        last: None,
+                        summary: String::new(),
+                        ended: None,
+                    });
+                }
+            }
+            BridgeEvent::TaskProgress { task_id, tool_use_id, tokens, tools, ms, last, .. } => {
+                if let Some(t) = self.task_mut(tool_use_id.as_deref(), &task_id) {
+                    t.tokens = tokens.unwrap_or(t.tokens);
+                    t.tools = tools.unwrap_or(t.tools);
+                    t.ms = ms.unwrap_or(t.ms);
+                    if last.is_some() {
+                        t.last = last;
+                    }
+                }
+            }
+            BridgeEvent::TaskUpdate { task_id, background, status, .. } => {
+                if let Some(t) = self.task_mut(None, &task_id) {
+                    if let Some(b) = background {
+                        t.background = b;
+                    }
+                    let end = match status.as_deref() {
+                        Some("completed") => Some(TaskState::Completed),
+                        Some("failed") => Some(TaskState::Failed),
+                        Some("killed") => Some(TaskState::Stopped),
+                        _ => None,
+                    };
+                    if let Some(state) = end
+                        && t.state == TaskState::Running
+                    {
+                        t.state = state;
+                        t.ended = Some(Instant::now());
+                    }
+                }
+            }
+            BridgeEvent::TaskDone { task_id, tool_use_id, status, summary, tokens, tools, ms, .. } => {
+                if let Some(t) = self.task_mut(tool_use_id.as_deref(), &task_id) {
+                    t.tokens = tokens.unwrap_or(t.tokens);
+                    t.tools = tools.unwrap_or(t.tools);
+                    t.ms = ms.unwrap_or(t.ms);
+                    t.summary = summary;
+                    // The notification is the last word on how it ended.
+                    t.state = match status.as_str() {
+                        "completed" => TaskState::Completed,
+                        "failed" => TaskState::Failed,
+                        _ => TaskState::Stopped,
+                    };
+                    t.ended.get_or_insert_with(Instant::now);
+                }
+            }
+            BridgeEvent::Summary { text, turn, .. } => {
+                // Named for an earlier request (it came late): not this one's name.
+                if turn.is_none_or(|t| t == self.request_count()) && !text.trim().is_empty() {
+                    self.summary = Some(text);
+                }
+            }
+            BridgeEvent::Baseline { path, snapshot, .. } => {
+                if !self.baselines.iter().any(|(p, _)| *p == path) {
+                    self.baselines.push((path, snapshot));
+                }
+            }
+            BridgeEvent::Preview { url, .. } => {
+                self.preview = Some(if url.starts_with('/') { Preview::File(PathBuf::from(url)) } else { Preview::Url(url) });
             }
             BridgeEvent::PermissionCancel { req_id, .. } => {
                 self.pending.retain(|p| p.req_id != req_id);
@@ -783,14 +1214,14 @@ impl Agent {
                 self.activity = None;
                 self.turn_started = None;
                 self.entries.push(Entry::Done { ok, cost: turn_cost, turns, secs: duration_ms as f64 / 1000.0 });
-                return Some("完了".into());
+                return Some("done".into());
             }
             BridgeEvent::Mode { mode, .. } => self.perm_mode = mode,
             BridgeEvent::Closed { .. } => {
                 self.flush_streaming();
                 self.state = AgentState::Closed;
                 self.pending.clear();
-                self.entries.push(Entry::Notice { text: "セッション終了".into(), error: false });
+                self.entries.push(Entry::Notice { text: "Session ended".into(), error: false });
             }
             BridgeEvent::Error { message, .. } => {
                 self.state = AgentState::Error;
@@ -816,5 +1247,52 @@ impl Agent {
             | BridgeEvent::WebCapture { .. } => {}
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(json: &str) -> BridgeEvent {
+        serde_json::from_str(json).expect(json)
+    }
+
+    #[test]
+    fn subagents_keep_their_own_calls() {
+        let mut a = Agent::new("p1".into(), PathBuf::from("/w"), Vec::new(), Vec::new(), "default", "default");
+        let id = r#""id":"p1""#;
+        for e in [
+            format!(r#"{{"ev":"tool_use",{id},"toolUseId":"A","name":"Agent","input":{{"description":"find"}},"sub":null}}"#),
+            format!(r#"{{"ev":"tool_use",{id},"toolUseId":"B","name":"Agent","input":{{}},"sub":null}}"#),
+            format!(r#"{{"ev":"task",{id},"taskId":"tb","toolUseId":"B","background":true}}"#),
+            format!(r#"{{"ev":"tool_use",{id},"toolUseId":"a1","name":"Grep","input":{{"pattern":"x"}},"sub":"A"}}"#),
+            format!(r#"{{"ev":"text",{id},"text":"hm","sub":"A"}}"#),
+            format!(r#"{{"ev":"tool_use",{id},"toolUseId":"A2","name":"Task","input":{{}},"sub":"A"}}"#),
+            format!(r#"{{"ev":"tool_use",{id},"toolUseId":"x","name":"Bash","input":{{"command":"ls"}},"sub":"A2"}}"#),
+            format!(r#"{{"ev":"permission",{id},"reqId":"r","tool":"Bash","input":{{}},"toolUseId":"x","fromSub":true}}"#),
+            format!(r#"{{"ev":"tool_result",{id},"toolUseId":"B","text":"launched","images":[],"isError":false,"sub":null}}"#),
+        ] {
+            a.on_event(ev(&e));
+        }
+        assert_eq!(a.entries.len(), 2, "two cards, nothing interleaved");
+        let Some(Entry::Tool { children, .. }) = a.tool("A") else { panic!() };
+        assert_eq!(children.len(), 3);
+        assert_eq!(a.running_subagents().len(), 3, "A, B in the background, and A2 inside A");
+        assert!(a.held_subagents().contains("A") && a.held_subagents().contains("A2"));
+        assert_eq!(a.tool("B").unwrap().sub_state(), Some(SubState::Running), "background outlives its call");
+        a.on_event(ev(&format!(r#"{{"ev":"task_done",{id},"taskId":"tb","toolUseId":"B","status":"completed","summary":"found"}}"#)));
+        assert_eq!(a.tool("B").unwrap().sub_state(), Some(SubState::Ok));
+    }
+
+    #[test]
+    fn a_late_name_for_an_earlier_request_is_ignored() {
+        let mut a = Agent::new("p1".into(), PathBuf::from("/w"), Vec::new(), Vec::new(), "default", "default");
+        a.entries.push(Entry::User { text: "one".into(), images: Vec::new() });
+        a.entries.push(Entry::User { text: "two".into(), images: Vec::new() });
+        a.on_event(ev(r#"{"ev":"summary","id":"p1","text":"Old work","turn":1}"#));
+        assert_eq!(a.summary, None);
+        a.on_event(ev(r#"{"ev":"summary","id":"p1","text":"New work","turn":2}"#));
+        assert_eq!(a.summary.as_deref(), Some("New work"));
     }
 }

@@ -58,7 +58,8 @@ pub enum BridgeEvent {
     Thinking { id: String, text: String, sub: Option<String> },
     ToolUse { id: String, tool_use_id: String, name: String, input: Value, sub: Option<String> },
     ToolResult { id: String, tool_use_id: String, text: String, images: Vec<ImageRef>, is_error: bool },
-    Permission { id: String, req_id: String, tool: String, input: Value, reason: Option<String> },
+    /// `tool_use_id` names the call asked about; `from_sub` says a subagent asked.
+    Permission { id: String, req_id: String, tool: String, input: Value, reason: Option<String>, tool_use_id: Option<String>, from_sub: Option<bool> },
     PermissionCancel { id: String, req_id: String },
     Result { id: String, ok: bool, cost: f64, turns: u32, duration_ms: u64 },
     Mode { id: String, mode: String },
@@ -71,6 +72,18 @@ pub enum BridgeEvent {
     Usage { items: Vec<UsageItem> },
     /// The session is up (before any message), with what it offers.
     SessionReady { id: String, models: Vec<ModelInfo>, commands: Vec<SlashCmd> },
+    /// A subagent (or other task) started by a tool call.
+    Task { id: String, task_id: String, tool_use_id: String, background: bool },
+    TaskProgress { id: String, task_id: String, tool_use_id: Option<String>, tokens: Option<u64>, tools: Option<u64>, ms: Option<u64>, last: Option<String> },
+    TaskUpdate { id: String, task_id: String, background: Option<bool>, status: Option<String> },
+    /// How a task ended; for one in the background, its result.
+    TaskDone { id: String, task_id: String, tool_use_id: Option<String>, status: String, summary: String, tokens: Option<u64>, tools: Option<u64>, ms: Option<u64> },
+    /// A few words naming the work of request number `turn`.
+    Summary { id: String, text: String, turn: Option<u32> },
+    /// The copy of a file taken before the session first edited it (None: the file was new).
+    Baseline { id: String, path: PathBuf, snapshot: Option<PathBuf> },
+    /// The agent asked to show a page in the preview (the TUI lays it out at the pane's width).
+    Preview { id: String, url: String },
     /// A page frame as base64 JPEG.
     WebFrame { id: String, data: String },
     WebUrl { id: String, url: String, title: String },

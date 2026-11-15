@@ -13,6 +13,11 @@ pub struct Config {
     /// What Enter opens in the new-tab chooser: "agent" or "shell".
     pub new_tab: String,
     pub agent: AgentDefaults,
+    /// false: no sound when an agent finishes.
+    pub sound: bool,
+    /// Settings the app keeps in the same file; written back as they were.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -23,17 +28,25 @@ pub struct AgentDefaults {
     /// A model value from /model ("default" leaves it to Claude Code).
     pub model: String,
     pub mode: String,
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { prefix: "ctrl+q".into(), new_tab: "agent".into(), agent: AgentDefaults::default() }
+        Self {
+            prefix: "ctrl+q".into(),
+            new_tab: "agent".into(),
+            agent: AgentDefaults::default(),
+            sound: true,
+            other: Default::default(),
+        }
     }
 }
 
 impl Default for AgentDefaults {
     fn default() -> Self {
-        Self { kind: "claude".into(), model: "default".into(), mode: "default".into() }
+        Self { kind: "claude".into(), model: "default".into(), mode: "default".into(), other: Default::default() }
     }
 }
 
@@ -83,5 +96,21 @@ impl Config {
         if let Ok(s) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path(), s + "\n");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_what_the_app_wrote() {
+        let c: Config = serde_json::from_str(r#"{"notify":false,"agent":{"kind":"claude","thinking":"high"}}"#).unwrap();
+        assert!(c.sound);
+        let back = serde_json::to_value(&c).unwrap();
+        assert_eq!(back["notify"], false);
+        assert_eq!(back["agent"]["thinking"], "high");
+        let quiet: Config = serde_json::from_str(r#"{"sound":false}"#).unwrap();
+        assert!(!quiet.sound);
     }
 }
