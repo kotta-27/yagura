@@ -1,6 +1,7 @@
 // The window's state: spaces, tabs, the split layout of each tab, and the panes in it.
 import { reactive, toRaw, watch } from 'vue'
 import { applyEvent, requestCount, fileUrl, isBusy, newAgent, PERMISSION_MODES, toolLabel, toolSummary } from './agent'
+import { cssVars, themeById } from '../../shared/themes'
 import { playDone } from './sound'
 import type { Agent, Attachment, ModelInfo, SlashCommand } from './agent'
 
@@ -105,6 +106,8 @@ export interface Config {
   notify?: boolean
   /** false: no sound when an agent finishes. */
   sound?: boolean
+  /** A theme's id (src/shared/themes.ts); missing or unknown: the default. */
+  theme?: string
   agent: { kind: string; model: string; mode: string }
   [k: string]: unknown
 }
@@ -793,6 +796,7 @@ export async function init() {
     flash(`Text size ${Math.round(f * 100)}%`)
   })
   state.config = { ...state.config, ...s.config, agent: { ...state.config.agent, ...(s.config.agent ?? {}) } }
+  applyTheme()
   state.usage = s.shared.usage ?? []
   state.models = s.shared.models ?? []
   state.commands = s.shared.commands ?? []
@@ -869,6 +873,14 @@ export async function init() {
       timer = setTimeout(() => api.saveWorkspace(JSON.parse(json)), 300)
     },
   )
+}
+
+/** Paints the page in the configured theme (the terminals follow on their own). */
+export function applyTheme() {
+  const theme = themeById(state.config.theme)
+  const root = document.documentElement
+  for (const [k, v] of Object.entries(cssVars(theme))) root.style.setProperty(k, v)
+  root.style.colorScheme = theme.light ? 'light' : 'dark'
 }
 
 export function saveConfig() {

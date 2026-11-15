@@ -803,7 +803,7 @@ b {
 }
 .cell.none,
 .no.none {
-  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 255, 255, 0.022) 5px 6px), var(--ink);
+  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(var(--wash-rgb), 0.022) 5px 6px), var(--ink);
 }
 .cell :deep(mark) {
   color: inherit;

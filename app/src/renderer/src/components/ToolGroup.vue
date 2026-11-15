@@ -64,7 +64,7 @@ function showImage(path: string) {
   min-width: 0;
 }
 .line:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--wash-rgb), 0.04);
 }
 .status {
   flex: none;

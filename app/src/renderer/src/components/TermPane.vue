@@ -3,6 +3,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { findLocalUrl } from '../agent'
+import { termTheme, themeById } from '../../../shared/themes'
 import { closePane, flash, state } from '../store'
 import type { Pane } from '../store'
 
@@ -29,29 +30,7 @@ onMounted(async () => {
     scrollback: 10000,
     macOptionIsMeta: true,
     allowProposedApi: true,
-    theme: {
-      background: '#151930',
-      foreground: '#d9ddf2',
-      cursor: '#a9b8ff',
-      cursorAccent: '#151930',
-      selectionBackground: 'rgba(var(--accent-rgb), 0.3)',
-      black: '#232849',
-      red: '#f29a9a',
-      green: '#7dd3c0',
-      yellow: '#f2c078',
-      blue: '#8fc7ff',
-      magenta: '#c4a8ff',
-      cyan: '#7fd4e0',
-      white: '#d9ddf2',
-      brightBlack: '#5f678f',
-      brightRed: '#f7b8b8',
-      brightGreen: '#a8e6d8',
-      brightYellow: '#f7d9a8',
-      brightBlue: '#b5d9ff',
-      brightMagenta: '#dcc2ff',
-      brightCyan: '#8fe3e3',
-      brightWhite: '#f1f3ff',
-    },
+    theme: termTheme(themeById(state.config.theme)),
   })
   fit = new FitAddon()
   term.loadAddon(fit)
@@ -98,6 +77,11 @@ onMounted(async () => {
 watch(
   () => [props.focused, state.overlay] as const,
   ([focused, overlay]) => focused && !overlay && term?.focus(),
+)
+
+watch(
+  () => state.config.theme,
+  (id) => term && (term.options.theme = termTheme(themeById(id))),
 )
 
 onBeforeUnmount(() => {

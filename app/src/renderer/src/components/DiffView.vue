@@ -54,11 +54,11 @@ const cut = computed(() => (props.limit && rows.value.length > props.limit ? row
 }
 .row.add {
   background: var(--add-bg);
-  color: #a8e6d8;
+  color: color-mix(in srgb, var(--green) 40%, var(--text));
 }
 .row.del {
   background: var(--del-bg);
-  color: #f5b8b8;
+  color: color-mix(in srgb, var(--red) 40%, var(--text));
 }
 .row.add .sign {
   color: var(--green);

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Opens the yagura app for the current folder. If the app is already running, its
+# window comes forward and that folder's space is opened in it.
+# Link it onto your PATH: ln -s "$PWD/app/bin/yagura-app" ~/.local/bin/
+APP="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+# --dev: the page is served by Vite, so changes to it show at once and nothing running is lost.
+# Changes to the main process, the preload script or the bridge still need the app started again.
+if [ "$1" = "--dev" ]; then
+  export YAGURA_CWD="${YAGURA_CWD:-$PWD}"
+  cd "$APP" && nohup npx electron-vite dev >"${TMPDIR:-/tmp}/yagura-dev.log" 2>&1 &
+  exit 0
+fi
+[ -f "$APP/out/main/index.js" ] || (cd "$APP" && npx electron-vite build >/dev/null) || exit 1
+YAGURA_CWD="${YAGURA_CWD:-$PWD}" nohup "$APP/node_modules/.bin/electron" "$APP" >/dev/null 2>&1 &

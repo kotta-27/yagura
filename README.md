@@ -58,8 +58,8 @@ cd ../app && npm install
 npm run build && npm start     # for development: npm run dev (renderer on localhost:5350)
 ```
 
-With `~/.local/bin/yagura-app` installed, typing `yagura-app` in a folder opens a space for it
-(if the app is running, the space is added to the open window).
+Link the launcher onto your PATH (`ln -s "$PWD/app/bin/yagura-app" ~/.local/bin/`, from the repository root), and
+typing `yagura-app` in a folder opens a space for it (if the app is running, the space is added to the open window).
 
 Changes to the renderer (`src/renderer`) don't need a restart. The main process holds the agents and terminals, so
 building and pressing `⌘R` (View → Reload) loads the new UI without stopping anything.

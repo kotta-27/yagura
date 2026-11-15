@@ -125,7 +125,7 @@ const now = computed(() => {
   min-width: 0;
 }
 .head:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--wash-rgb), 0.04);
 }
 .status {
   flex: none;

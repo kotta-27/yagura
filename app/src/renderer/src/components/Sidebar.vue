@@ -308,9 +308,9 @@ const vSelectAll = {
   border-right: 1px solid var(--line);
   /* The braces of a timber tower, and the lantern hung at its top. */
   background:
-    radial-gradient(240px 170px at 22% 0%, rgba(var(--accent-rgb), 0.11), transparent 70%),
-    repeating-linear-gradient(56deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 22px),
-    repeating-linear-gradient(-56deg, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 22px),
+    radial-gradient(240px 170px at 22% 0%, rgba(var(--accent-rgb), 0.07), transparent 70%),
+    repeating-linear-gradient(56deg, rgba(var(--wash-rgb), 0.018) 0 1px, transparent 1px 22px),
+    repeating-linear-gradient(-56deg, rgba(var(--wash-rgb), 0.018) 0 1px, transparent 1px 22px),
     var(--ink);
 }
 /* The full sidebar keeps its width while the column closes over it, so nothing in it reflows on the way. */
@@ -387,7 +387,7 @@ const vSelectAll = {
   transition: background 0.12s, border-color 0.12s;
 }
 .tile:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--wash-rgb), 0.04);
   color: var(--text);
 }
 .tile.on {
@@ -556,7 +556,7 @@ nav {
   transition: background 0.12s;
 }
 .space:hover {
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(var(--wash-rgb), 0.035);
 }
 /* rename / delete: over the row's top-right corner, while the pointer is on the row */
 .acts {
@@ -681,7 +681,7 @@ nav {
   border-radius: 0 var(--radius) var(--radius) 0;
 }
 .sub:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--wash-rgb), 0.05);
 }
 .sub.waits {
   border-left-color: var(--warn);

@@ -1,29 +1,5 @@
-/* yagura — quiet indigo: deep indigo ground, one periwinkle lantern, the lattice of a timber tower. Warm sand only where a decision waits. */
+/* yagura — the colours (--ink, --accent, --warn …) come from the theme: src/shared/themes.ts. */
 :root {
-  --ink: #101326;
-  --ground: #151930;
-  --raised: #1b1f3a;
-  --lift: #232849;
-  --line: #262b4d;
-  --line-strong: #3a4170;
-  --text: #d9ddf2;
-  --bright: #f1f3ff;
-  --dim: #8a91b8;
-  --faint: #5f678f;
-  --accent: #a9b8ff;
-  --accent-deep: #6f7fd1;
-  --accent-rgb: 169, 184, 255;
-  --accent-wash: rgba(var(--accent-rgb), 0.1);
-  --on-accent: #12152a;
-  --ink-rgb: 16, 19, 38;
-  --glow: #eef1ff;
-  --warn: #f2c078;
-  --green: #7dd3c0;
-  --blue: #8fc7ff;
-  --red: #f29a9a;
-  --code: #f2c078;
-  --add-bg: #17343a;
-  --del-bg: #3a2236;
   --mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, Menlo, monospace;
   /* Latin in mono, Japanese in Zen Kaku: the terminal's rhythm with a reader's kana. */
   --ui: 'JetBrains Mono Variable', 'Zen Kaku Gothic New', 'Hiragino Sans', sans-serif;
@@ -69,7 +45,8 @@ button {
 }
 
 ::selection {
-  background: rgba(var(--accent-rgb), 0.32);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 ::-webkit-scrollbar {
@@ -134,7 +111,7 @@ kbd {
   font-weight: 700;
 }
 .btn.primary:hover {
-  background: #ffb95a;
+  background: color-mix(in srgb, var(--accent) 82%, var(--bright));
 }
 .btn.ghost {
   border-color: transparent;
@@ -345,7 +322,7 @@ kbd {
   white-space: nowrap;
 }
 .md tbody tr:nth-child(even) td {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(var(--wash-rgb), 0.03);
 }
 
 /* Drop-downs: the native <select>, styled through appearance: base-select. The browser keeps the

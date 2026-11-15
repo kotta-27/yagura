@@ -10,6 +10,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import * as pty from 'node-pty'
+import { themeById } from '../shared/themes'
 
 // Tests point this elsewhere, so they never touch the real layout and settings.
 const STATE_DIR = process.env.YAGURA_STATE_DIR ?? join(homedir(), '.yagura')
@@ -300,7 +301,10 @@ const stateFor = (workspace: unknown) => ({
   bridgeError,
 })
 ipcMain.on('workspace:save', (_e, value: unknown) => writeJson('app-workspace.json', value))
-ipcMain.on('config:save', (_e, value: unknown) => writeJson('config.json', value))
+ipcMain.on('config:save', (_e, value: unknown) => {
+  writeJson('config.json', value)
+  win?.setBackgroundColor(themeById((value as { theme?: string } | null)?.theme).colors.ink)
+})
 
 let imageSeq = 0
 ipcMain.handle('image:save', (_e, bytes: Uint8Array, ext: string) => {
@@ -541,7 +545,7 @@ function createWindow() {
     minHeight: 520,
     // Tests drive a window nobody needs to see (and that must not take the user's focus).
     show: !process.env.YAGURA_HIDDEN,
-    backgroundColor: '#101326',
+    backgroundColor: themeById(readJson<{ theme?: string }>('config.json', {}).theme).colors.ink,
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 13 },
     webPreferences: {

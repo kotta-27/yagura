@@ -433,7 +433,7 @@ const boxStyle = (b: Box) => ({ left: b.x + 'px', top: b.y + 'px', width: b.widt
 }
 /* A page laid out for another screen sits on the pane like a sheet on a desk. */
 .view.framed {
-  background: repeating-linear-gradient(135deg, transparent 0 7px, rgba(255, 255, 255, 0.02) 7px 8px), var(--ink);
+  background: repeating-linear-gradient(135deg, transparent 0 7px, rgba(var(--wash-rgb), 0.02) 7px 8px), var(--ink);
 }
 .stage {
   position: absolute;
