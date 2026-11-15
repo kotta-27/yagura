@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>yagura — six concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Mono:wght@400;500;600&family=Zen+Old+Mincho:wght@400;700;900&family=Martian+Mono:wght@300..600&family=Chakra+Petch:wght@400;600;700&family=Share+Tech+Mono&family=Gloock&family=Figtree:wght@400;500;700&family=Major+Mono+Display&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Zen+Maru+Gothic:wght@500;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #050507; color: #ddd; font: 14px/1.5 'IBM Plex Mono', monospace; }
+  img { display: block; max-width: 100%; }
+  .label {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 24px;
+    padding: 18px 32px; background: #050507; border-top: 1px solid #222; color: #888;
+    position: sticky; top: 0; z-index: 10;
+  }
+  .label b { color: #fff; font-weight: 600; font-size: 15px; }
+  .label span { font-size: 12.5px; }
+  .label i { font-style: normal; color: #bbb; }
+  section.c { position: relative; min-height: 760px; overflow: hidden; }
+  .intro { padding: 48px 32px 40px; max-width: 900px; }
+  .intro h1 { margin: 0 0 8px; font: 600 22px 'IBM Plex Mono', monospace; color: #fff; }
+  .intro p { margin: 0; color: #999; }
+
+  /* ── 01 Signal tower — industrial, indicator lamps ─────────── */
+  .c1 { background: #0d0d0c; color: #f3efe6; font-family: 'Archivo', sans-serif; padding: 72px 64px; }
+  .c1 .grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 64px; align-items: end; }
+  .c1 .mark { font: 500 12px 'IBM Plex Mono'; letter-spacing: .2em; text-transform: uppercase; color: #ffb000; display: flex; gap: 12px; align-items: center; }
+  .c1 .mark::before { content: ''; width: 10px; height: 10px; background: #ffb000; box-shadow: 0 0 12px #ffb000; }
+  .c1 h2 { margin: 28px 0 0; font-weight: 900; font-stretch: 125%; font-size: 112px; line-height: .86; letter-spacing: -.02em; text-transform: uppercase; }
+  .c1 h2 span { display: block; color: #ffb000; }
+  .c1 p { font-stretch: 100%; font-size: 19px; line-height: 1.5; color: #b9b3a5; max-width: 30em; margin: 32px 0 0; }
+  .c1 .panel { border: 2px solid #2b2a26; padding: 22px; background: #141412; }
+  .c1 .panel h4 { margin: 0 0 16px; font: 600 11px 'IBM Plex Mono'; letter-spacing: .18em; color: #77716a; text-transform: uppercase; display: flex; justify-content: space-between; }
+  .c1 .lamps { display: grid; grid-template-columns: repeat(8, 1fr); gap: 10px; }
+  .c1 .lamps i { aspect-ratio: 1; border-radius: 50%; background: #26241f; box-shadow: inset 0 -3px 0 #1a1916; }
+  .c1 .lamps i.g { background: #3ddc84; box-shadow: 0 0 14px #3ddc84; }
+  .c1 .lamps i.a { background: #ffb000; box-shadow: 0 0 16px #ffb000; animation: c1b 1s steps(2) infinite; }
+  .c1 .lamps i.b { background: #6aa8ff; box-shadow: 0 0 12px #6aa8ff; }
+  @keyframes c1b { 50% { opacity: .25; } }
+  .c1 .rows { margin-top: 20px; font: 12.5px/2 'IBM Plex Mono'; color: #b9b3a5; }
+  .c1 .rows div { display: flex; justify-content: space-between; border-top: 1px solid #23221e; }
+  .c1 .rows em { font-style: normal; color: #ffb000; }
+  .c1 .btns { display: flex; gap: 0; margin-top: 40px; }
+  .c1 .btns a { padding: 18px 26px; font-weight: 800; font-stretch: 112%; text-transform: uppercase; letter-spacing: .04em; font-size: 14px; }
+  .c1 .btns a:first-child { background: #ffb000; color: #0d0d0c; }
+  .c1 .btns a:last-child { border: 2px solid #3a3832; color: #f3efe6; }
+  .c1 .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; background: repeating-linear-gradient(-45deg, #ffb000 0 18px, #0d0d0c 18px 36px); }
+
+  /* ── 02 Aizome — indigo-dyed woodblock, vertical type ─────── */
+  .c2 { background: #1a2a52; color: #f1eadb; font-family: 'Zen Old Mincho', serif; display: grid; grid-template-columns: 1fr 200px; }
+  .c2::before { content: ''; position: absolute; inset: 0; opacity: .5; background:
+    radial-gradient(circle at 20% 30%, rgba(255,255,255,.05), transparent 40%),
+    repeating-radial-gradient(circle at 80% 120%, transparent 0 22px, rgba(241,234,219,.06) 22px 23px); }
+  .c2 .body { position: relative; padding: 90px 72px; }
+  .c2 .seal { display: inline-grid; place-items: center; width: 64px; height: 64px; background: #c8402e; color: #f1eadb; font: 900 36px 'Zen Old Mincho'; border-radius: 6px; transform: rotate(-4deg); box-shadow: 0 0 0 3px #1a2a52, 0 0 0 4px #c8402e; }
+  .c2 h2 { margin: 40px 0 0; font-weight: 700; font-size: 84px; line-height: 1.08; letter-spacing: .01em; }
+  .c2 h2 small { display: block; font-size: 28px; font-weight: 400; color: #b9c3dd; margin-top: 18px; letter-spacing: .04em; }
+  .c2 p { font: 400 18px/1.9 'Martian Mono', monospace; font-size: 14px; color: #c9cfe0; max-width: 40em; margin: 34px 0 0; }
+  .c2 .cta { display: inline-block; margin-top: 40px; padding: 14px 28px; border: 1.5px solid #f1eadb; font: 700 18px 'Zen Old Mincho'; letter-spacing: .1em; }
+  .c2 .tate { position: relative; writing-mode: vertical-rl; font: 900 120px/1 'Zen Old Mincho'; color: #f1eadb; padding: 70px 40px; border-left: 1px solid rgba(241,234,219,.25); letter-spacing: .1em; text-align: center; }
+  .c2 .tate span { color: #e9b54a; }
+  .c2 .waves { position: absolute; left: 0; right: 200px; bottom: 0; height: 120px; background:
+    radial-gradient(circle at 30px 120px, transparent 40px, #f1eadb 41px, #f1eadb 43px, transparent 44px) 0 0/60px 60px repeat-x,
+    radial-gradient(circle at 30px 60px, transparent 40px, rgba(241,234,219,.4) 41px, rgba(241,234,219,.4) 42px, transparent 43px) 30px 40px/60px 60px repeat-x; opacity: .35; }
+
+  /* ── 03 Radar — the tower as a radar station ──────────────── */
+  .c3 { background: #020a06; color: #8cffb5; font-family: 'Share Tech Mono', monospace; display: grid; grid-template-columns: 1fr 1fr; align-items: center; padding: 60px 64px; }
+  .c3::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(0,0,0,.25) 0 1px, transparent 1px 3px); }
+  .c3 .tag { font-size: 13px; letter-spacing: .3em; color: #3fbf6f; }
+  .c3 h2 { margin: 22px 0 0; font: 700 88px/0.95 'Chakra Petch'; color: #d8ffe6; text-shadow: 0 0 18px rgba(80,255,150,.45); text-transform: uppercase; }
+  .c3 p { font-size: 17px; line-height: 1.7; color: #6fdc96; max-width: 30em; margin: 28px 0 0; }
+  .c3 .cta { display: inline-block; margin-top: 34px; padding: 12px 22px; border: 1px solid #3fbf6f; color: #d8ffe6; font: 600 16px 'Chakra Petch'; letter-spacing: .1em; }
+  .c3 .cta::before { content: '> '; color: #3fbf6f; }
+  .c3 .scope { position: relative; width: 520px; aspect-ratio: 1; border-radius: 50%; justify-self: center;
+    background: radial-gradient(circle, transparent 0 24%, rgba(63,191,111,.25) 24.2% 24.6%, transparent 24.8% 49%, rgba(63,191,111,.25) 49.2% 49.6%, transparent 49.8% 74%, rgba(63,191,111,.25) 74.2% 74.6%, transparent 74.8%), #03140b;
+    box-shadow: 0 0 0 2px #1d5a35, 0 0 80px rgba(63,191,111,.2) inset; }
+  .c3 .scope::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, rgba(120,255,170,.5), transparent 18%); animation: c3s 5s linear infinite; }
+  .c3 .scope::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgba(63,191,111,.3); box-shadow: 0 0 0 0 transparent; }
+  @keyframes c3s { to { rotate: 360deg; } }
+  .c3 .blip { position: absolute; font-size: 12px; color: #d8ffe6; white-space: nowrap; }
+  .c3 .blip::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #8cffb5; box-shadow: 0 0 10px #8cffb5; margin-right: 8px; vertical-align: -1px; }
+  .c3 .blip.w::before { background: #ffd45a; box-shadow: 0 0 12px #ffd45a; animation: c1b .8s steps(2) infinite; }
+  .c3 .blip.w { color: #ffd45a; }
+
+  /* ── 04 The Watch Gazette — light, editorial broadsheet ───── */
+  .c4 { background: #f4efe4; color: #1b1a17; font-family: 'Figtree', sans-serif; padding: 40px 64px 60px; }
+  .c4 .mast { display: flex; justify-content: space-between; align-items: end; border-bottom: 3px double #1b1a17; padding-bottom: 12px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+  .c4 .mast b { font: 400 54px/1 'Gloock'; letter-spacing: 0; text-transform: none; }
+  .c4 .cols { display: grid; grid-template-columns: 2fr 1fr; gap: 48px; margin-top: 32px; }
+  .c4 h2 { margin: 0; font: 400 96px/0.98 'Gloock'; letter-spacing: -.01em; }
+  .c4 .deck { font-size: 22px; line-height: 1.45; margin: 24px 0 0; color: #45413a; }
+  .c4 .deck::first-letter { float: left; font: 400 64px/0.85 'Gloock'; margin: 6px 10px 0 0; }
+  .c4 .side { border-left: 1px solid #1b1a17; padding-left: 28px; }
+  .c4 .side h5 { margin: 0 0 10px; font-size: 11px; letter-spacing: .16em; text-transform: uppercase; }
+  .c4 .side figure { margin: 0; border: 1px solid #1b1a17; padding: 6px; background: #fff; }
+  .c4 .side figcaption { font-size: 12.5px; color: #6b6558; margin-top: 8px; font-style: italic; }
+  .c4 .cta { display: inline-block; margin-top: 32px; padding: 14px 24px; background: #1b1a17; color: #f4efe4; font-weight: 700; }
+  .c4 .rule { margin-top: 26px; display: flex; gap: 28px; font-size: 13px; color: #45413a; border-top: 1px solid #1b1a17; padding-top: 14px; }
+  .c4 .rule b { color: #b4472c; }
+
+  /* ── 05 ASCII — brutalist terminal, one acid colour ───────── */
+  .c5 { background: #000; color: #e6e6e6; font-family: 'IBM Plex Mono', monospace; padding: 56px 64px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: center; }
+  .c5 h2 { margin: 0; font: 400 76px/1.05 'Major Mono Display'; color: #fff; }
+  .c5 h2 span { color: #c6ff00; }
+  .c5 p { color: #9a9a9a; font-size: 16px; line-height: 1.7; max-width: 34em; margin: 26px 0 0; }
+  .c5 .cmd { margin-top: 30px; padding: 16px 18px; border: 1px solid #333; font-size: 15px; }
+  .c5 .cmd b { color: #c6ff00; font-weight: 500; }
+  .c5 .cmd i { display: inline-block; width: 9px; height: 18px; background: #c6ff00; vertical-align: -3px; animation: c1b 1s steps(2) infinite; }
+  .c5 pre { margin: 0; font: 13px/1.25 'IBM Plex Mono'; color: #e6e6e6; }
+  .c5 pre .l { color: #c6ff00; text-shadow: 0 0 10px #c6ff00; }
+  .c5 pre .w { color: #ffb000; }
+  .c5 pre .d { color: #555; }
+
+  /* ── 06 Chōchin — dusk, paper lanterns, rounded and warm ──── */
+  .c6 { background: linear-gradient(180deg, #2b1d4a 0%, #6b2f57 55%, #e2775a 100%); color: #fff6ec; font-family: 'Bricolage Grotesque', sans-serif; padding: 84px 64px; }
+  .c6 .copy { position: relative; z-index: 2; max-width: 640px; }
+  .c6 .tag { font: 700 14px 'Zen Maru Gothic'; letter-spacing: .1em; color: #ffd9a8; }
+  .c6 h2 { margin: 20px 0 0; font-weight: 800; font-size: 96px; line-height: .95; letter-spacing: -.035em; font-variation-settings: 'opsz' 96; }
+  .c6 p { font: 500 19px/1.65 'Bricolage Grotesque'; color: #ffe8d6; margin: 28px 0 0; max-width: 32em; }
+  .c6 .cta { display: inline-block; margin-top: 34px; padding: 16px 28px; border-radius: 999px; background: #fff6ec; color: #4a1f3c; font-weight: 800; font-size: 17px; box-shadow: 0 10px 40px rgba(255, 190, 120, .5); }
+  .c6 .lantern { position: absolute; width: 74px; height: 96px; border-radius: 40% / 46%; background: radial-gradient(circle at 50% 40%, #fff3d0, #ffb347 55%, #e0612f); box-shadow: 0 0 50px rgba(255, 170, 80, .8); animation: c6f 6s ease-in-out infinite alternate; }
+  .c6 .lantern::before, .c6 .lantern::after { content: ''; position: absolute; left: 22%; right: 22%; height: 8px; background: #3a1b2c; border-radius: 2px; }
+  .c6 .lantern::before { top: -4px; } .c6 .lantern::after { bottom: -4px; }
+  .c6 .lantern span { position: absolute; inset: 0; display: grid; place-items: center; font: 700 13px 'Zen Maru Gothic'; color: #7a2b1c; text-align: center; line-height: 1.2; padding: 10px; }
+  .c6 .lantern.wait { background: radial-gradient(circle at 50% 40%, #fff, #ff7b5c 55%, #c2332a); box-shadow: 0 0 60px rgba(255, 110, 90, .9); }
+  @keyframes c6f { to { translate: 0 -14px; } }
+</style>
+</head>
+<body>
+<div class="intro">
+  <h1>yagura — six concepts</h1>
+  <p>Each is the top of the landing page only: name, promise, one idea of what "a watchtower for coding agents" looks like. Fonts, colours and the reading of 櫓 differ in each.</p>
+</div>
+
+<!-- 01 -->
+<div class="label"><b>01 · Signal Tower</b><span>Archivo Expanded / IBM Plex Mono · <i>industrial; the tower as a bank of indicator lamps, one per agent</i></span></div>
+<section class="c c1">
+  <div class="grid">
+    <div>
+      <div class="mark">yagura / watch station</div>
+      <h2>Every agent.<span>One tower.</span></h2>
+      <p>A workspace for coding agents that shows, at a glance, which are running, which are stuck on you, and how much of your five-hour limit is left.</p>
+      <div class="btns"><a>Install</a><a>Read the manual</a></div>
+    </div>
+    <div class="panel">
+      <h4><span>Agents · 3 spaces</span><span>5h · 46%</span></h4>
+      <div class="lamps"><i class="g"></i><i class="g"></i><i class="a"></i><i class="b"></i><i class="g"></i><i></i><i class="g"></i><i class="b"></i><i></i><i class="g"></i><i></i><i></i><i class="g"></i><i></i><i></i><i></i></div>
+      <div class="rows">
+        <div><span>Native select picker</span><em>NEEDS YOU</em></div>
+        <div><span>Checkout bar overlap</span><span>working · 2/3</span></div>
+        <div><span>Per-key rate limit</span><span>working</span></div>
+        <div><span>README in English</span><span>done</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="stripe"></div>
+</section>
+
+<!-- 02 -->
+<div class="label"><b>02 · Aizome</b><span>Zen Old Mincho / Martian Mono · <i>indigo-dyed woodblock print; the name set vertically, a red seal</i></span></div>
+<section class="c c2">
+  <div class="body">
+    <div class="seal">櫓</div>
+    <h2>Keep the night watch<br />over your agents.<small>Spaces, panes and a lookout for Claude.</small></h2>
+    <p>yagura gives each agent a window, and you a tower above them all: who is working, who is waiting on you, what they changed, and how much of the five hours is left.</p>
+    <a class="cta">Climb the tower →</a>
+  </div>
+  <div class="tate">見張り<span>櫓</span></div>
+  <div class="waves"></div>
+</section>
+
+<!-- 03 -->
+<div class="label"><b>03 · Radar</b><span>Chakra Petch / Share Tech Mono · <i>the tower as a radar station; agents are blips, amber ones need you</i></span></div>
+<section class="c c3">
+  <div>
+    <div class="tag">YAGURA // AGENT RADAR</div>
+    <h2>Nothing moves<br />without you seeing it.</h2>
+    <p>Run a dozen coding agents across your projects. yagura sweeps them all: what each is doing, which one is waiting on your approval, and the time left on your limit.</p>
+    <a class="cta">ACQUIRE</a>
+  </div>
+  <div class="scope">
+    <span class="blip" style="left:58%;top:22%">native select picker</span>
+    <span class="blip w" style="left:20%;top:44%">run test suite · approve?</span>
+    <span class="blip" style="left:62%;top:60%">checkout overlap</span>
+    <span class="blip" style="left:30%;top:74%">rate limit /search</span>
+  </div>
+</section>
+
+<!-- 04 -->
+<div class="label"><b>04 · The Watch Gazette</b><span>Gloock / Figtree · <i>light; a broadsheet front page reporting on your agents</i></span></div>
+<section class="c c4">
+  <div class="mast"><span>Vol. 1 · Tokyo · Night edition</span><b>The Watch</b><span>Three agents at work</span></div>
+  <div class="cols">
+    <div>
+      <h2>Agents work through the night; one asks for you.</h2>
+      <p class="deck">yagura is a workspace for running coding agents — spaces, tabs and panes for Claude, your shell, a live preview and the diff, with a sidebar that reports who's working, who's waiting, and how much of the five-hour limit remains.</p>
+      <a class="cta">Get yagura</a>
+      <div class="rule"><span><b>●</b> 1 needs approval</span><span>2 working</span><span>1 done, unread</span><span>5h limit: 46%</span></div>
+    </div>
+    <aside class="side">
+      <h5>From the sidebar</h5>
+      <figure><img src="../shots/c-tasks.jpg" alt="" /><figcaption>The yagura space, 10:09 pm: a picker awaits approval.</figcaption></figure>
+    </aside>
+  </div>
+</section>
+
+<!-- 05 -->
+<div class="label"><b>05 · ASCII</b><span>Major Mono Display / IBM Plex Mono · <i>brutalist terminal; black, white, one acid green; the tower drawn in characters</i></span></div>
+<section class="c c5">
+  <div>
+    <h2>watch your<br /><span>agents</span>.</h2>
+    <p>yagura: spaces, tabs and panes for claude, your shell, a preview and the diff. one sidebar knows who is running, who needs you, and what's left of the five hours.</p>
+    <div class="cmd"><b>$</b> yagura-app<i></i></div>
+  </div>
+<pre>
+            <span class="l">( )</span>
+           /‾‾‾‾‾\
+          /_______\
+          |[_|_|_]|      <span class="d">space  yagura</span>
+          |___|___|       <span class="l">●</span> native select   <span class="w">needs you</span>
+           |\ | /|        <span class="l">●</span> find old select <span class="d">grep</span>
+           | \|/ |        <span class="d">●</span> readme          <span class="d">done</span>
+           | /|\ |
+           |/ | \|       <span class="d">space  storefront</span>
+           |\ | /|        <span class="l">●</span> checkout bar    <span class="d">2/3</span>
+           | \|/ |
+          /|  |  |\      <span class="d">5h</span> <span class="l">█████████</span><span class="d">░░░░░░░░░░</span> 46%
+         /_|__|__|_\
+</pre>
+</section>
+
+<!-- 06 -->
+<div class="label"><b>06 · Chōchin</b><span>Bricolage Grotesque / Zen Maru Gothic · <i>dusk and paper lanterns; warm, rounded, friendly — each lantern an agent</i></span></div>
+<section class="c c6">
+  <div class="copy">
+    <div class="tag">yagura · やぐら</div>
+    <h2>A lantern for every agent.</h2>
+    <p>Hang your coding agents where you can see them. yagura shows what each one is doing, lights up the one that needs you, and keeps count of your five hours.</p>
+    <a class="cta">Light the first one</a>
+  </div>
+  <div class="lantern" style="right:26%;top:16%"><span>native select</span></div>
+  <div class="lantern" style="right:12%;top:30%;animation-delay:-2s"><span>checkout</span></div>
+  <div class="lantern wait" style="right:20%;top:52%;animation-delay:-4s"><span>needs you</span></div>
+  <div class="lantern" style="right:6%;top:62%;animation-delay:-1s"><span>rate limit</span></div>
+  <div class="lantern" style="right:34%;top:64%;animation-delay:-3s"><span>readme ✓</span></div>
+</section>
+</body>
+</html>

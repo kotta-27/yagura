@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>yagura — watch your agents</title>
+<meta name="description" content="yagura is a workspace for running coding agents: spaces, tabs and panes for Claude, your shell, a live preview and the diff — and one sidebar that knows who is running, who needs you, and what's left of your five hours." />
+<meta name="theme-color" content="#000000" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=Major+Mono+Display&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- the window's title line -->
+<header class="bar">
+  <a class="who" href="#top"><span class="lamp"></span>yagura <span class="dim">— ~/work — zsh</span></a>
+  <nav>
+    <a href="#man"><b>m</b>an</a>
+    <a href="#log"><b>l</b>og</a>
+    <a href="#doors"><b>d</b>oors</a>
+    <a href="#install"><b>i</b>nstall</a>
+    <a href="https://github.com/kotta-27/yagura" class="ext">github ↗</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<!-- ── hero ───────────────────────────────────────────── -->
+<section class="hero">
+  <div class="hero-copy">
+    <p class="prompt"><span class="ps">~/work $</span> <span id="typed"></span><i class="cursor"></i></p>
+    <h1>watch your<br /><span class="acid">agents</span>.</h1>
+    <p class="lede">
+      yagura: spaces, tabs and panes for claude, your shell, a live preview and the diff.
+      one sidebar knows <span class="hl">who is running</span>, <span class="hl amber">who needs you</span>, and <span class="hl white">what's left of the five hours</span>.
+    </p>
+    <div class="ctas">
+      <a class="key-btn acid-btn" href="#install"><kbd>i</kbd> install</a>
+      <a class="key-btn" href="#man"><kbd>m</kbd> read the manual</a>
+    </div>
+  </div>
+
+  <div class="station" aria-label="A watchtower drawn in characters, beside the agents it watches">
+<pre class="tower" aria-hidden="true">
+              <span class="flag">▲</span>
+             /_\
+        ____/___\____
+        \  [ <span class="lantern">(◉)</span> ]  /<span class="beam">  ·  ·  ·  ·  ·  ·  ·  ·  ·  ·</span>
+         \_________/
+          |\     /|
+          | \   / |
+          |  \ /  |
+          |   ╳   |
+          |  / \  |
+          | /   \ |
+          |/_____\|
+          |\     /|
+          | \   / |
+          |  \ /  |
+          |   ╳   |
+          |  / \  |
+         /|_/___\_|\
+   ▁▁▁▁/___________\▁▁▁▁</pre>
+
+    <div class="board" role="table" aria-label="Agents">
+      <div class="board-top"><span>┤ watch ├</span><span id="board-sum"></span></div>
+      <div class="row head" role="row"><span>space</span><span>agent</span><span>state</span><span>time</span></div>
+      <div id="rows"></div>
+      <div class="limit"><span class="dim">5h</span> <span id="limit-bar"></span> <span id="limit-pct">46%</span> <span class="dim">resets in</span> <span id="limit-left">3h07m</span></div>
+    </div>
+  </div>
+  <pre class="town" id="town" aria-hidden="true"></pre>
+</section>
+
+<!-- ── the window itself ──────────────────────────────── -->
+<section class="window" id="window">
+  <p class="win-cap reveal"><span class="ps">~/work $</span> yagura-app . <span class="dim"># and this is what opens</span></p>
+  <figure class="shot reveal">
+    <figcaption class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span>yagura — ~/work/yagura</span><span class="dim">3 spaces · 4 agents</span></figcaption>
+    <div class="pic">
+      <img src="shots/hero.jpg" alt="The yagura window: three spaces in the sidebar, an agent asking to run a command, and the diff of what it changed" width="2960" height="1880" />
+      <a class="pin" href="#f-name" data-n="1" style="--x: 9.5%; --y: 10.2%" aria-label="1: every task gets a name"></a>
+      <a class="pin" href="#f-subagents" data-n="2" style="--x: 57%; --y: 37.9%" aria-label="2: subagents"></a>
+      <a class="pin amber" href="#f-approve" data-n="3" style="--x: 56.9%; --y: 74.4%" aria-label="3: approval"></a>
+      <a class="pin" href="#f-diff" data-n="4" style="--x: 81.2%; --y: 10%" aria-label="4: the diff"></a>
+      <a class="pin" href="#f-limit" data-n="5" style="--x: 9.5%; --y: 79.7%" aria-label="5: the five hours"></a>
+    </div>
+  </figure>
+  <ol class="legend reveal">
+    <li><a data-n="1" href="#f-name"><b>sidebar</b> every space, every agent, the step it's on</a></li>
+    <li><a data-n="2" href="#f-subagents"><b>agent</b> subagents as cards, tool runs folded</a></li>
+    <li class="amber"><a data-n="3" href="#f-approve"><b>approval</b> the one that needs you, in amber</a></li>
+    <li><a data-n="4" href="#f-diff"><b>changes</b> what it edited, side by side</a></li>
+    <li><a data-n="5" href="#f-limit"><b>usage</b> the five hours, counting down</a></li>
+  </ol>
+</section>
+
+<!-- ── man page ───────────────────────────────────────── -->
+<section class="man" id="man">
+  <p class="manhead"><span>YAGURA(1)</span><span>General Commands Manual</span><span>YAGURA(1)</span></p>
+
+  <div class="sec reveal">
+    <h2>name</h2>
+    <p class="ind">yagura — a watchtower for coding agents</p>
+  </div>
+
+  <div class="sec reveal">
+    <h2>synopsis</h2>
+    <dl class="keys ind synopsis">
+      <dt><b>yagura-app</b></dt><dd>open the folder you're in as a space, in the app</dd>
+      <dt><b>yagura</b> [<b>kill</b>]</dt><dd>the terminal: attach to the running server, or start one in this folder; <b>kill</b> stops it and everything in it</dd>
+    </dl>
+  </div>
+
+  <div class="sec reveal">
+    <h2>description</h2>
+    <p class="ind">yagura runs your coding agents side by side. Each <u>space</u> is a folder, each tab splits into panes, and a pane is an agent (Claude, through the Claude Agent SDK), a shell, a live preview or the diff. Above them stands the sidebar: what every agent is working on, what it is doing this second, and which one is waiting on you.</p>
+  </div>
+
+  <div class="sec">
+    <h2 class="reveal">features</h2>
+
+    <article class="opt reveal" id="f-name">
+      <div class="txt">
+        <h3><span class="flagname">-n, --name</span> every task gets a name</h3>
+        <p>"do it" says nothing in a list. A small model names each request — reading your words, the screenshot you attached and the agent's first reply — within two seconds. The current step sits under it: <code>2/3 moving the dialogs to &lt;dialog&gt;</code>.</p>
+      </div>
+      <figure class="frame narrow"><figcaption>sidebar</figcaption><img src="shots/c-tasks.jpg" alt="The sidebar: a space with one agent waiting for approval, a subagent under it, and one done" width="441" height="414" loading="lazy" /></figure>
+    </article>
+
+    <article class="opt reveal" id="f-subagents">
+      <div class="txt">
+        <h3><span class="flagname">-s, --subagents</span> agents running agents, untangled</h3>
+        <p>Each subagent gets one card: type, task, tools, tokens, time, and a line that changes as it works. Reads, searches and commands in a row fold into one line, worded the way Claude Code says it.</p>
+      </div>
+      <figure class="frame"><figcaption>agent</figcaption><img src="shots/c-runs.jpg" alt="Read 2 files, searched for 1 pattern, ran 1 shell command — folded into one line" width="1147" height="148" loading="lazy" /><img src="shots/c-cards.jpg" alt="An Explore subagent at work and a finished Plan subagent" width="1147" height="200" loading="lazy" /></figure>
+    </article>
+
+    <article class="opt reveal amber" id="f-approve">
+      <div class="txt">
+        <h3><span class="flagname">-a, --approve</span> the one that needs you, first</h3>
+        <p>When an agent asks to run something, its row turns amber, a notification finds you in whatever app you're in, and <kbd>⌘J</kbd> goes straight there. Press <kbd>y</kbd>.</p>
+      </div>
+      <figure class="frame"><figcaption>approval</figcaption><img src="shots/c-approval.jpg" alt="Allow Bash? — Allow, Always allow, Deny, Deny with a reason" width="1177" height="274" loading="lazy" /></figure>
+    </article>
+
+    <article class="opt reveal" id="f-preview">
+      <div class="txt">
+        <h3><span class="flagname">-p, --preview</span> look at what it built</h3>
+        <p>localhost, a file, a claude.ai artifact — beside the conversation, at phone, tablet or desktop width. The agent can open it there itself, to check its own work.</p>
+      </div>
+      <figure class="frame phone"><figcaption>preview · 390</figcaption><img src="shots/c-phone.jpg" alt="A storefront page previewed at phone width" width="733" height="1591" loading="lazy" /></figure>
+    </article>
+
+    <article class="opt reveal wide" id="f-pick">
+      <div class="txt">
+        <h3><span class="flagname">-k, --pick</span> point at it, don't describe it</h3>
+        <p>"the thing near the bottom, under the cards" — no more. In the preview, drag over what's wrong or click an element (<kbd>⇧⌘S</kbd>). The agent gets the picture, where it sits on the page, and the elements inside it with their selectors. You add one line.</p>
+      </div>
+      <figure class="frame flow"><figcaption>preview → agent</figcaption>
+        <div class="out">
+          <p class="step"><span>1</span> drag over it</p>
+          <img src="shots/c-pick.jpg" alt="Dragging over the last row of products and the checkout bar in the preview" width="976" height="941" loading="lazy" />
+        </div>
+        <div class="out">
+          <p class="step"><span>2</span> it lands in the agent's input</p>
+          <img src="shots/c-picked.jpg" alt="The selection attached to the agent's message box, with one line written under it" width="1177" height="420" loading="lazy" />
+          <p class="step"><span>3</span> and the agent reads</p>
+<pre class="reads">Area selected on localhost:5173 (attached image)
+Position in the page: x=8 y=545 w=374 h=293
+Elements in the area:
+- <b>.grid > .card:nth-child(3)</b> — "Cerrado, Brazil"
+- <b>.grid > .card:nth-child(4)</b> — "Kayanza, Burundi"
+- <b>.bar</b> — "2 bags · every 2 weeks"</pre>
+        </div>
+      </figure>
+    </article>
+
+    <article class="opt reveal" id="f-diff">
+      <div class="txt">
+        <h3><span class="flagname">-d, --diff</span> read the change, hand back notes</h3>
+        <p>What the agents edited, against what was there before — with or without git. Comment on lines; <kbd>⌘↩</kbd> sends every comment back as one message.</p>
+      </div>
+      <figure class="frame"><figcaption>changes · agent edits</figcaption><img src="shots/c-diff.jpg" alt="A side-by-side diff of the stylesheet the agent changed" width="1221" height="932" loading="lazy" /></figure>
+    </article>
+
+    <article class="opt reveal" id="f-limit">
+      <div class="txt">
+        <h3><span class="flagname">-l, --limit</span> the five hours, up front</h3>
+        <p>The limit you hit in a day's work is the biggest number in the sidebar, with a countdown to the reset. Fold the sidebar and it stays, as a ring.</p>
+      </div>
+      <figure class="frame narrow"><figcaption>usage</figcaption><img src="shots/c-usage.jpg" alt="5-hour limit 46%, 3h 7m left, weekly limits below" width="441" height="318" loading="lazy" /></figure>
+    </article>
+  </div>
+
+  <div class="sec reveal">
+    <h2>keys</h2>
+    <dl class="keys ind">
+      <dt>⌘K</dt><dd>go to any pane, space or action by name</dd>
+      <dt>⌘J</dt><dd>next agent that needs you</dd>
+      <dt>⌘T ⌘D</dt><dd>new tab · split</dd>
+      <dt>⇧⌥⌘ ←↑↓→</dt><dd>move the pane; drag its header onto any edge of another</dd>
+      <dt>⇧⌘G ⇧⌘P</dt><dd>the diff · the preview, beside you</dd>
+      <dt>⌘+ ⌘- ⌘0</dt><dd>text size</dd>
+    </dl>
+  </div>
+
+  <div class="sec reveal">
+    <h2>files</h2>
+    <dl class="keys ind">
+      <dt>~/.yagura/transcripts/</dt><dd>conversations; quitting doesn't lose them — the next message resumes the session</dd>
+      <dt>~/.yagura/config.json</dt><dd>settings, shared by the app and the terminal</dd>
+    </dl>
+  </div>
+</section>
+
+<!-- ── a night, as a log ──────────────────────────────── -->
+<section class="log" id="log">
+  <p class="prompt"><span class="ps">~/work $</span> tail -f ~/.yagura/watch.log</p>
+  <ol id="watchlog" class="lines">
+    <li data-t="22:00:04" data-l="info">yagura      request   "Replace the custom drop-down with a native &lt;select&gt;"</li>
+    <li data-t="22:00:06" data-l="info">yagura      named     Native select picker</li>
+    <li data-t="22:01:12" data-l="info">yagura      tools     Read 2 files, searched for 1 pattern, ran 1 shell command</li>
+    <li data-t="22:01:40" data-l="info">yagura      edit      src/style.css +17 −5</li>
+    <li data-t="22:03:55" data-l="info">yagura      subagent  Explore · Find every use of the old Select</li>
+    <li data-t="22:04:02" data-l="info">yagura      subagent  Plan · Plan the move to &lt;dialog&gt;</li>
+    <li data-t="22:05:10" data-l="info">storefront  request   "The checkout bar covers the last row on phones"</li>
+    <li data-t="22:05:11" data-l="info">storefront  preview   localhost:5173 @ 390px</li>
+    <li data-t="22:06:40" data-l="info">storefront  pick      Selection 1 → agent   .card ×2, .bar</li>
+    <li data-t="22:09:31" data-l="warn">yagura      approval  Bash npm run check -- settings   ← needs you</li>
+    <li data-t="22:09:44" data-l="ok">yagura      allowed   y</li>
+    <li data-t="22:20:02" data-l="ok">storefront  done      Checkout bar overlap on phones</li>
+    <li data-t="00:30:00" data-l="info">you         window    closed — 3 agents still running</li>
+    <li data-t="03:07:00" data-l="info">usage       5h        46% · resets 05:49</li>
+    <li data-t="06:12:18" data-l="ok">api         done      Per-key rate limit on /search   (unseen)</li>
+  </ol>
+</section>
+
+<!-- ── two doors, as two panes ────────────────────────── -->
+<section class="doors" id="doors">
+  <div class="panes">
+    <article class="pane reveal">
+      <p class="ph">0: yagura-app</p>
+      <h2>the app</h2>
+      <p>Electron and Vue. Real Chromium for previews; the platform's own select, dialog and popover underneath.</p>
+      <pre><span class="ps">$</span> yagura-app
+<span class="k">⌘T</span>   new tab      <span class="k">⌘D</span>  split
+<span class="k">⇧⌘G</span>  the diff     <span class="k">⌘K</span>  go anywhere</pre>
+    </article>
+    <article class="pane reveal">
+      <p class="ph">1: yagura</p>
+      <h2>the terminal</h2>
+      <p>A Rust server holds the PTYs; attach and detach like tmux. Pages stream in at up to 30 fps over the kitty image protocol.</p>
+      <pre><span class="ps">$</span> yagura
+<span class="k">⌃Q t</span>  new tab     <span class="k">⌃Q |</span>  split
+<span class="k">⌃Q o</span>  preview     <span class="k">⌃Q d</span>  detach</pre>
+    </article>
+  </div>
+  <p class="status"><span class="acid-bg">[yagura]</span> 0:app* 1:tui <span class="grow"></span> "watch station" 22:09</p>
+</section>
+
+<!-- ── install ────────────────────────────────────────── -->
+<section class="install" id="install">
+  <h2 class="reveal">install<span class="acid">.</span></h2>
+  <div class="script reveal">
+    <button class="copy" type="button" data-copy="script">copy</button>
+<pre id="script"><span class="c"># the bridge, shared by both</span>
+git clone https://github.com/kotta-27/yagura &amp;&amp; cd yagura
+(cd bridge &amp;&amp; npm install)
+
+<span class="c"># the app, opened from any folder with `yagura-app`</span>
+(cd app &amp;&amp; npm install)
+ln -s "$PWD/app/bin/yagura-app" ~/.local/bin/
+
+<span class="c"># or the terminal</span>
+cd tui &amp;&amp; cargo build --release &amp;&amp; ./target/release/yagura</pre>
+  </div>
+  <p class="fine reveal">macos · uses the claude account already signed in on your machine · no new account</p>
+</section>
+
+</main>
+
+<footer class="foot">
+<pre aria-hidden="true">  /\
+ /__\     櫓  yagura (やぐら) — the timber tower
+ |\/|         that kept watch over a town at night.
+ |/\|
+/|  |\    built on the claude agent sdk</pre>
+  <p>[process completed]</p>
+</footer>
+
+<script src="main.js"></script>
+</body>
+</html>

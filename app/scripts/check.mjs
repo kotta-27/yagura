@@ -164,7 +164,11 @@ async function main() {
   const all = readdirSync(SCENARIOS).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4)).sort()
   // Scenarios that talk to Claude for real (`export const live = true`) run only when named.
   const offline = []
-  for (const n of all) if (!(await load(n)).live) offline.push(n)
+  // So do ones that only make pictures (`export const manual = true`).
+  for (const n of all) {
+    const sc = await load(n)
+    if (!sc.live && !sc.manual) offline.push(n)
+  }
   const list = names.length ? names : offline
   let failed = 0
   for (const n of list) if (!(await run(n))) failed++
