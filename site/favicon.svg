@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- the watchtower: a roof, the lantern, the lattice below -->
+  <rect width="32" height="32" rx="6" fill="#000"/>
+  <g fill="none" stroke="#e8e8e8" stroke-width="1.6" stroke-linecap="square">
+    <path d="M8 10.5h16L16 4.5z"/>
+    <path d="M11 14.5v13M21 14.5v13M11 15l10 6M21 15l-10 6M11 21l10 6.5M21 21l-10 6.5"/>
+    <path d="M6 28h20"/>
+  </g>
+  <rect x="13.5" y="10.8" width="5" height="3.6" fill="#c6ff00"/>
+</svg>

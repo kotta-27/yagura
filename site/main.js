@@ -8,6 +8,29 @@ const COMMAND = 'yagura-app .'
 if (reduced) typed.textContent = COMMAND
 else COMMAND.split('').forEach((ch, i) => setTimeout(() => (typed.textContent += ch), 500 + i * 85))
 
+// ── the headline's first word retypes itself: watch your agents, then operate them ──
+const word = document.getElementById('word')
+const WORDS = ['watch', 'operate']
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let heroInView = true
+new IntersectionObserver(([e]) => (heroInView = e.isIntersecting)).observe(document.querySelector('.hero'))
+async function retype() {
+  await sleep(2300 + 3200) // after the headline is drawn, and a moment to read it
+  for (let i = 0; ; i++) {
+    while (!heroInView || document.hidden) await sleep(500)
+    const from = WORDS[i % WORDS.length]
+    const to = WORDS[(i + 1) % WORDS.length]
+    word.classList.add('typing')
+    for (let n = from.length - 1; n >= 0; n--) (word.textContent = from.slice(0, n), await sleep(65))
+    await sleep(280)
+    for (let n = 1; n <= to.length; n++) (word.textContent = to.slice(0, n), await sleep(105 + Math.random() * 60))
+    await sleep(500)
+    word.classList.remove('typing')
+    await sleep(to === 'watch' ? 4200 : 3400)
+  }
+}
+if (!reduced) retype()
+
 // ── the board: three spaces, their agents, the five hours ──
 const agents = [
   { space: 'yagura', name: 'native select picker', state: 'edit style.css', secs: 252 },
@@ -251,8 +274,8 @@ for (const b of document.querySelectorAll('[data-copy]')) {
   })
 }
 
-// ── keys, as the header says: t m l d i ───────────────
-const JUMP = { t: '#tour', m: '#man', l: '#log', d: '#doors', i: '#install' }
+// ── keys, as the header says: t l d f i ───────────────
+const JUMP = { t: '#tour', l: '#log', d: '#doors', f: '#faq', i: '#install' }
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, textarea')) return
   const to = JUMP[e.key]

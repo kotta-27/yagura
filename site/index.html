@@ -6,9 +6,18 @@
 <title>yagura — watch your agents</title>
 <meta name="description" content="yagura is a workspace for running coding agents: spaces, tabs and panes for Claude, your shell, a live preview and the diff — and one sidebar that knows who is running, who needs you, and what's left of your five hours." />
 <meta name="theme-color" content="#000000" />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="yagura — watch your agents" />
+<meta property="og:description" content="A workspace for running coding agents: spaces, tabs and panes for Claude, your shell, a live preview and the diff — and one sidebar that knows who needs you." />
+<meta property="og:image" content="og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=Major+Mono+Display&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@700&text=%E6%AB%93&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -18,9 +27,9 @@
   <a class="who" href="#top"><span class="lamp"></span>yagura <span class="dim">— ~/work — zsh</span></a>
   <nav>
     <a href="#tour"><b>t</b>our</a>
-    <a href="#man"><b>m</b>an</a>
     <a href="#log"><b>l</b>og</a>
     <a href="#doors"><b>d</b>oors</a>
+    <a href="#faq"><b>f</b>aq</a>
     <a href="#install"><b>i</b>nstall</a>
     <a href="https://github.com/kotta-27/yagura" class="ext">github ↗</a>
   </nav>
@@ -32,7 +41,7 @@
 <section class="hero">
   <div class="hero-copy">
     <p class="prompt"><span class="ps">~/work $</span> <span id="typed"></span><i class="cursor"></i></p>
-    <h1>watch your<br /><span class="acid">agents</span>.</h1>
+    <h1><span class="sr">watch your agents.</span><span aria-hidden="true"><span class="word" id="word">watch</span><br />your<br /><span class="acid">agents</span>.</span></h1>
     <p class="lede">
       yagura: spaces, tabs and panes for claude, your shell, a live preview and the diff.
       one sidebar knows <span class="hl">who is running</span>, <span class="hl amber">who needs you</span>, and <span class="hl white">what's left of the five hours</span>.
@@ -121,8 +130,13 @@ Elements in the area:
         <h3>Read the change. Hand back notes.</h3>
         <p>Everything the agents edited, against what was there before — with or without git. Comment on lines; <kbd>⌘↩</kbd> sends them back as one message.</p>
       </li>
+      <li class="step" data-shot="drag" data-r="16.6,5,41.2,3.4;58.1,50.7,41.6,46" data-tag="arrange">
+        <p class="no"><b>08</b> arrange</p>
+        <h3>Make room where you need it.</h3>
+        <p>Drag a pane by its header onto any edge of another, and it goes there. <kbd>⌘D</kbd> splits, <kbd>⇧⌥⌘</kbd> with an arrow moves the pane, <kbd>⌘K</kbd> finds any pane or space by name — agents by what you last asked them.</p>
+      </li>
       <li class="step" data-shot="hero" data-r="0.4,78.7,15.2,17" data-tag="limit">
-        <p class="no"><b>08</b> pace</p>
+        <p class="no"><b>09</b> pace</p>
         <h3>Keep an eye on the five hours.</h3>
         <p>The limit you'll hit first is the biggest number in the sidebar, counting down to the reset. Fold the sidebar and it stays, as a ring.</p>
       </li>
@@ -130,13 +144,14 @@ Elements in the area:
 
     <div class="screen-wrap">
       <figure class="screen">
-        <figcaption class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span>yagura — ~/work/yagura</span><span class="dim" id="tour-n">01/08 open</span></figcaption>
+        <figcaption class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span>yagura — ~/work/yagura</span><span class="dim" id="tour-n">01/09 open</span></figcaption>
         <div class="viewport">
           <div class="zoom" id="zoom">
             <img data-shot="hero" class="on" src="shots/hero.jpg" alt="The yagura window: three spaces in the sidebar, an agent asking to run a command, and the diff of what it changed" width="2400" height="1524" />
             <img data-shot="preview" src="shots/preview.jpg" alt="The storefront space: the agent beside a phone-width preview" width="2400" height="1524" loading="lazy" />
             <img data-shot="pick" src="shots/pick.jpg" alt="Dragging over the last row of products in the preview" width="2400" height="1524" loading="lazy" />
             <img data-shot="picked" src="shots/picked.jpg" alt="The selection attached to the agent's input with one line written under it" width="2400" height="1524" loading="lazy" />
+            <img data-shot="drag" src="shots/drag.jpg" alt="A pane dragged onto the lower edge of the preview: Place below" width="2400" height="1524" loading="lazy" />
             <svg class="dim-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path id="tour-dim" fill-rule="evenodd" /></svg>
             <div id="tour-spots"></div>
           </div>
@@ -148,46 +163,23 @@ Elements in the area:
   </div>
 </section>
 
-<!-- ── man page ───────────────────────────────────────── -->
-<section class="man" id="man">
-  <p class="manhead"><span>YAGURA(1)</span><span>General Commands Manual</span><span>YAGURA(1)</span></p>
-
-  <div class="sec reveal">
-    <h2>name</h2>
-    <p class="ind">yagura — a watchtower for coding agents</p>
+<!-- ── the name ───────────────────────────────────────── -->
+<section class="name" id="name">
+  <div class="kanji reveal" aria-hidden="true">
+    <span class="glyph">櫓</span>
+    <span class="ruby">ya · gu · ra</span>
   </div>
-
-  <div class="sec reveal">
-    <h2>synopsis</h2>
-    <dl class="keys ind synopsis">
-      <dt><b>yagura-app</b></dt><dd>open the folder you're in as a space, in the app</dd>
-      <dt><b>yagura</b> [<b>kill</b>]</dt><dd>the terminal: attach to the running server, or start one in this folder; <b>kill</b> stops it and everything in it</dd>
+  <div class="story reveal">
+    <h2>what is "yagura"<span class="acid">?</span></h2>
+    <p>A <b>yagura</b> is a timber tower. Towns in Japan built them taller than the roofs — the <i>hinomi-yagura</i>, the fire watch — and someone sat up there through the night. When they saw smoke, they rang the bell, and the town came to that one street.</p>
+    <p>They didn't put out every fire themselves. They saw it first, and said where.</p>
+    <p>That's the job here. Your agents are the town: busy, mostly fine on their own. yagura is the tower — high enough to see all of them at once, and it rings when one needs you.</p>
+    <dl class="map">
+      <dt>the town</dt><dd>your spaces, one for each folder</dd>
+      <dt><i class="lit">▪</i> a lit window</dt><dd>an agent at work</dd>
+      <dt><i class="ask">▪</i> the bell</dt><dd>amber, a notification, and <kbd>⌘J</kbd> to go there</dd>
     </dl>
-  </div>
-
-  <div class="sec reveal">
-    <h2>description</h2>
-    <p class="ind">yagura runs your coding agents side by side. Each <u>space</u> is a folder, each tab splits into panes, and a pane is an agent (Claude, through the Claude Agent SDK), a shell, a live preview or the diff. Above them stands the sidebar: what every agent is working on, what it is doing this second, and which one is waiting on you.</p>
-  </div>
-
-  <div class="sec reveal">
-    <h2>keys</h2>
-    <dl class="keys ind">
-      <dt>⌘K</dt><dd>go to any pane, space or action by name</dd>
-      <dt>⌘J</dt><dd>next agent that needs you</dd>
-      <dt>⌘T ⌘D</dt><dd>new tab · split</dd>
-      <dt>⇧⌥⌘ ←↑↓→</dt><dd>move the pane; drag its header onto any edge of another</dd>
-      <dt>⇧⌘G ⇧⌘P</dt><dd>the diff · the preview, beside you</dd>
-      <dt>⌘+ ⌘- ⌘0</dt><dd>text size</dd>
-    </dl>
-  </div>
-
-  <div class="sec reveal">
-    <h2>files</h2>
-    <dl class="keys ind">
-      <dt>~/.yagura/transcripts/</dt><dd>conversations; quitting doesn't lose them — the next message resumes the session</dd>
-      <dt>~/.yagura/config.json</dt><dd>settings, shared by the app and the terminal</dd>
-    </dl>
+    <p class="aside">The word also names a castle's corner turret, and the stage the drummers climb at a summer festival.</p>
   </div>
 </section>
 
@@ -236,9 +228,46 @@ Elements in the area:
   <p class="status"><span class="acid-bg">[yagura]</span> 0:app* 1:tui <span class="grow"></span> "watch station" 22:09</p>
 </section>
 
+<!-- ── questions ──────────────────────────────────────── -->
+<section class="faq" id="faq">
+  <h2 class="reveal">questions<span class="acid">?</span></h2>
+  <div class="qs reveal">
+    <details name="faq" open>
+      <summary>How is it different from Claude Code?</summary>
+      <p>It runs Claude through the Claude Agent SDK — the engine under Claude Code — and adds what's around it: many agents side by side, a sidebar that says who needs you, the preview and the diff. Want Claude Code itself too? Open a shell pane and run <code>claude</code> in it.</p>
+    </details>
+    <details name="faq">
+      <summary>What does it cost?</summary>
+      <p>Nothing on top. Agents use the Claude account you've signed in to with Claude Code, and count against its usage limits — that's why the five hours sit at the top of the sidebar.</p>
+    </details>
+    <details name="faq">
+      <summary>Where does my code go?</summary>
+      <p>Only to Claude, the way it does with Claude Code. yagura itself runs on your Mac and sends nothing anywhere else; conversations are kept in <code>~/.yagura/transcripts/</code>. The preview loads the pages you point it at.</p>
+    </details>
+    <details name="faq">
+      <summary>What if I close the window, or quit?</summary>
+      <p>Close the window and the agents keep working; the app stays in the Dock until you quit. Quit, and nothing is lost: the next message you send resumes the session.</p>
+    </details>
+    <details name="faq">
+      <summary>Which model does it use?</summary>
+      <p>The one you choose, per agent, with <code>/model</code>. The names in the sidebar come from a small, fast model (Haiku), so they cost next to nothing.</p>
+    </details>
+    <details name="faq">
+      <summary>Windows or Linux?</summary>
+      <p>Not yet. The app and the terminal version are only tried on macOS.</p>
+    </details>
+  </div>
+</section>
+
 <!-- ── install ────────────────────────────────────────── -->
 <section class="install" id="install">
   <h2 class="reveal">install<span class="acid">.</span></h2>
+  <ul class="needs reveal">
+    <li><span>macos</span></li>
+    <li><span>node 22.18+</span></li>
+    <li><span>claude code, signed in</span> <span class="dim">run <code>claude</code> once</span></li>
+    <li><span>rust</span> <span class="dim">only for the terminal version</span></li>
+  </ul>
   <div class="script reveal">
     <button class="copy" type="button" data-copy="script">copy</button>
 <pre id="script"><span class="c"># the bridge, shared by both</span>
@@ -252,15 +281,15 @@ ln -s "$PWD/app/bin/yagura-app" ~/.local/bin/
 <span class="c"># or the terminal</span>
 cd tui &amp;&amp; cargo build --release &amp;&amp; ./target/release/yagura</pre>
   </div>
-  <p class="fine reveal">macos · uses the claude account already signed in on your machine · no new account</p>
+  <p class="fine reveal">uses the claude account already signed in on your machine · no new account · <code>mkdir -p ~/.local/bin</code> first if it isn't there</p>
 </section>
 
 </main>
 
 <footer class="foot">
 <pre aria-hidden="true">  /\
- /__\     櫓  yagura (やぐら) — the timber tower
- |\/|         that kept watch over a town at night.
+ /__\     櫓  yagura (やぐら) — a watchtower
+ |\/|         for coding agents.
  |/\|
 /|  |\    built on the claude agent sdk</pre>
   <p>[process completed]</p>

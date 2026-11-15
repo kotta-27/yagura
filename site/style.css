@@ -172,6 +172,29 @@ h1 {
   letter-spacing: -0.01em;
   color: #fff;
 }
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* the first word retypes itself: watch, then operate */
+/* (the cursor floats past the word, so the longest word never pushes the line over) */
+.word {
+  position: relative;
+}
+.word.typing::after {
+  content: '';
+  position: absolute;
+  left: calc(100% + 0.06em);
+  bottom: 0.08em;
+  width: 0.5em;
+  height: 0.78em;
+  background: var(--acid);
+  box-shadow: 0 0 18px rgba(var(--acid-rgb), 0.6);
+}
 h1 .acid {
   text-shadow:
     0 0 6px rgba(var(--acid-rgb), 0.55),
@@ -565,6 +588,22 @@ h1 {
   color: var(--acid);
 }
 
+/* what the agent reads, quoted in a step */
+.reads {
+  padding: 10px 12px;
+  border-left: 2px solid var(--acid);
+  background: #0a0a0a;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #9a9a9a;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reads b {
+  color: var(--acid);
+  font-weight: 500;
+}
+
 /* the window */
 .screen-wrap {
   position: sticky;
@@ -700,66 +739,80 @@ h1 {
   border-color: var(--acid);
 }
 
-/* ── man page ──────────────────────────────────────── */
-.man {
-  padding: 72px var(--pad) 40px;
+/* ── the name ────────────────────────────────────── */
+.name {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: clamp(32px, 5vw, 80px);
+  align-items: center;
   max-width: 1180px;
   margin: 0 auto;
+  padding: 100px var(--pad) 110px;
 }
-.manhead {
-  display: flex;
-  justify-content: space-between;
-  margin: 0 0 56px;
+.kanji {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.glyph {
+  font: 700 clamp(160px, 22vw, 300px) / 1 'Zen Old Mincho', 'Hiragino Mincho ProN', serif;
+  color: #fff;
+  text-shadow: 0 0 50px rgba(var(--acid-rgb), 0.22), 0 0 120px rgba(var(--acid-rgb), 0.12);
+}
+.ruby {
   color: var(--dim);
+  font-size: 14px;
+  letter-spacing: 0.3em;
 }
-.sec {
-  margin-bottom: 52px;
-}
-.sec h2 {
-  margin: 0 0 14px;
-  font: 400 30px/1 var(--display);
+.story h2 {
+  margin: 0 0 26px;
+  font: 400 clamp(34px, 3.6vw, 52px) / 1.05 var(--display);
   color: #fff;
 }
-.ind {
-  margin: 0 0 0 8ch;
-  max-width: 68ch;
-  color: #b8b8b8;
+.story p {
+  margin: 0 0 16px;
+  max-width: 60ch;
+  color: #a8a8a8;
 }
-.ind b {
+.story b {
   color: #fff;
-  font-weight: 600;
-}
-.reads {
-  padding: 10px 12px;
-  border-left: 2px solid var(--acid);
-  background: #0a0a0a;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: #9a9a9a;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.reads b {
-  color: var(--acid);
   font-weight: 500;
 }
-.keys {
+.story i {
+  color: var(--fg);
+}
+.map {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 6px 28px;
+  gap: 8px 24px;
+  margin: 26px 0 22px;
+  padding: 16px 18px;
+  border: 1px solid var(--faint);
+  font-size: 14px;
 }
-.keys dt {
-  color: var(--acid);
+.map dt {
+  color: var(--fg);
 }
-.keys dd {
+.map dd {
   margin: 0;
   color: #a8a8a8;
 }
-.synopsis dt {
-  color: var(--fg);
+.map i {
+  font-style: normal;
 }
-.synopsis b {
-  font-weight: 600;
+.map .lit {
+  color: var(--acid);
+  text-shadow: 0 0 8px rgba(var(--acid-rgb), 0.8);
+  animation: blink 2.6s steps(2) infinite;
+}
+.map .ask {
+  color: var(--amber);
+  text-shadow: 0 0 8px rgba(255, 176, 0, 0.9);
+  animation: blink 0.9s steps(2) infinite;
+}
+.story .aside {
+  color: var(--dim);
+  font-size: 13.5px;
 }
 
 /* ── log ───────────────────────────────────────────── */
@@ -864,6 +917,54 @@ h1 {
   padding-right: 10px;
 }
 
+/* ── questions ─────────────────────────────────────── */
+.faq {
+  padding: 40px var(--pad) 40px;
+  max-width: 1180px;
+  margin: 0 auto;
+}
+.faq h2 {
+  margin: 0 0 30px;
+  font: 400 clamp(48px, 6vw, 84px) / 1 var(--display);
+  color: #fff;
+}
+.qs {
+  border-top: 1px solid var(--faint);
+}
+.qs details {
+  border-bottom: 1px solid var(--faint);
+}
+.qs summary {
+  display: flex;
+  gap: 14px;
+  padding: 16px 4px;
+  color: var(--fg);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  transition: color 0.15s;
+}
+.qs summary::-webkit-details-marker {
+  display: none;
+}
+.qs summary::before {
+  content: '+';
+  width: 1ch;
+  color: var(--acid);
+}
+.qs details[open] summary::before {
+  content: '−';
+}
+.qs summary:hover {
+  color: var(--acid);
+}
+.qs details p {
+  margin: 0;
+  padding: 0 4px 20px calc(1ch + 18px);
+  max-width: 72ch;
+  color: #a8a8a8;
+}
+
 /* ── install ───────────────────────────────────────── */
 .install {
   padding: 60px var(--pad) 110px;
@@ -874,6 +975,30 @@ h1 {
   margin: 0 0 30px;
   font: 400 clamp(48px, 6vw, 84px) / 1 var(--display);
   color: #fff;
+}
+.needs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+.needs li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  white-space: nowrap;
+  padding: 4px 12px;
+  border: 1px solid var(--faint);
+}
+.needs li > :first-child::before {
+  content: '✓ ';
+  color: var(--acid);
+}
+.needs .dim code {
+  font-size: 0.95em;
 }
 .script {
   position: relative;
@@ -967,9 +1092,6 @@ h1 {
   .tower {
     display: none;
   }
-  .ind {
-    margin-left: 0;
-  }
   /* the window rides along at the top; the steps pass under it */
   .tour-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1003,6 +1125,17 @@ h1 {
   .panes {
     grid-template-columns: 1fr;
   }
+  .name {
+    grid-template-columns: 1fr;
+    padding-top: 72px;
+  }
+  .map {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .map dd {
+    margin-bottom: 8px;
+  }
   .pane + .pane {
     border-left: 0;
     border-top: 1px solid var(--faint);
@@ -1020,8 +1153,7 @@ h1 {
   .row > :first-child {
     display: none;
   }
-  .titlebar > .dim,
-  .manhead > :nth-child(2) {
+  .titlebar > .dim {
     display: none;
   }
   .titlebar > :nth-child(2) {
