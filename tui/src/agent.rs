@@ -126,12 +126,18 @@ pub fn is_agent_tool(name: &str) -> bool {
 }
 
 impl Entry {
+    /// Shown as a subagent: a call that started one, or a SendMessage that woke a finished one
+    /// up again (its task is tied to that call).
+    pub fn is_subagent(&self) -> bool {
+        matches!(self, Entry::Tool { name, task, .. } if is_agent_tool(name) || (name == "SendMessage" && task.is_some()))
+    }
+
     /// For a subagent call, its state; None for anything else.
     pub fn sub_state(&self) -> Option<SubState> {
-        let Entry::Tool { name, status, task, .. } = self else { return None };
-        if !is_agent_tool(name) {
+        if !self.is_subagent() {
             return None;
         }
+        let Entry::Tool { status, task, .. } = self else { return None };
         Some(match task {
             Some(t) if t.background => match t.state {
                 TaskState::Running if *status == ToolStatus::Err => SubState::Err,
@@ -1124,9 +1130,23 @@ impl Agent {
                 return Some("needs approval".into());
             }
             BridgeEvent::Task { task_id, tool_use_id, background, .. } => {
-                if let Some(Entry::Tool { name, task, .. }) = self.tool_mut(&tool_use_id)
-                    && is_agent_tool(name)
+                // Woken up again by SendMessage: shown under the title and type it was started with.
+                let first = self.tools.keys().find_map(|k| match self.tool(k) {
+                    Some(Entry::Tool { name, input, task: Some(t), .. }) if is_agent_tool(name) && t.id == task_id => Some(input.clone()),
+                    _ => None,
+                });
+                if let Some(Entry::Tool { name, input, task, .. }) = self.tool_mut(&tool_use_id)
+                    && (is_agent_tool(name) || (name == "SendMessage" && first.is_some()))
                 {
+                    if name == "SendMessage"
+                        && let (Some(first), Some(obj)) = (first, input.as_object_mut())
+                    {
+                        for key in ["description", "subagent_type"] {
+                            if let Some(v) = first.get(key) {
+                                obj.insert(key.into(), v.clone());
+                            }
+                        }
+                    }
                     *task = Some(TaskInfo {
                         id: task_id,
                         background,
@@ -1256,6 +1276,28 @@ mod tests {
 
     fn ev(json: &str) -> BridgeEvent {
         serde_json::from_str(json).expect(json)
+    }
+
+    #[test]
+    fn a_subagent_woken_by_send_message_shows_as_it() {
+        let mut a = Agent::new("p1".into(), PathBuf::from("/w"), Vec::new(), Vec::new(), "default", "default");
+        let id = r#""id":"p1""#;
+        for e in [
+            format!(r#"{{"ev":"tool_use",{id},"toolUseId":"H","name":"Agent","input":{{"description":"Review","subagent_type":"Explore"}},"sub":null}}"#),
+            format!(r#"{{"ev":"task",{id},"taskId":"ag","toolUseId":"H","background":true}}"#),
+            format!(r#"{{"ev":"task_done",{id},"taskId":"ag","toolUseId":"H","status":"completed","summary":"first"}}"#),
+            format!(r#"{{"ev":"tool_use",{id},"toolUseId":"M","name":"SendMessage","input":{{"to":"ag","message":"go on"}},"sub":null}}"#),
+        ] {
+            a.on_event(ev(&e));
+        }
+        assert!(!a.tool("M").unwrap().is_subagent(), "a plain row until a task is tied to it");
+        a.on_event(ev(&format!(r#"{{"ev":"task",{id},"taskId":"ag","toolUseId":"M","background":true}}"#)));
+        let m = a.tool("M").unwrap();
+        assert!(m.is_subagent());
+        assert_eq!(m.sub_state(), Some(SubState::Running));
+        let Entry::Tool { input, .. } = m else { panic!() };
+        assert_eq!(input["description"], "Review");
+        assert_eq!(input["subagent_type"], "Explore");
     }
 
     #[test]

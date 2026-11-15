@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEvent, newAgent, runningSubagents, subagentState, toolById } from '../src/renderer/src/agent.ts'
+import { applyEvent, groupEntries, isSubagent, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, toolById } from '../src/renderer/src/agent.ts'
 
 function session() {
   const a = newAgent('x', '/w', '', 'default')
@@ -59,6 +59,30 @@ test('moved to the background while running, it runs on past its call', () => {
   assert.equal(subagentState(toolById(a, 'D')!), 'running')
   ev({ ev: 'restored' })
   assert.equal(subagentState(toolById(a, 'D')!), 'stopped', 'アプリの終了で止まった扱い')
+})
+
+test('a subagent woken up again by SendMessage shows as that subagent', () => {
+  const { a, ev } = session()
+  ev({ ev: 'tool_use', toolUseId: 'H', name: 'Agent', input: { description: 'Review the layout', subagent_type: 'Explore' }, sub: null })
+  ev({ ev: 'task', taskId: 'agent-h', toolUseId: 'H', background: true })
+  ev(result('H', null))
+  ev({ ev: 'restored' })
+  ev({ ev: 'user', text: 'go on' })
+  ev({ ev: 'tool_use', toolUseId: 'M', name: 'SendMessage', input: { to: 'agent-h', message: 'Carry on' }, sub: null })
+  const msg = toolById(a, 'M')!
+  assert.ok(!isSubagent(msg), 'ただのメッセージのうちは普通の行')
+  ev({ ev: 'task', taskId: 'agent-h', toolUseId: 'M', background: true })
+  ev(result('M', null))
+  assert.ok(isSubagent(msg))
+  assert.equal(subagentTitle(msg), 'Review the layout')
+  assert.equal(subagentKind(msg), 'Explore')
+  assert.deepEqual(runningSubagents(a), [msg])
+  ev({ ev: 'tool_use', toolUseId: 'r1', name: 'Read', input: {}, sub: null })
+  ev({ ev: 'tool_use', toolUseId: 'r2', name: 'Read', input: {}, sub: null })
+  assert.ok(groupEntries(a.entries).some((b) => b.kind === 'entry' && b.entry === msg), '隣の読み込みとまとめられず、カードとして出る')
+  ev({ ev: 'task_done', taskId: 'agent-h', toolUseId: 'M', status: 'completed', summary: 'done', at: 3 })
+  assert.equal(subagentState(msg), 'ok')
+  assert.equal(subagentState(toolById(a, 'H')!), 'stopped', '最初の呼び出しはそのまま')
 })
 
 test('a failed subagent call fails it', () => {

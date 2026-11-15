@@ -12,7 +12,7 @@ use ratatui_image::{Resize, StatefulImage};
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
-use crate::agent::{Agent, AgentState, Entry, Permission, Slot, SubState, ToolStatus, is_agent_tool};
+use crate::agent::{Agent, AgentState, Entry, Permission, Slot, SubState, ToolStatus};
 use crate::input::TextInput;
 use crate::style::*;
 
@@ -556,7 +556,7 @@ const OWN_ROW: [&str; 4] = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
 
 /// A tool call that folds into a run with its neighbours.
 fn is_quiet(e: &Entry) -> bool {
-    matches!(e, Entry::Tool { name, .. } if !is_agent_tool(name) && !OWN_ROW.contains(&name.as_str()))
+    matches!(e, Entry::Tool { name, .. } if !e.is_subagent() && !OWN_ROW.contains(&name.as_str()))
 }
 
 /// A conversation's entries as shown: one each, or a run of quiet calls as one.
@@ -820,7 +820,7 @@ fn entry_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Li
             let t = truncate(first_line(text), width.saturating_sub(ind.width() + 2).max(10));
             out.push(Line::from(Span::styled(format!("{ind}✻ {t}"), fg(th().dim).add_modifier(Modifier::ITALIC))));
         }
-        Entry::Tool { name, .. } if is_agent_tool(name) => card_lines(v, e, width, nested, out),
+        Entry::Tool { .. } if e.is_subagent() => card_lines(v, e, width, nested, out),
         Entry::Tool { .. } => tool_lines(v, e, width, nested, out),
         Entry::Notice { text, error } => {
             out.push(Line::from(Span::styled(format!("  {text}"), fg(if *error { th().red } else { th().dim }))));

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import { agentDoing, awaitingSubagents, fmtElapsed, isAgentTool, isBusy, lastRequest, subagentDoing, subagentState, subagentTitle } from '../agent'
+import { agentDoing, awaitingSubagents, fmtElapsed, isBusy, isSubagent, lastRequest, subagentDoing, subagentKind, subagentState, subagentTitle } from '../agent'
 import type { Entry, ToolEntry } from '../agent'
 import { focusPane, leaves, renameSpace, requestCloseSpace, startRenameSpace, state } from '../store'
 import type { Space, UsageItem } from '../store'
@@ -47,7 +47,7 @@ const rows = computed(() =>
       const held = awaitingSubagents(a)
       const walk = (list: Entry[], depth: number) => {
         for (const e of list) {
-          if (e.kind !== 'tool' || !isAgentTool(e.name)) continue
+          if (!isSubagent(e)) continue
           const running = subagentState(e) === 'running'
           if (running) {
             const waits = held.has(e.toolUseId)
@@ -72,7 +72,7 @@ const rows = computed(() =>
   }),
 )
 const elapsed = (since: number | null) => (since ? fmtElapsed((state.now - since) / 1000) : '')
-const kindOf = (t: ToolEntry) => String(t.input.subagent_type || 'agent')
+const kindOf = subagentKind
 
 function usageName(u: UsageItem) {
   if (u.label === 'Current session') return '5-hour'

@@ -6,7 +6,7 @@ import { computed, inject } from 'vue'
 import type { ComputedRef } from 'vue'
 import ToolGroup from './ToolGroup.vue'
 import ToolRow from './ToolRow.vue'
-import { eachTool, fmtElapsed, groupEntries, isAgentTool, subagentDoing, subagentState, subagentTitle } from '../agent'
+import { eachTool, fmtElapsed, groupEntries, isSubagent, subagentDoing, subagentKind, subagentState, subagentTitle } from '../agent'
 import type { ToolEntry } from '../agent'
 import { render } from '../markdown'
 import { state } from '../store'
@@ -20,7 +20,7 @@ const phase = computed(() => subagentState(props.tool))
 const running = computed(() => phase.value === 'running')
 const waits = computed(() => running.value && !!awaiting?.value.has(props.tool.toolUseId))
 const background = computed(() => !!props.tool.task?.background)
-const kind = computed(() => String(props.tool.input.subagent_type || 'agent'))
+const kind = computed(() => subagentKind(props.tool))
 const firstLine = (text: string) => text.split('\n').find((l) => l.trim())?.trim() ?? ''
 
 const toolCount = computed(() => {
@@ -93,7 +93,7 @@ const now = computed(() => {
         <ToolGroup v-if="b.kind === 'group'" :items="b.items" :tools="b.tools" :cwd="cwd" />
         <template v-else>
           <template v-for="c in [b.entry]" :key="b.index">
-            <SubagentCard v-if="c.kind === 'tool' && isAgentTool(c.name)" :tool="c" :cwd="cwd" />
+            <SubagentCard v-if="isSubagent(c)" :tool="c" :cwd="cwd" />
             <ToolRow v-else-if="c.kind === 'tool'" :tool="c" :cwd="cwd" />
             <div v-else-if="c.kind === 'assistant' && c.text.trim()" class="said" :title="c.text">{{ firstLine(c.text) }}</div>
           </template>

@@ -43,6 +43,8 @@ export interface ToolEntry {
   startedAt: number | null
   endedAt: number | null
   task: TaskInfo | null
+  /** A SendMessage that woke a subagent up again: what that subagent was started as. */
+  resumed?: { title: string; type: string }
 }
 
 export interface Permission {
@@ -223,6 +225,9 @@ function flushStreaming(a: Agent) {
 // call rather than in the conversation's own list, so several running at once stay apart.
 
 export const isAgentTool = (name: string) => name === 'Agent' || name === 'Task'
+/** A row shown as a subagent: a call that started one, or a message that woke one up again
+    (SendMessage to a finished subagent runs it on, its task tied to that call). */
+export const isSubagent = (e: Entry): e is ToolEntry => e.kind === 'tool' && (isAgentTool(e.name) || (e.name === 'SendMessage' && !!e.task))
 
 /** Every tool call, those made by subagents included. */
 export function eachTool(list: Entry[], visit: (t: ToolEntry) => void) {
@@ -262,7 +267,7 @@ export function subagentState(t: ToolEntry): 'running' | 'ok' | 'err' | 'stopped
 /** Subagent calls still at work, innermost included. */
 export function runningSubagents(a: Agent): ToolEntry[] {
   const list: ToolEntry[] = []
-  eachTool(a.entries, (t) => isAgentTool(t.name) && subagentState(t) === 'running' && list.push(t))
+  eachTool(a.entries, (t) => isSubagent(t) && subagentState(t) === 'running' && list.push(t))
   return list
 }
 
@@ -280,7 +285,9 @@ export function awaitingSubagents(a: Agent): Set<string> {
 const firstLine = (text: string) => text.split('\n').find((l) => l.trim())?.trim() ?? ''
 
 /** What a subagent is for, in a line: its description, or else how its instructions begin. */
-export const subagentTitle = (t: ToolEntry) => String(t.input.description || '') || firstLine(String(t.input.prompt ?? ''))
+export const subagentTitle = (t: ToolEntry) => String(t.input.description || '') || t.resumed?.title || firstLine(String(t.input.prompt ?? t.input.message ?? ''))
+/** The subagent's type, as it was started. */
+export const subagentKind = (t: ToolEntry) => String(t.input.subagent_type || t.resumed?.type || 'agent')
 
 /** What a running subagent did last; for one that started its own subagent, what that one did. */
 export function subagentDoing(t: ToolEntry, cwd: string, home: string): string {
@@ -289,7 +296,7 @@ export function subagentDoing(t: ToolEntry, cwd: string, home: string): string {
     if (c.kind === 'assistant') return firstLine(c.text)
     if (c.kind !== 'tool') continue
     const line = `${toolLabel(c.name)} ${toolSummary(c.name, c.input, cwd, home)}`.trim()
-    const inner = isAgentTool(c.name) && subagentState(c) === 'running' ? subagentDoing(c, cwd, home) : ''
+    const inner = isSubagent(c) && subagentState(c) === 'running' ? subagentDoing(c, cwd, home) : ''
     return inner ? `${line} › ${inner}` : line
   }
   return t.task?.last ? toolLabel(t.task.last) : ''
@@ -397,7 +404,13 @@ export function applyEvent(a: Agent, ev: any) {
     }
     case 'task': {
       const tool = toolById(a, ev.toolUseId)
-      if (!tool || !isAgentTool(tool.name)) break
+      if (!tool) break
+      if (tool.name === 'SendMessage') {
+        // Woken up again: shown as that subagent, under its first title.
+        const first = findTool(a.entries, (t) => isAgentTool(t.name) && t.task?.id === ev.taskId)
+        if (!first) break
+        tool.resumed = { title: subagentTitle(first), type: subagentKind(first) }
+      } else if (!isAgentTool(tool.name)) break
       tool.task = { id: ev.taskId, background: !!ev.background, state: 'running', tokens: 0, tools: 0, ms: 0, last: null, summary: '', endedAt: null }
       break
     }
@@ -710,7 +723,7 @@ export function agentDoing(a: Agent, home: string): string {
 const OWN_ROW = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 /** A tool call that goes into a run with its neighbours. */
-export const isQuietTool = (e: Entry): e is ToolEntry => e.kind === 'tool' && !isAgentTool(e.name) && !OWN_ROW.has(e.name)
+export const isQuietTool = (e: Entry): e is ToolEntry => e.kind === 'tool' && !isSubagent(e) && !OWN_ROW.has(e.name)
 
 export type Block = { kind: 'entry'; entry: Entry; index: number } | { kind: 'group'; key: string; items: Entry[]; tools: ToolEntry[] }
 
