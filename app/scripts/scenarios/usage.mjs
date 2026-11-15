@@ -12,25 +12,13 @@ function resets(minutes) {
 }
 
 export default async ({ page, assert, shot, send, menu, wait }) => {
-  // The instance's bridge fetches the real figures as it starts; they may come after ours. Say
-  // ours again until they stick.
   const usage = async (pct) => {
-    for (let i = 0; i < 30; i++) {
-      await say(pct)
-      await wait(200)
-      if ((await page.locator('.usage .session .big, .rail .ring span').first().innerText().catch(() => '')).startsWith(String(pct))) {
-        await wait(1500)
-        await say(pct)
-        return
-      }
-    }
-  }
-  const say = (pct) =>
-    send({ ev: 'usage', items: [
+    await send({ ev: 'usage', items: [
       { label: 'Current session', pct, resets: resets(72) },
       { label: 'Current week (all models)', pct: 21, resets: 'Nov 20 at 1:59pm (Asia/Tokyo)' },
       { label: 'Current week (Fable)', pct: 31, resets: 'Nov 20 at 1:59pm (Asia/Tokyo)' },
     ] })
+  }
   await usage(45)
   await wait(300)
   const card = page.locator('.usage .session')

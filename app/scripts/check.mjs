@@ -9,7 +9,7 @@
 // Flags: --no-build (use out/ as it is), --show (show the window while checking),
 //        --keep (leave the window open after a scenario, until it is closed),
 //        --jobs=N (instances at once; default 6, 1 with --show/--keep). Scenarios with a
-//        shown window (`export const visible = true`, full screen) run one at a time after the rest.
+//        shown window (`export const visible = true`, full screen) run one at a time.
 // Screenshots and the state go to /tmp/yagura-check/<scenario>/.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFileSync } from 'node:child_process'
@@ -23,6 +23,9 @@ import assert from 'node:assert/strict'
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SCENARIOS = join(APP, 'scripts', 'scenarios')
 const OUT = '/tmp/yagura-check'
+// A bridge that says nothing, for scenarios that hand the window its events themselves: the real
+// one starts a Claude session for /usage, which is slow, and its figures come in when they will.
+const QUIET = join(OUT, 'quiet-bridge.mjs')
 const { _electron } = createRequire(import.meta.url)(join(APP, 'node_modules', 'playwright-core'))
 
 const args = process.argv.slice(2)
@@ -78,7 +81,7 @@ async function load(name) {
 }
 
 /** Starts an instance on a fresh state folder laid out as the scenario says. */
-async function launch(name, scenario, show) {
+async function launch(name, scenario, show, real = scenario.live) {
   const dir = join(OUT, name)
   rmSync(dir, { recursive: true, force: true })
   const state = join(dir, 'state')
@@ -98,11 +101,14 @@ async function launch(name, scenario, show) {
     }
   }
   writeFileSync(join(state, 'config.json'), JSON.stringify({ new_tab: 'agent', agent: { kind: 'agent', model: 'default', mode: 'default' }, sound: false, notify: false, ...scenario.config }))
-  const env = { ...process.env, ...scenario.env, YAGURA_STATE_DIR: state, YAGURA_CWD: cwd }
+  const env = { ...process.env, ...(real ? {} : { YAGURA_BRIDGE: QUIET }), ...scenario.env, YAGURA_STATE_DIR: state, YAGURA_CWD: cwd }
   delete env.ELECTRON_RENDERER_URL
   if (!show) env.YAGURA_HIDDEN = '1'
   const app = await _electron.launch({ args: ['.'], cwd: APP, env })
   const page = await app.firstWindow()
+  // The page acts as focused though its window is not (several run at once, none shown): the
+  // pickers of a select answer keys only then.
+  await (await page.context().newCDPSession(page)).send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await page.waitForSelector('.sidebar', { timeout: 15000 })
   await page.waitForTimeout(800)
   return { app, page, dir, state, cwd, ws }
@@ -133,6 +139,16 @@ function kit({ app, page, dir, state, cwd, ws }) {
     /** The workspace and the settings as last saved. */
     saved: async () => (await page.waitForTimeout(500), JSON.parse(readFileSync(join(state, 'app-workspace.json'), 'utf8'))),
     config: () => JSON.parse(readFileSync(join(state, 'config.json'), 'utf8')),
+    /** Runs `fn` (which asserts) until it passes, for up to 3s: for what is saved a moment later. */
+    async eventually(fn) {
+      for (const end = Date.now() + 3000; ; await page.waitForTimeout(50)) {
+        try {
+          return await fn()
+        } catch (e) {
+          if (Date.now() > end) throw e
+        }
+      }
+    },
     /** Does what a menu item (or its shortcut) does: `menu('move', 'right')`. Tests cannot press the app menu's keys. */
     menu: (action, arg) => app.evaluate(({ BrowserWindow }, [a, x]) => BrowserWindow.getAllWindows()[0].webContents.send('menu', a, x), [action, arg]),
     /** Goes in or out of full screen and waits until macOS is done (the animation takes a varying time). */
@@ -175,10 +191,12 @@ async function attempt(name) {
 
 async function main() {
   build()
+  mkdirSync(OUT, { recursive: true })
+  writeFileSync(QUIET, "process.stdin.on('end', () => process.exit()).resume()\n")
   if (sandbox) {
     const name = names[0]
     const scenario = name ? await load(name) : { workspace: (cwd) => workspace([{ name: 'sandbox', tabs: [['agent']] }], {}, cwd) }
-    const inst = await launch(`sandbox${name ? '-' + name : ''}`, { ...scenario, config: { sound: true, ...scenario.config } }, true)
+    const inst = await launch(`sandbox${name ? '-' + name : ''}`, { ...scenario, config: { sound: true, ...scenario.config } }, true, true)
     if (name && scenario.setup) await scenario.setup(kit(inst))
     console.log(`Opened a separate instance (state: ${inst.state}). Close its window to end.`)
     await new Promise((r) => inst.app.on('close', r))
@@ -202,9 +220,12 @@ async function main() {
   const worker = async () => {
     for (let n; (n = queue.shift()); ) if (!(await run(n))) failed++
   }
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(jobs, queue.length)) }, worker))
-  // A shown window takes the screen (full screen moves to a Space of its own): one at a time.
-  for (const n of shown) if (!(await run(n))) failed++
+  // A shown window takes the screen (full screen moves to a Space of its own): one at a time,
+  // beside the hidden ones.
+  const shownLane = async () => {
+    for (const n of shown) if (!(await run(n))) failed++
+  }
+  await Promise.all([shownLane(), ...Array.from({ length: Math.min(jobs, queue.length) }, worker)])
   console.log(`${((Date.now() - started) / 1000).toFixed(1)}s`)
   console.log(failed ? `${failed} / ${list.length} failed` : `all ${list.length} passed`)
   process.exitCode = failed ? 1 : 0
