@@ -1,237 +1,245 @@
 # yagura
 
-ターミナルの作業場。左の Space で作業を区切り、Space の中にタブを並べ、タブは分割もできる。
-各ペインで開けるもの:
+A workspace for coding agents. Spaces on the left divide your work; each space holds tabs, and tabs can be split.
+What a pane can show:
 
-| 種類 | 中身 |
+| Kind | What it is |
 |---|---|
-| `agent` | Claude（Agent SDK）。画像を右に表示、diff 付きの承認、`/model` などのスラッシュコマンド |
-| `shell` | 普通のターミナル（本物の Claude Code を使うならここで `claude`） |
-| `web` | ページのプレビュー（画面なしの Chrome、変化のたびに最大 30fps）。範囲を選んで agent に指示できる |
+| `agent` | Claude (Agent SDK). Images shown alongside, approvals with diffs, slash commands such as `/model` |
+| `shell` | A plain terminal (run `claude` here for the real Claude Code) |
+| `web` | A page preview (headless Chrome, up to 30 fps as it changes). Select an area to give the agent instructions about it |
 
-サーバーが常駐するので、ウィンドウを閉じても（`⌃Q d` でデタッチしても）中身は動き続け、`yagura` で戻れる。
-サイドバーには Claude Code の利用枠を出す。5 時間の枠は大きく、使用率とリセットまでの残り時間つきで（畳んだときは円グラフと残り時間）、週の枠は小さく出す。60% で黄、85% で赤になる。
-shell の中のプログラムが出す kitty 画像（terminal-browser、icat など）は外の端末へ中継する。
+A server stays running, so closing the window (or detaching with `⌃Q d`) leaves everything running; `yagura` brings you back.
+The sidebar shows your Claude Code usage limits. The 5-hour limit is shown large, with the share used and the time left until it resets
+(a ring and the time left when the sidebar is folded); the weekly limits are shown small. They turn yellow at 60% and red at 85%.
+kitty images that programs in a shell print (terminal-browser, icat, …) are relayed to the outer terminal.
 
-## 構成
+## Layout
 
 ```
-bridge/  Node + @anthropic-ai/claude-agent-sdk。JSON 行でサーバーと通信
-tui/     Rust。yagura server（PTY・vt100・ratatui で描画）と yagura（クライアント）
-app/     Electron + Vue。同じ構成（Space › タブ › 分割）のデスクトップアプリ版。bridge を共用
+bridge/  Node + @anthropic-ai/claude-agent-sdk. Talks to the server in JSON lines
+tui/     Rust. yagura server (PTY, vt100, drawn with ratatui) and yagura (the client)
+app/     Electron + Vue. The desktop app, with the same structure (space › tab › split). Shares the bridge
 ```
 
-## 起動
+## Running
 
 ```sh
 cd bridge && npm install
 cd ../tui && cargo build --release
-./target/release/yagura          # サーバーがなければ起動して接続
-./target/release/yagura kill     # サーバーと中のプロセスをすべて止める
+./target/release/yagura          # starts the server if needed and connects
+./target/release/yagura kill     # stops the server and everything in it
 ```
 
-| 環境変数 | 用途 |
+| Environment variable | Use |
 |---|---|
-| `YAGURA_SOCKET` | ソケットのパス（既定 `~/.yagura/yagura.sock`。104 バイト以内） |
-| `YAGURA_MODEL` | agent の既定モデル（例 `claude-haiku-5-5`） |
-| `YAGURA_PICKER=halfblocks` | 端末への画像プロトコル問い合わせを省く |
-| `YAGURA_BRIDGE` | bridge スクリプトのパス（既定はリポ内） |
+| `YAGURA_SOCKET` | Socket path (default `~/.yagura/yagura.sock`; at most 104 bytes) |
+| `YAGURA_MODEL` | Default model for agents (e.g. `claude-haiku-5-5`) |
+| `YAGURA_PICKER=halfblocks` | Skips asking the terminal which image protocol it supports |
+| `YAGURA_BRIDGE` | Path to the bridge script (default: the one in this repo) |
+| `YAGURA_SUMMARY_MODEL` | Model that names each agent's task in the sidebar (default `claude-haiku-5-5`) |
 
-ログ: `~/.yagura/server.log`、`~/.yagura/bridge.log`。
-worktree 付きの Space は `~/.yagura/worktrees/<repo>/<name>`（ブランチ `yagura/<name>`）に作る。
+Logs: `~/.yagura/server.log`, `~/.yagura/bridge.log`.
+Spaces with a worktree are created at `~/.yagura/worktrees/<repo>/<name>` (branch `yagura/<name>`).
 
-## アプリ版（Electron）
+## Desktop app (Electron)
 
-TUI と同じ作業場をウィンドウで開く。ターミナルは xterm.js + node-pty、プレビューは `<webview>`（本物の Chromium）、
-agent は TUI と同じ bridge を使う。会話とターミナルの出力はメインプロセスが持つので、ウィンドウを閉じても、
-再読み込みしても続きから見られる。
+Opens the same workspace in a window. Terminals use xterm.js + node-pty, previews use `<webview>` (real Chromium),
+and agents use the same bridge as the TUI. The main process holds conversations and terminal output, so closing the
+window or reloading it picks up where you were.
 
-アプリを終了しても agent の会話は残る（`~/.yagura/transcripts/`）。次に開くと前回の会話がそのまま表示され、
-メッセージを送った時点で同じ Claude Code セッションを再開する（送るまでは何も起動しない）。
-ペインを閉じると、その会話の記録も消える。ターミナルの中身は終了で消える。
+Agent conversations survive quitting the app (`~/.yagura/transcripts/`). The next launch shows the last conversation
+as it was, and sending a message resumes the same Claude Code session (nothing starts until you send).
+Closing a pane deletes its conversation record. Terminal contents are lost on quit.
 
 ```sh
 cd bridge && npm install
 cd ../app && npm install
-npm run build && npm start     # 開発は npm run dev（レンダラーは localhost:5350）
+npm run build && npm start     # for development: npm run dev (renderer on localhost:5350)
 ```
 
-`~/.local/bin/yagura-app` を置いてあれば、フォルダで `yagura-app` と打つとそのフォルダの Space が開く
-（起動済みなら既存のウィンドウに Space が足される）。
+With `~/.local/bin/yagura-app` installed, typing `yagura-app` in a folder opens a space for it
+(if the app is running, the space is added to the open window).
 
-画面側（`src/renderer`）を直したときは、アプリを終了しなくていい。agent もターミナルもメインプロセスが持っているので、
-ビルドして `⌘R`（表示 → 再読み込み）で新しい画面になり、動いているものは止まらない。
-`yagura-app --dev` で起動すると Vite が画面を配り、保存した時点で反映される（ビルドも `⌘R` も要らない）。
-メインプロセス・preload・bridge を直したときだけ、起動し直す。
+Changes to the renderer (`src/renderer`) don't need a restart. The main process holds the agents and terminals, so
+building and pressing `⌘R` (View → Reload) loads the new UI without stopping anything.
+Started with `yagura-app --dev`, Vite serves the UI and changes show as soon as you save (no build, no `⌘R`).
+Only changes to the main process, the preload script or the bridge need the app restarted.
 
-| キー | 動作 |
+| Key | Action |
 |---|---|
-| `⌘T` / `⇧⌘A` / `⇧⌘T` | 新しいタブ（種類を選ぶ）/ agent / ターミナル |
-| `⌘D` / `⇧⌘D` | 右に分割 / 下に分割 |
-| `⌥⌘←↑↓→` | ペインの移動 |
-| `⇧⌥⌘←↑↓→` | ペインをその方向へ移す（隣のペインと入れ替え。隣がなければタブのその端へ） |
-| `⇧⌘↩` | ペインを最大化 |
-| `⇧⌘P` | いまのペインのプレビューを横に開く |
-| `⇧⌘S` | プレビューで範囲を選ぶ（離すと agent の入力欄に画像が付く） |
-| `⇧⌘M` | プレビューの表示サイズを切り替え（合わせる → スマホ → タブレット → PC …） |
-| `⇧⌘G` | 変更（差分）を右に開く |
-| `⌘K` | ペイン・スペース・操作を名前で探して移動（agent は最後に頼んだ内容で探せる。対応待ちが先頭） |
-| `⌘J` | 対応待ちの agent へ移動（承認待ち → 完了して未確認、の順に巡回） |
-| `⌘B` | サイドバーを畳む / 開く（畳むと、Space の頭文字と状態の印・利用枠の細いバーだけの帯になる） |
-| `⌘+` / `⌘-` / `⌘0` | 文字（画面全体）を大きく / 小さく / 元の大きさに。倍率は次に開いたときも残る（`~/.yagura/app-window.json`） |
-| `⌘W` / `⇧⌘N` / `⌘,` | ペインを閉じる / 新しい Space / 設定 |
+| `⌘T` / `⇧⌘A` / `⇧⌘T` | New tab (choose the kind) / agent / terminal |
+| `⌘D` / `⇧⌘D` | Split right / split down |
+| `⌥⌘←↑↓→` | Move between panes |
+| `⇧⌥⌘←↑↓→` | Move the pane in that direction (swaps with its neighbor, or goes to that edge of the tab if there is none) |
+| `⇧⌘↩` | Maximize the pane |
+| `⇧⌘P` | Open the current pane's preview beside it |
+| `⇧⌘S` | Select an area in the preview (on release, the image is attached to the agent's input) |
+| `⇧⌘M` | Cycle the preview's screen size (fit → phone → tablet → PC …) |
+| `⇧⌘G` | Open Changes (the diff) on the right |
+| `⌘K` | Find panes, spaces and actions by name (agents by what you last asked them; ones needing you first) |
+| `⌘J` | Go to the next agent that needs you (waiting for approval, then done and unseen) |
+| `⌘B` | Fold / unfold the sidebar (folded, it becomes a strip of space initials, status marks and the usage ring) |
+| `⌘+` / `⌘-` / `⌘0` | Zoom the whole window in / out / back to 100%. The level is kept for next time (`~/.yagura/app-window.json`) |
+| `⌘W` / `⇧⌘N` / `⌘,` | Close pane / new space / settings |
 
-### ペインの配置を変える
+### Rearranging panes
 
-ペインが 2 つ以上あるタブでは、ペインの見出しをドラッグしてほかのペインの上に落とすと、落とした位置で置き場所が決まる。
-ペインの端の近くならその側（上下左右）に分けて置き、真ん中なら 2 つのペインの場所を入れ替える。置く前に、置く先が青く示される（`Esc` でやめる）。
-キーでは `⇧⌥⌘` と矢印で、その方向の隣と入れ替える。隣がなければ、タブのその端へ全幅（全高）で寄せる。
+In a tab with two or more panes, drag a pane's header onto another pane. Dropped near an edge, it goes on that side
+(left, right, above, below); dropped in the middle, the two panes swap places. The target is highlighted before you
+drop (`Esc` cancels).
+With the keyboard, `⇧⌥⌘` + an arrow swaps the pane with its neighbor in that direction; with no neighbor there, the pane
+moves to that edge of the tab, spanning its full width (or height).
 
-見出しの `⇄` ボタンでは、同じ場所に表示するものを agent・ターミナル・プレビュー・変更から切り替えられる（たとえばプレビューの位置に変更を出す）。
-切り替えると元のペインは閉じる。会話のある agent とターミナルは確認してから閉じる。同じメニューの「新しいタブに出す」で、ペインを自分だけのタブに移せる。
-`⌘K` にも「ここを〇〇に切り替える」「ペインを〇へ移す」「ペインを新しいタブに出す」がある。
+The `⇄` button in the header switches what the pane shows — agent, terminal, preview or Changes — in the same place
+(e.g. show Changes where the preview was). The old pane closes; an agent with a conversation or a terminal asks first.
+"Move to new tab" in the same menu gives the pane a tab of its own.
+`⌘K` has "Switch this pane to …", "Move pane left/right/up/down" and "Move pane to new tab" too.
 
-### タブの名前変更
+### Renaming tabs
 
-タブをダブルクリックすると名前を付けられる（`Enter` で確定、`Esc` で取り消し、外をクリックしても確定）。
-空にすると、元どおりフォーカス中のペインの名前で表示する。`⌘K` の「いまのタブの名前を変える」でも同じ。名前は再起動後も残る。
+Double-click a tab to name it (`Enter` or clicking elsewhere confirms, `Esc` cancels).
+Clearing the name goes back to the focused pane's name. Also in `⌘K` ("Rename current tab"). Names survive restarts.
 
-### スペースの名前変更と削除
+### Renaming and deleting spaces
 
-サイドバーのスペースにマウスを置くと、右上に「名前を変える」「削除」のボタンが出る。名前はダブルクリックでも変えられる
-（`Enter` で確定、`Esc` で取り消し。空にすると元の名前のまま）。`⌘K` の「いまのスペースの名前を変える」「いまのスペースを削除…」でも同じ。
-削除すると中のタブはすべて閉じ、agent の会話は失われ、ターミナルは終了する（中身があれば先に確認が出る）。
-フォルダの中身、worktree のフォルダとブランチには触らない。最後の 1 つは削除できない。
+Hovering a space in the sidebar shows Rename and Delete buttons at its top right; double-clicking also renames
+(`Enter` confirms, `Esc` cancels; an empty name keeps the old one). Also in `⌘K` ("Rename current space", "Delete current space…").
+Deleting closes all its tabs: agent conversations are lost and terminals exit (you're asked first if there's anything in it).
+The folder's files, and a worktree's folder and branch, are left alone. The last space can't be deleted.
 
-### プレビューの表示サイズ（レスポンシブ）
+### Preview screen sizes (responsive)
 
-プレビューは、ペインの幅に関係なく別の画面幅でレイアウトさせられる。URL 欄の右のボタンで
-スマホ 390×844 / タブレット 768×1024 / PC 1280 / PC 広め 1440 / フル HD 1920 / 任意の幅 を選ぶと、
-その幅でページが組まれ、ペインに収まるよう縮小して表示される（ボタンに倍率が出る）。
-クリックや範囲選択はそのまま使え、agent に渡す情報にも画面幅が入る。サイズはペインごとに覚える。
-agent に「PC サイズでプレビューして」と頼むと、その幅で開く。
-スマホ・タブレットも「その幅のウィンドウ」としての表示で、タッチ操作やモバイル用 UA までは真似しない。
+A preview can lay out a page at a different screen width than the pane's. The button right of the URL field chooses
+phone 390×844 / tablet 768×1024 / PC 1280 / PC wide 1440 / Full HD 1920 / a custom width; the page is laid out at that
+width and scaled down to fit the pane (the button shows the scale).
+Clicking and area selection keep working, and the screen width is included in what the agent receives. The size is remembered per pane.
+Asking the agent to "preview it at desktop size" opens it at that width.
+Phone and tablet sizes are just windows of that width: touch input and mobile user agents are not emulated.
 
-### claude.ai のページ（Claude Design など）をプレビューで見る
+### Previewing claude.ai pages (Claude Design and others)
 
-プレビューは普通の Chromium なので、`https://claude.ai/artifact/…` もそのまま開ける。
-最初の 1 回だけ、ペインの中で claude.ai にサインインする（以後は覚えている）。
-agent が回答やツール結果の中で artifact の URL を出すと、それがその agent のプレビュー先になり（`⇧⌘P`）、
-会話中のリンクをクリックすると横のプレビューで開く。`localhost` のリンクも同じ。`⌘` クリックは普通のブラウザで開く。
-ページ内の「新しいタブで開く」リンクは同じペインで開き、サイズ指定つきのポップアップ（サインインの窓など）は別ウィンドウで開く。
+The preview is ordinary Chromium, so `https://claude.ai/artifact/…` opens as is.
+Sign in to claude.ai inside the pane once (it is remembered).
+When an agent mentions an artifact URL in an answer or tool result, that becomes its preview target (`⇧⌘P`),
+and clicking such a link in the conversation opens it in the preview beside it. `localhost` links work the same; `⌘`-click opens a link in your browser.
+"Open in new tab" links inside a page open in the same pane; popups with a size (sign-in windows and the like) open in a separate window.
 
-### サイドバーで作業の中身を見る
+### What agents are doing, in the sidebar
 
-スペースの欄には、その中で動いている agent ごとに 1 行ずつ「何の作業か」と「いま何をしているか」が出る（クリックでその agent へ）。
+Under each space, every agent at work gets a row saying what the task is and what it's doing now (click it to go to the agent).
 
-- 作業の名前は、依頼を送るたびに小さいモデル（既定は `claude-haiku-5-5`、`YAGURA_SUMMARY_MODEL` で変更）が 10〜20 字ほどにまとめる。
-  添付した画像も一緒に渡し、agent の最初の返事（何をするかを言い直したもの）が届いたら、それをもとに付け直す。
-  「対応して」のような依頼は、直前の返事から何を指すかを読み取る。まとまるまでは依頼の 1 行目を出す
-- いまの段階は、agent が To-do を書いていれば「2/3 〇〇しています」、なければ実行中のツール。承認待ちならその内容
-- subagent はその agent の下に字下げして並ぶ。見ていないうちに終わった agent は「終わりました（未確認）」
+- The task name is made by a small model each time you send a request: a few words, in the request's language.
+  Attached images go along, and once the agent's first reply arrives (restating what it will do), the name is made again from it.
+  Requests like "go ahead" are resolved from the previous reply. Until the name arrives, the request's first line is shown
+- The current step is "2/3 Doing X" when the agent keeps a to-do list, otherwise the running tool, or what's waiting for approval
+- Subagents are listed indented under their agent. Agents that finished while you weren't looking show "Done (unseen)"
 
-### 通知
+### Notifications
 
-ほかのアプリを使っている間に agent が完了したり承認待ちになると、macOS の通知が出る（クリックでそのペインへ）。
-Dock のバッジは対応待ちの数。見ていないタブで完了した agent には、タブとサイドバーに「完了」の印が付き、
-そのペインを見ると消える。通知は設定で切れる。
+When an agent finishes or needs approval while you're in another app, a macOS notification appears (click it to go to the pane).
+The Dock badge counts agents that need you. An agent that finished in a tab you weren't looking at gets a "done" mark on the tab and in the sidebar,
+which clears when you look at the pane. Notifications can be turned off in Settings.
 
-agent の作業が終わると音が鳴る（完了は上がる 2 音、中断・エラーは下がる 2 音）。見ているペインで 10 秒未満に終わった返事では鳴らない。
-設定で切れる（入れ直すと試しに 1 回鳴る）。
+A sound plays when an agent finishes (two rising notes when done, two falling notes when stopped or failed). Replies shorter than 10 seconds
+in the pane you're looking at stay silent. It can be turned off in Settings (turning it back on plays it once).
 
-### agent の入力欄
+### The agent input
 
-`@` でそのフォルダのファイル名を補完する（`Tab` / `Enter` で差し込み、`Esc` で閉じる）。
-git があれば `git ls-files`（未追跡も含み、ignore は除く）、なければフォルダを走査する。
+`@` completes file names from the pane's folder (`Tab` / `Enter` inserts, `Esc` closes).
+With git it uses `git ls-files` (untracked files included, ignored ones excluded); without git it walks the folder.
 
-### ツール呼び出しのまとめ
+### Tool calls, folded
 
-続けて呼んだツール（読む・検索・コマンド・Web など）が 2 つ以上並ぶと、「Read 2 files, searched for 1 pattern, ran 2 shell commands」のように 1 行にまとまる（Claude Code と同じ英語の言い方）。
-クリックで中の呼び出しが開く。実行中はスピナーといま動いているツール、失敗があれば件数が出る（最後の呼び出しが成功していれば印は ✓）。
-ツールが返した画像は、閉じたままでもサムネイルで見える。編集（Edit / Write）と subagent はまとめず、1 件ずつ出る。subagent の中も同じようにまとまる。
+Two or more tool calls in a row (reading, searching, commands, web, …) fold into one line such as "Read 2 files, searched for 1 pattern, ran 2 shell commands",
+worded as Claude Code words it. Click it to see the calls. While running it shows a spinner and the current tool; failures show a count
+(the mark is ✓ if the last call succeeded). Images returned by tools show as thumbnails even when folded.
+Edits (Edit / Write) and subagents are not folded; they keep a row each. Runs inside a subagent fold the same way.
 
-### subagent の表示
+### Subagents
 
-agent が subagent を起動すると、1 本につき 1 行にまとまる。行には種類・用件・ツールの回数・トークン・経過時間が出て、
-その下の 1 行が「いまやっていること」（終われば報告の冒頭）に変わっていく。並列で何本走っても行は混ざらない。
-行をクリックすると、渡した指示・その subagent のツール呼び出し・報告（markdown）が開く。subagent が起動した subagent は中に入れ子で出る。
+Each subagent an agent starts gets one row: its type, task, tool count, tokens and elapsed time, with a line below it
+that shows what it's doing now (and the start of its report once done). Rows don't mix however many run in parallel.
+Click a row to see the prompt it was given, its tool calls and its report (markdown). Subagents started by a subagent nest inside it.
 
-| 印 | 意味 |
+| Mark | Meaning |
 |---|---|
-| `承認待ち` | その subagent のツールが承認を待っている。承認の枠にも「どの subagent から」が出る |
-| `バックグラウンド` | 会話は先に進み、subagent だけ動き続けている。入力欄の下に動いている本数が出る |
-| `■ 中断` | 終わる前に止まった（アプリの終了を含む） |
+| `Needs approval` | One of the subagent's tools is waiting for approval. The approval box says which subagent it came from |
+| `Background` | The conversation has moved on while the subagent keeps running. The count of running subagents shows under the input |
+| `■ Stopped` | It stopped before finishing (including when the app quit) |
 
-動いている subagent は、サイドバーのその Space の下にも 1 本ずつ出る（用件・経過時間・いまやっていること。承認待ちは色が変わる）。
-別のタブや Space を見ていても様子が分かり、行をクリックするとその agent のペインへ移る。終わった subagent は一覧から消える。
+Running subagents are also listed in the sidebar under their space (task, elapsed time, what it's doing now; the color changes when waiting for approval).
+You can follow them from another tab or space; clicking a row goes to the agent's pane. Finished subagents drop off the list.
 
-### 変更ペイン（差分のレビュー）
+### Changes pane (reviewing diffs)
 
-ファイルごと・hunk ごとに差分を 1 本の流れで読む。幅があれば左右に並べ、狭ければ重ねる（`s` で切り替え）。
-ファイルが変わると数秒以内に追従する。
+Reads the diff file by file and hunk by hunk in one stream: side by side when there's room, unified when narrow (`s` toggles).
+It follows file changes within a few seconds.
 
-| 見るもの | 中身 |
+| View | What it shows |
 |---|---|
-| 未コミット | `HEAD` からの変更と、新しいファイル（120 件・400KB まで） |
-| 直前のコミット | 最後のコミットが変えたもの |
-| agent の変更 | その Space の agent が Edit / Write で変えたファイルを、編集前の写しと比べる。git がないフォルダでも使える（Bash で書き換えたものは拾えない。写しは agent のペインを閉じるまで残る） |
+| Uncommitted | Changes since `HEAD`, plus new files (up to 120 files / 400 KB) |
+| Last commit | What the last commit changed |
+| Agent edits | Files the space's agents changed with Edit / Write, against copies taken before their first edit. Works without git (changes made through Bash aren't caught; the copies last until the agent's pane closes) |
 
-行にマウスを置いて `+`（または `c`）でコメントを書き、「agent に渡す」（`⌘Enter`）で同じタブの agent の入力欄にまとめて添付する。
-`j` `k` で hunk、`[` `]` でファイルを移動、`r` で読み直す。
+Hover a line and press `+` (or `c`) to comment; "Send to agent" (`⌘Enter`) attaches all comments to the input of the agent in the same tab.
+`j` `k` move between hunks, `[` `]` between files, `r` refreshes.
 
-設定（`~/.yagura/config.json`）は TUI と共用。アプリの配置は `~/.yagura/app-workspace.json`。
-`YAGURA_STATE_DIR` で保存先を、`YAGURA_CWD` で最初に開くフォルダを変えられる。
-見た目の色と角の丸みは `app/src/renderer/src/style.css` の `:root` にまとめてある。
+Settings (`~/.yagura/config.json`) are shared with the TUI. The app's layout is kept in `~/.yagura/app-workspace.json`.
+`YAGURA_STATE_DIR` changes where state is kept, and `YAGURA_CWD` the folder opened first.
+Colors and corner radii are collected in `:root` in `app/src/renderer/src/style.css`.
 
-## キー（TUI）
+## Keys (TUI)
 
-コマンドキー（既定は `⌃Q`）のあとに押す。`⌃Q ?` で一覧。
-コマンドキーは `⌃Q ,` の設定画面で、好きなキー（Ctrl / Option と組み合わせたキーか、ファンクションキー）を押して変えられる。
-コマンドキーを2回押すと、そのキー自体が中のプログラムに届く。
+Press them after the command key (`⌃Q` by default). `⌃Q ?` lists them.
+The command key can be changed in the settings screen (`⌃Q ,`) by pressing the key you want (a key with Ctrl / Option, or a function key).
+Pressing the command key twice sends the key itself to the program inside.
 
-「＋ タブ」「＋ スペース」「キー一覧」、web ペインの「範囲を選んで指示」「URL」「再読込」、shell に URL が出たときの「右に表示」は、
-クリックでも動く。
+The "+ tab", "+ space" and key-list buttons, the web pane's "select an area", "URL" and "reload" buttons, and "show on the right"
+when a URL appears in a shell also work with a click.
 
-| キー | 動作 |
+| Key | Action |
 |---|---|
-| `t` / `\|` / `-` | 新しいタブ / 右に分割 / 下に分割（agent・shell・web を選ぶ） |
-| `h j k l` / `H J K L` | ペイン移動 / 大きさ変更 |
-| `1-9` `n` `p` | タブ切替 |
-| `S` `(` `)` | 新しいスペース / 前後のスペース |
-| `x` `X` `z` | ペインを閉じる / スペースを閉じる / 最大化 |
-| `f` `[` `]` | agent の画像を全画面 / 前後 |
-| `o` | 右の web ペインにプレビューを開く。shell なら出力に出た `http://localhost:…`、agent ならその agent が作った HTML ファイルや起動したサーバー。agent が書き換えると自動で再読み込み |
-| `v` | web ペインで範囲を選ぶ（ドラッグ / クリック）。離すと agent の入力欄に画像が添付され、そこでメッセージを書いて送る |
-| `g` `r` | web ペインの URL 入力 / 再読み込み |
-| `,` | 設定（コマンドキー、新規タブの既定、agent のモデル・権限モード） |
-| `d` `q` | デタッチ / 終了 |
+| `t` / `\|` / `-` | New tab / split right / split down (choose agent, shell or web) |
+| `h j k l` / `H J K L` | Move between panes / resize |
+| `1-9` `n` `p` | Switch tabs |
+| `S` `(` `)` | New space / previous / next space |
+| `x` `X` `z` | Close pane / close space / maximize |
+| `f` `[` `]` | Show the agent's image full screen / previous / next |
+| `o` | Open a preview in a web pane on the right: in a shell, the `http://localhost:…` it printed; in an agent, the HTML file it made or the server it started. Reloads when the agent rewrites it |
+| `v` | Select an area in a web pane (drag / click). On release the image is attached to the agent's input, where you write and send the message |
+| `g` `r` | Web pane URL input / reload |
+| `,` | Settings (command key, default for new tabs, agent model and permission mode) |
+| `d` `q` | Detach / quit |
 
-agent ペインでは `Enter` 送信、`⇧Enter` 改行、`y a n e` で承認、`⇧Tab` 権限モード、`⌃C` 中断、`⌃V` かドロップで画像添付。
+In an agent pane: `Enter` sends, `⇧Enter` adds a line, `y a n e` answer approvals, `⇧Tab` cycles the permission mode, `⌃C` interrupts, `⌃V` or drop attaches images.
 
-## web ペインの表示
+## How the web pane is drawn
 
-Chrome の画面配信（CDP screencast）でフレームを受け取り、端末が対応していれば画素を POSIX 共有メモリに置いて
-名前だけを kitty 画像プロトコル（`t=s`）で渡す。接続時に端末へ問い合わせて、非対応なら通常の画像送信（1秒4回まで）を使う。
-`YAGURA_SHM=0` / `1` で判定を上書きできる。
+Frames come from Chrome's screen streaming (CDP screencast). If the terminal supports it, pixels are placed in POSIX shared memory
+and only the name is passed with the kitty image protocol (`t=s`). The terminal is asked on connect; without support, ordinary image
+transfer is used (at most 4 per second). `YAGURA_SHM=0` / `1` overrides the check.
 
-## 開発用のコマンド
+## Development commands
 
-動いている作業場に触れずに確かめるためのもの。別インスタンスは `/tmp/yagura-check/<名前>/` に状態を持ち、毎回まっさらから始まる。
+For checking changes without touching the workspace in use. Separate instances keep their state in `/tmp/yagura-check/<name>/` and start fresh every time.
 
-| コマンド | 場所 | 中身 |
+| Command | Where | What it does |
 |---|---|---|
-| `npm test` | `app/` | agent ペインの組み立て（`applyEvent`）の単体テスト |
-| `npm run check` | `app/` | ビルドして `scripts/scenarios/*.mjs` を別インスタンスで順に実行（ウィンドウは出さない）。スクリーンショットのパスを表示 |
-| `npm run check -- tabs spaces` | `app/` | 指定したシナリオだけ。`--show` でウィンドウを出す、`--keep` で終わっても閉じない、`--no-build` でビルドを省く |
-| `npm run sandbox` | `app/` | 手で触るための別インスタンスを開く。`-- subagents` のようにシナリオ名を付けると、その状態から始まる |
-| `npm run reload` | `app/` | 開発モード（`yagura-app --dev`）で動いている画面を再読み込みさせる |
-| `npm run probe -- "指示"` | `bridge/` | bridge で agent を 1 回動かし、アプリに届くイベントを短く表示。`--model` `--cwd` `--raw` が使える（実際に Claude を呼ぶ） |
+| `npm test` | `app/` | Unit tests for how agent panes are built from bridge events (`applyEvent`) |
+| `npm run check` | `app/` | Builds, then runs `scripts/scenarios/*.mjs` one by one in separate instances (no window shown). Prints screenshot paths |
+| `npm run check -- tabs spaces` | `app/` | Only the named scenarios. `--show` shows the window, `--keep` leaves it open afterwards, `--no-build` skips the build |
+| `npm run sandbox` | `app/` | Opens a separate instance to try things by hand. With a scenario name (`-- subagents`) it starts in that scenario's state |
+| `npm run reload` | `app/` | Reloads the UI of the app running in development mode (`yagura-app --dev`) |
+| `npm run probe -- "prompt"` | `bridge/` | Runs one agent turn through the bridge and prints the events the app would get, shortened. Takes `--model`, `--cwd`, `--raw` (calls Claude for real) |
 
-シナリオは `export default async (t) => {}` を書いたファイル。`t` には `page`（Playwright）、`send(ev)`（bridge のイベントを画面に流す）、
-`shot(名前)`、`saved()` / `config()`（保存された状態）、`assert` がある。最初の状態は `export const workspace`（`check.mjs` の `workspace()` で組める）と
-`export const config` で決める。全画面のようにウィンドウが要るものは `export const visible = true`。
+A scenario is a file with `export default async (t) => {}`. `t` has `page` (Playwright), `send(ev)` (feeds a bridge event to the window),
+`menu(action, arg)` (does what a menu shortcut does), `fullScreen(on)`, `shot(name)`, `saved()` / `config()` (the saved state) and `assert`.
+The starting state comes from `export const workspace` (build it with `workspace()` from `check.mjs`), `export const config` and `export const files`.
+Scenarios that need a visible window (full screen, for one) set `export const visible = true`; ones that call Claude for real set
+`export const live = true` and run only when named.
 
-## 謝辞
+## Acknowledgements
 
-共有メモリで画素を渡す方式と、接続時に転送方式を問い合わせる方法は
-[terminal-browser](https://github.com/zenbu-labs/terminal-browser)（MIT License, Copyright 2026 Zenbu Labs, Inc.）を参考にした。
+Passing pixels through shared memory, and asking the terminal on connect which transfer to use, follow
+[terminal-browser](https://github.com/zenbu-labs/terminal-browser) (MIT License, Copyright 2026 Zenbu Labs, Inc.).
