@@ -37,11 +37,17 @@ function onLink(e: MouseEvent) {
 const scroller = ref<HTMLElement>()
 let stick = true
 let lastTop = 0
+/** Far enough up to want a way back down; `unseen` once something new came in meanwhile. */
+const away = ref(false)
+const unseen = ref(false)
 function onScroll() {
   const el = scroller.value!
-  if (el.scrollHeight - el.scrollTop - el.clientHeight < 4) stick = true
+  const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+  if (gap < 4) stick = true
   else if (el.scrollTop < lastTop) stick = false
   lastTop = el.scrollTop
+  away.value = gap > 120
+  if (!away.value) unseen.value = false
 }
 function onWheel(e: WheelEvent) {
   if (e.deltaY < 0) stick = false
@@ -50,8 +56,15 @@ watch(
   () => [agent.value?.entries.length, agent.value?.streaming, agent.value?.pending.length, agent.value?.phase],
   () => {
     if (stick) nextTick(() => scroller.value && (scroller.value.scrollTop = scroller.value.scrollHeight))
+    else unseen.value = true
   },
 )
+function toLatest() {
+  const el = scroller.value!
+  stick = true
+  unseen.value = false
+  el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+}
 
 // ── subagents ───────────────────────────────────────────────
 
@@ -440,6 +453,10 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
       </footer>
     </section>
 
+    <button v-if="away" class="latest" :class="{ unseen }" title="Jump to the latest" @click="toLatest">
+      <Icon name="down" :size="12" /><span v-if="unseen">New</span>
+    </button>
+
     <div class="composer" :class="{ focus: focused }">
       <div v-if="completions.length" class="menu">
         <button v-for="(c, i) in completions" :key="c.name" class="item" :class="{ on: i === slashSel }" @mouseenter="slashSel = i" @click="useCompletion(true)">
@@ -538,6 +555,49 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
 .scroll > * {
   max-width: 920px;
   flex: none;
+}
+
+/* Back to the bottom: floats over the conversation's lower right corner while it is scrolled up. */
+.agent {
+  anchor-scope: --log;
+}
+.scroll {
+  anchor-name: --log;
+}
+.latest {
+  position: absolute;
+  position-anchor: --log;
+  bottom: calc(anchor(bottom) + 10px);
+  right: calc(anchor(right) + 18px);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 7px;
+  justify-content: center;
+  border-radius: 13px;
+  border: 1px solid var(--line-strong);
+  background: var(--lift);
+  color: var(--dim);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+  cursor: pointer;
+  transition: opacity 0.14s, translate 0.14s;
+  @starting-style {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+.latest:hover {
+  border-color: var(--accent-deep);
+  color: var(--bright);
+}
+.latest.unseen {
+  border-color: var(--accent);
+  color: var(--accent);
+  padding: 0 10px 0 8px;
 }
 
 /* nothing said yet */

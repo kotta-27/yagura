@@ -4,7 +4,7 @@ import { workspace as ws } from '../check.mjs'
 
 export const workspace = (cwd) => ws([{ name: 'demo', tabs: [['agent', 'web']] }], { folded: true }, cwd)
 
-export default async ({ page, assert, send, wait }) => {
+export default async ({ page, assert, send, wait, shot }) => {
   await send({ ev: 'user', text: 'Explain the layout', notes: [], reviews: [], images: [] })
   for (let i = 0; i < 40; i++) await send({ ev: 'text', text: `Paragraph ${i}: ` + 'words '.repeat(40), sub: null })
   await wait(300)
@@ -34,9 +34,17 @@ export default async ({ page, assert, send, wait }) => {
   console.log('    after scrolling up while it writes:', after)
   assert.ok(after.gap > 100, `stays scrolled up (gap ${after.gap}px)`)
 
+  // Scrolled up, a button leads back down, saying new text came in meanwhile.
+  const latest = page.locator('.latest')
+  assert.equal(await latest.count(), 1, 'the way down shows while scrolled up')
+  assert.equal((await latest.textContent()).trim(), 'New', 'and says something new came')
+  await shot('latest')
+  await latest.click()
+  await wait(700)
+  assert.ok((await pos()).gap < 5, 'the button takes it to the bottom')
+  assert.equal(await latest.count(), 0, 'and goes away there')
+
   // Back at the bottom, it follows again.
-  await scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight))
-  await wait(100)
   await send({ ev: 'delta', text: 'and more '.repeat(60) })
   await wait(200)
   assert.ok((await pos()).gap < 5, 'follows again at the bottom')
