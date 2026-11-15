@@ -791,4 +791,5 @@ rl.on("close", () => {
 });
 emit({ ev: "ready" });
 refreshUsage();
-setInterval(refreshUsage, 3 * 60_000);
+// Every minute: /usage runs locally (no model call), and the limits move in steps the server takes on its own.
+setInterval(refreshUsage, 60_000);

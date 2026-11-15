@@ -86,7 +86,7 @@ type BridgeEvent = { ev: string; id?: string | null; [k: string]: unknown }
 
 /** Every event of each agent, replayed to a window that opens later. Streamed deltas are not kept. */
 const agentLogs = new Map<string, BridgeEvent[]>()
-const shared: { usage: unknown[]; models: unknown[]; commands: unknown[] } = { usage: [], models: [], commands: [] }
+const shared: { usage: unknown[]; usageAt: number | null; models: unknown[]; commands: unknown[] } = { usage: [], usageAt: null, models: [], commands: [] }
 let bridge: ChildProcessWithoutNullStreams | null = null
 let bridgeError: string | null = null
 
@@ -187,7 +187,10 @@ function startBridge() {
     } catch {
       return
     }
-    if (ev.ev === 'usage') shared.usage = ev.items as unknown[]
+    if (ev.ev === 'usage') {
+      shared.usage = ev.items as unknown[]
+      shared.usageAt = Date.now()
+    }
     // Lists with an empty id come from the bridge's own session and serve every agent.
     if (ev.ev === 'models' && !ev.id) shared.models = ev.list as unknown[]
     if (ev.ev === 'commands' && !ev.id) shared.commands = ev.list as unknown[]

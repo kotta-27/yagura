@@ -136,6 +136,8 @@ export const state = reactive({
   panes: {} as Record<string, Pane>,
   agents: {} as Record<string, Agent>,
   usage: [] as UsageItem[],
+  /** When the usage figures were last read (ms). */
+  usageAt: null as number | null,
   rateLimit: null as RateLimit | null,
   models: [] as ModelInfo[],
   commands: [] as SlashCommand[],
@@ -813,7 +815,11 @@ export function attachReview(diffPaneId: string, comments: ReviewComment[]) {
 // ── start-up ────────────────────────────────────────────────
 
 function onBridge(ev: any) {
-  if (ev.ev === 'usage') return void (state.usage = ev.items)
+  if (ev.ev === 'usage') {
+    state.usage = ev.items
+    state.usageAt = Date.now()
+    return
+  }
   if (ev.ev === 'error' && !ev.id) return flash(ev.message, true)
   if (ev.ev === 'rate_limit') {
     const before = state.rateLimit?.status
@@ -897,6 +903,7 @@ export async function init() {
   if (state.config.show_cost) state.showCost = true
   applyTheme()
   state.usage = s.shared.usage ?? []
+  state.usageAt = s.shared.usageAt ?? (state.usage.length ? Date.now() : null)
   state.models = s.shared.models ?? []
   state.commands = s.shared.commands ?? []
 

@@ -143,7 +143,13 @@ const sessionTip = computed(() => {
   const u = session.value
   if (!u) return ''
   const left = timeLeft(u)
-  return `5-hour limit ${Math.round(u.pct)}%${left ? `\nResets in ${left} (${resetAt(u)})` : ''}`
+  return `5-hour limit ${Math.round(u.pct)}%${left ? `\nResets in ${left} (${resetAt(u)})` : ''}${updated.value ? `\n${updated.value}` : ''}`
+})
+/** How old the figures are: they are read once a minute, and the server moves them in steps. */
+const updated = computed(() => {
+  if (!state.usageAt) return ''
+  const secs = Math.max(0, Math.round((state.now - state.usageAt) / 1000))
+  return secs < 10 ? 'Updated just now' : `Updated ${fmtElapsed(secs)} ago`
 })
 
 /** What a space shows on the rail: its first letter, and the most pressing state of its agents. */
@@ -204,7 +210,7 @@ const vSelectAll = {
         <span v-if="timeLeft(session, true)" class="ring-left">{{ timeLeft(session, true) }}</span>
       </div>
       <div v-if="weekly.length" class="gauges">
-        <div v-for="u in weekly" :key="u.label" class="gauge" :class="level(u.pct)" :title="`${usageName(u)} ${Math.round(u.pct)}%${resetAt(u) ? ' (resets ' + resetAt(u) + ')' : ''}`">
+        <div v-for="u in weekly" :key="u.label" class="gauge" :class="level(u.pct)" :title="`${usageName(u)} ${Math.round(u.pct)}%${resetAt(u) ? ' (resets ' + resetAt(u) + ')' : ''}${updated ? '\n' + updated : ''}`">
           <div :style="{ width: Math.min(100, u.pct) + '%' }" />
         </div>
       </div>

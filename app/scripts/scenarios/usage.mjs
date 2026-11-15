@@ -25,6 +25,7 @@ export default async ({ page, assert, shot, send, menu, wait }) => {
   assert.match(await card.innerText(), /5-hour limit\s*45\s*%/)
   assert.match(await card.innerText(), /1h 1[12]m left/, '残り時間')
   assert.equal(await page.locator('.usage .meter').count(), 2, '週の枠は小さく 2 行')
+  assert.match(await card.getAttribute('title'), /Updated just now/, '最後に読んだ時刻')
   await shot('open', { x: 0, y: 620, width: 320, height: 330 })
 
   await usage(91)
