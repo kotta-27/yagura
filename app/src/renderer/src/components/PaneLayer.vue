@@ -29,6 +29,8 @@ function startDrag(e: MouseEvent, d: { node: Layout & { dir: Dir }; area: Rect }
   const bounds = el.getBoundingClientRect()
   dragging.value = d.node.dir
   const move = (ev: MouseEvent) => {
+    // Let go outside the window, the mouseup never came: the shield must not stay and eat every scroll and click.
+    if (ev.buttons === 0) return up()
     const at = d.node.dir === 'row' ? (ev.clientX - bounds.left) / bounds.width : (ev.clientY - bounds.top) / bounds.height
     const [start, size] = d.node.dir === 'row' ? [d.area.x, d.area.w] : [d.area.y, d.area.h]
     d.node.ratio = Math.min(0.88, Math.max(0.12, (at - start) / size))
@@ -40,6 +42,7 @@ function startDrag(e: MouseEvent, d: { node: Layout & { dir: Dir }; area: Rect }
   }
   window.addEventListener('mousemove', move)
   window.addEventListener('mouseup', up)
+  window.addEventListener('blur', up, { once: true })
   e.preventDefault()
 }
 
@@ -91,6 +94,8 @@ function startMove(e: MouseEvent, t: Tab, id: string) {
   const x0 = e.clientX
   const y0 = e.clientY
   const move = (ev: MouseEvent) => {
+    // Let go outside the window: no mouseup came, so end here rather than leave the layer up.
+    if (ev.buttons === 0) return end(new Event('cancel'))
     // A press that stays put is a click (it focuses the pane); a move of a few pixels starts the drag.
     if (!moving.value && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return
     moving.value = { id, tab: t, area, x: ev.clientX, y: ev.clientY, drop: dropAt(t, id, area, ev.clientX, ev.clientY) }
@@ -112,6 +117,7 @@ function startMove(e: MouseEvent, t: Tab, id: string) {
   window.addEventListener('mousemove', move)
   window.addEventListener('mouseup', end)
   window.addEventListener('keydown', cancel, true)
+  window.addEventListener('blur', end, { once: true })
 }
 
 const DROP_NAMES = { left: 'Place left', right: 'Place right', up: 'Place above', down: 'Place below', swap: 'Swap' }

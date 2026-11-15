@@ -1,15 +1,30 @@
 // Screenshots of the app for the landing page (site/shots/). The conversation is made up;
 // nothing is sent to Claude. Run by name: npm run check -- site-shots
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { workspace as ws } from '../check.mjs'
 
 export const manual = true
+// The site is black, white and one acid green: the app's Mono theme sits in it best.
+export const config = { theme: 'mono' }
 
 
 const OUT = new URL('../../../site/shots/', import.meta.url).pathname
 
+// The storefront is served on localhost:4173 while the pictures are taken, so the address bar reads like a dev server.
+// If something else already listens there, the run stops rather than photograph someone else's page.
+let server = null
+let serverError = null
+const PORT = 4173
+
 export const workspace = (cwd) => {
+  server = createServer((_req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.end(readFileSync(join(cwd, 'storefront', 'index.html')))
+  })
+  server.on('error', (e) => (serverError = e))
+  server.listen(PORT)
   const w = ws(
     [
       { name: 'yagura', branch: 'main', tabs: [['agent', 'diff'], ['agent']], tabNames: ['native select'] },
@@ -21,7 +36,7 @@ export const workspace = (cwd) => {
   )
   for (const p of Object.values(w.panes)) {
     if (p.type === 'diff') Object.assign(p, { scope: 'agent', split: true, comments: [] })
-    if (p.type === 'web') Object.assign(p, { url: `file://${cwd}/storefront/index.html`, viewport: { width: 390, height: 844, mobile: true } })
+    if (p.type === 'web') Object.assign(p, { url: `http://localhost:${PORT}/`, viewport: { width: 390, height: 844, mobile: true } })
   }
   return w
 }
@@ -78,6 +93,8 @@ export const files = {
 }
 
 export default async ({ page, send, wait, main, cwd, dir, menu }) => {
+  await wait(200)
+  if (serverError || !server?.listening) throw new Error(`localhost:${PORT} is taken: ${serverError?.message ?? 'not listening'}`)
   mkdirSync(OUT, { recursive: true })
   /** The window's own pixels (or a part, in CSS px), saved for the site. */
   const grab = async (name, rect) => {
@@ -207,6 +224,7 @@ export default async ({ page, send, wait, main, cwd, dir, menu }) => {
   await page.mouse.down()
   await page.mouse.move(layer.x + 382 * k, layer.y + 838 * k, { steps: 8 })
   await wait(250)
+  await tidy()
   await grab('pick')
   await page.mouse.up()
   await wait(1800)
@@ -230,4 +248,5 @@ export default async ({ page, send, wait, main, cwd, dir, menu }) => {
   await menu('sidebar')
   await wait(600)
   await grab('rail', { x: 0, y: 0, width: 80, height: 940 })
+  server?.close()
 }

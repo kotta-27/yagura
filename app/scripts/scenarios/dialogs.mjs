@@ -19,9 +19,14 @@ export default async ({ page, assert, shot }) => {
   assert.equal(await open(), 0, 'Esc で閉じる')
 
   await openSettings()
+  const card = await page.locator('dialog label.theme').nth(1).boundingBox()
   await page.mouse.click(8, 400)
   await page.waitForTimeout(250)
   assert.equal(await open(), 0, '外側をクリックすると閉じる')
+  // Closed, it is gone: nothing of it takes clicks where it was (a theme card once did).
+  assert.equal(await page.locator('dialog').evaluate((d) => getComputedStyle(d).display), 'none')
+  const hit = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('dialog'), [card.x + card.width / 2, card.y + card.height / 2])
+  assert.equal(hit, false, '閉じたダイアログの場所を押しても中身に当たらない')
 
   // A question: Enter answers yes (once), n answers no.
   const row = (t) => page.locator('nav .space', { has: page.locator('.name', { hasText: new RegExp(`^${t}$`) }) })

@@ -4,9 +4,9 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import Icon from './Icon.vue'
 import Toggle from './Toggle.vue'
 import Switcher from './Switcher.vue'
+import ThemePicker from './ThemePicker.vue'
 import { PERMISSION_MODES } from '../agent'
-import { applyTheme, createSpace, place, saveConfig, space, state, tilde, untilde } from '../store'
-import { THEMES, themeById } from '../../../shared/themes'
+import { createSpace, place, saveConfig, space, state, tilde, untilde } from '../store'
 import { playDone } from '../sound'
 import type { PaneType } from '../store'
 
@@ -14,12 +14,6 @@ const api = window.yagura
 /** The one <dialog>: opened as modal while there is an overlay, so the browser keeps focus in it and closes it on Esc or a click outside. */
 const dialog = ref<HTMLDialogElement>()
 const close = () => (state.overlay = null)
-
-function pickTheme(e: Event) {
-  state.config.theme = (e.target as HTMLSelectElement).value
-  applyTheme()
-  saveConfig()
-}
 /** What the dialog shows: the overlay, kept through its closing so the box does not empty while it fades. */
 const shown = ref(state.overlay)
 
@@ -177,7 +171,7 @@ const models = computed(() => (state.models.length ? state.models : [{ value: 'd
   <!-- Always here; opened with showModal() while there is an overlay. -->
   <dialog
     ref="dialog"
-    :class="shown?.type === 'image' ? 'lightbox' : ['dialog', shown?.type]"
+    :class="shown?.type === 'image' ? 'lightbox' : ['dialog', `is-${shown?.type}`]"
     closedby="any"
     tabindex="-1"
     :aria-label="label"
@@ -250,18 +244,10 @@ const models = computed(() => (state.models.length ? state.models : [{ value: 'd
                 <option v-for="m in PERMISSION_MODES" :key="m" :value="m">{{ m }}</option>
               </select>
             </label>
-            <label>
-              Theme
-              <select :value="themeById(state.config.theme).id" class="field theme" @change="pickTheme">
-                <option v-for="t in THEMES" :key="t.id" :value="t.id">
-                  <span class="swatch" aria-hidden="true"><i :style="{ background: t.colors.ground }" /><i :style="{ background: t.colors.accent }" /><i :style="{ background: t.colors.warn }" /></span>
-                  {{ t.name }}
-                </option>
-              </select>
-            </label>
             <label class="check"><Toggle v-model="state.showCost" /> Show cost at API rates</label>
             <label class="check"><Toggle :model-value="state.config.notify !== false" @change="(on) => ((state.config.notify = on), saveConfig())" /> Notify when an agent is done or waiting for approval while you're in another app</label>
             <label class="check"><Toggle :model-value="state.config.sound !== false" @change="(on) => ((state.config.sound = on), saveConfig(), on && playDone(true))" /> Play a sound when an agent finishes</label>
+            <ThemePicker />
           </div>
           <p class="foot">Changes are saved right away and apply to newly opened agents</p>
           <div class="actions"><button class="btn primary" @click="close">Close</button></div>
@@ -303,8 +289,13 @@ dialog {
     display 0.14s allow-discrete,
     overlay 0.14s allow-discrete;
 }
+/* Closed means gone, whatever the box's own display: an invisible dialog must not keep taking
+   clicks (a theme card behind the closed settings once changed the theme). While it fades,
+   it takes none either. */
 dialog:not([open]) {
+  display: none;
   opacity: 0;
+  pointer-events: none;
 }
 dialog::backdrop {
   background: rgba(6, 7, 9, 0.5);
@@ -339,10 +330,13 @@ dialog:not([open])::backdrop {
   outline: none;
   animation: rise 0.16s ease-out;
 }
-.dialog.help {
+.dialog.is-help {
   width: 560px;
 }
-.dialog.switcher {
+.dialog.is-settings {
+  width: 720px;
+}
+.dialog.is-switcher {
   width: 620px;
   margin: 12vh auto auto;
   padding: 12px 14px 10px;
@@ -410,18 +404,6 @@ label {
 .with-button .btn {
   height: 28px;
   width: 30px;
-}
-/* a theme's ground, accent and warning, side by side */
-.swatch {
-  display: inline-flex;
-}
-.swatch i {
-  width: 10px;
-  height: 14px;
-  border: 1px solid var(--line-strong);
-}
-.swatch i + i {
-  border-left: 0;
 }
 .check {
   flex-direction: row;

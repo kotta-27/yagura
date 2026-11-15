@@ -146,7 +146,8 @@ in the pane you're looking at stay silent. It can be turned off in Settings (tur
 
 ### Themes
 
-Settings → Theme switches the colours at once: Night (default), Indigo, Ember, Sakura and Paper (light).
+Settings → Theme shows each theme as a small picture of the window and switches the colours at once (the arrow keys walk them):
+Night (default), Mono, Phosphor, Indigo, Cobalt, Dusk, Tide, Slate, Moss, Ember, Sakura, and the light Paper, Sand, Snow and Mint.
 The terminal follows. Themes live in `app/src/shared/themes.ts`; to add one, append an entry with every colour of the palette.
 
 ### The agent input

@@ -31,11 +31,20 @@ function onLink(e: MouseEvent) {
   else api.openUrl(href)
 }
 
+// The view follows new text while it is at the bottom. Any move up by the user stops that at
+// once — judged by distance alone, a slow trackpad scroll stayed "near the bottom" and was
+// pulled back down by the next piece of text — and reaching the bottom again resumes it.
 const scroller = ref<HTMLElement>()
 let stick = true
+let lastTop = 0
 function onScroll() {
   const el = scroller.value!
-  stick = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 4) stick = true
+  else if (el.scrollTop < lastTop) stick = false
+  lastTop = el.scrollTop
+}
+function onWheel(e: WheelEvent) {
+  if (e.deltaY < 0) stick = false
 }
 watch(
   () => [agent.value?.entries.length, agent.value?.streaming, agent.value?.pending.length, agent.value?.phase],
@@ -331,7 +340,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
 
 <template>
   <div v-if="agent" class="agent" :class="{ dropping }" @dragover.prevent="dropping = true" @dragleave="dropping = false" @drop.prevent="onDrop">
-    <div ref="scroller" class="scroll" @scroll="onScroll" @click="onLink">
+    <div ref="scroller" class="scroll" @scroll="onScroll" @wheel.passive="onWheel" @click="onLink">
       <div v-if="!agent.entries.length" class="hello">
         <div class="lantern" :class="agent.phase" />
         <p v-if="agent.phase === 'starting'" class="state shimmer">Starting Claude Code…</p>

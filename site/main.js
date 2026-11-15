@@ -145,6 +145,102 @@ new IntersectionObserver(
   { threshold: 0.2 },
 ).observe(log)
 
+// ── the tour: the window follows the steps, its light on the part each one is about ──
+const steps = [...document.querySelectorAll('.step')]
+const screen = document.querySelector('.screen')
+const zoom = document.getElementById('zoom')
+const dim = document.getElementById('tour-dim')
+const spotsEl = document.getElementById('tour-spots')
+const counter = document.getElementById('tour-n')
+const stamp = document.getElementById('tour-stamp')
+const dotsEl = document.getElementById('tour-dots')
+const regions = (s) => s.split(';').map((r) => r.split(',').map(Number))
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
+
+/** Shows one picture, zoomed so the regions (x, y, w, h in % of it) fill the window, the rest in shadow. */
+function frame(shot, rs, max = 2.2) {
+  for (const img of zoom.querySelectorAll('img')) img.classList.toggle('on', img.dataset.shot === shot)
+  const x0 = Math.min(...rs.map((r) => r[0]))
+  const y0 = Math.min(...rs.map((r) => r[1]))
+  const x1 = Math.max(...rs.map((r) => r[0] + r[2]))
+  const y1 = Math.max(...rs.map((r) => r[1] + r[3]))
+  // A small window (a phone) gets closer in; the picture is unreadable otherwise.
+  const narrow = innerWidth < 980
+  const fit = narrow ? 94 : 78
+  const s = clamp(Math.min(fit / (x1 - x0), fit / (y1 - y0)), 1, narrow ? max * 1.6 : max)
+  const tx = clamp(50 - (s * (x0 + x1)) / 2, 100 - 100 * s, 0)
+  const ty = clamp(50 - (s * (y0 + y1)) / 2, 100 - 100 * s, 0)
+  zoom.style.transform = `translate(${tx}%, ${ty}%) scale(${s})`
+  const pad = 0.5
+  dim.setAttribute('d', 'M0 0H100V100H0Z' + rs.map(([x, y, w, h]) => `M${x - pad} ${y - pad}v${h + 2 * pad}h${w + 2 * pad}v${-h - 2 * pad}Z`).join(''))
+  while (spotsEl.children.length < rs.length) spotsEl.append(Object.assign(document.createElement('div'), { className: 'spot' }))
+  ;[...spotsEl.children].forEach((el, i) => {
+    const r = rs[i]
+    el.hidden = !r
+    if (r) Object.assign(el.style, { left: `${r[0] - pad}%`, top: `${r[1] - pad}%`, width: `${r[2] + 2 * pad}%`, height: `${r[3] + 2 * pad}%` })
+  })
+}
+
+let current = -1
+let flip = null
+function activate(i) {
+  if (i === current) return
+  current = i
+  const st = steps[i]
+  steps.forEach((el, j) => el.classList.toggle('on', j === i))
+  ;[...dotsEl.children].forEach((el, j) => el.classList.toggle('on', j === i))
+  counter.textContent = `${String(i + 1).padStart(2, '0')}/${String(steps.length).padStart(2, '0')} ${st.dataset.tag}`
+  screen.classList.toggle('amber', st.classList.contains('amber'))
+  screen.classList.remove('allowed')
+  stamp.classList.remove('show')
+  for (const k of st.querySelectorAll('[data-allow]')) (k.classList.remove('done'), (k.textContent = 'y'))
+  clearInterval(flip)
+  const max = Number(st.dataset.max) || undefined
+  frame(st.dataset.shot, regions(st.dataset.r), max)
+  // A step with two moments (drag, then the result) plays them in turn.
+  if (st.dataset.alt) {
+    const phases = st.querySelectorAll('[data-phase]')
+    let at = 0
+    const show = () => {
+      phases.forEach((p, j) => p.classList.toggle('on', j === at))
+      if (at) frame(st.dataset.alt, regions(st.dataset.altR))
+      else frame(st.dataset.shot, regions(st.dataset.r), max)
+    }
+    show()
+    if (!reduced) flip = setInterval(() => ((at = 1 - at), show()), 2600)
+  }
+}
+
+steps.forEach((st, i) => {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.textContent = st.dataset.tag
+  b.setAttribute('aria-label', `Step ${i + 1}: ${st.querySelector('h3').textContent}`)
+  b.addEventListener('click', () => st.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' }))
+  dotsEl.append(b)
+})
+activate(0)
+const watch = new IntersectionObserver(
+  (entries) => {
+    for (const e of entries) if (e.isIntersecting) activate(steps.indexOf(e.target))
+  },
+  { rootMargin: '-50% 0px -50% 0px' },
+)
+for (const st of steps) watch.observe(st)
+
+// The approval step can be answered from here: y, or a click on the key.
+function allow() {
+  if (!steps[current]?.querySelector('[data-allow]') || screen.classList.contains('allowed')) return
+  screen.classList.add('allowed')
+  for (const k of steps[current].querySelectorAll('[data-allow]')) (k.classList.add('done'), (k.textContent = '✓'))
+  stamp.textContent = '✓ allowed — npm run check -- settings is running'
+  stamp.classList.add('show')
+}
+for (const k of document.querySelectorAll('[data-allow]')) k.addEventListener('click', allow)
+addEventListener('keydown', (e) => {
+  if (e.key === 'y' && !e.metaKey && !e.ctrlKey && !e.altKey) allow()
+})
+
 // ── copy the install script ───────────────────────────
 for (const b of document.querySelectorAll('[data-copy]')) {
   b.addEventListener('click', async () => {
@@ -155,8 +251,8 @@ for (const b of document.querySelectorAll('[data-copy]')) {
   })
 }
 
-// ── keys, as the header says: m l d i ─────────────────
-const JUMP = { m: '#man', l: '#log', d: '#doors', i: '#install' }
+// ── keys, as the header says: t m l d i ───────────────
+const JUMP = { t: '#tour', m: '#man', l: '#log', d: '#doors', i: '#install' }
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, textarea')) return
   const to = JUMP[e.key]

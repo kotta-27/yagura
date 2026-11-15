@@ -4,22 +4,25 @@ export default async ({ page, assert, shot, config }) => {
   await page.locator('.sidebar .full footer button', { hasText: 'Settings' }).click()
   const selects = page.locator('dialog select')
   const isOpen = (i) => selects.nth(i).evaluate((el) => el.matches(':open'))
-  assert.equal(await selects.count(), 4)
+  assert.equal(await selects.count(), 3)
   assert.equal(await selects.first().evaluate((el) => getComputedStyle(el).appearance), 'base-select')
 
-  // A theme repaints the page at once and is kept.
+  // A theme repaints the page at once and is kept; the arrow keys walk the pictures.
   const ink = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  const theme = (name) => page.locator('dialog .themes label', { hasText: name })
   assert.equal(await ink(), 'rgb(0, 0, 0)', '既定は Night')
-  await selects.nth(3).click()
-  await page.waitForTimeout(300)
-  await shot('themes')
-  await page.locator('dialog select').nth(3).locator('option', { hasText: 'Paper' }).click()
+  assert.ok(await page.locator('dialog .themes input[value=night]').isChecked())
+  await theme('Paper').click()
   assert.equal(config().theme, 'paper')
   assert.notEqual(await ink(), 'rgb(0, 0, 0)', 'すぐ塗り替わる')
+  await page.waitForTimeout(200)
   await shot('paper')
-  await selects.nth(3).click()
-  await page.locator('dialog select').nth(3).locator('option', { hasText: 'Night' }).click()
+  await page.keyboard.press('ArrowRight')
+  assert.equal(config().theme, 'sand', '矢印キーで隣へ')
+  await theme('Night').click()
   assert.equal(config().theme, 'night')
+  await page.waitForTimeout(200)
+  await shot('themes')
 
   // A click opens the list; the arrows and Enter pick from it.
   await selects.nth(1).click()
