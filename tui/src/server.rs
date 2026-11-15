@@ -64,7 +64,7 @@ impl Pane {
     /// Images this pane has given the terminal, and whether they are out of view (scrolled away).
     fn gfx(&self) -> Option<(&Gfx, bool)> {
         match self {
-            Pane::Term(t) => Some((&t.gfx, t.scroll > 0)),
+            Pane::Term(t) => Some((&t.gfx, t.scroll > 0 || t.copy.is_some())),
             Pane::Web(w) => Some((&w.gfx, false)),
             Pane::Agent(_) | Pane::Diff(_) => None,
         }
@@ -197,6 +197,8 @@ pub enum Hit {
     Help,
     /// Show the dev server a shell printed beside it.
     OpenWeb,
+    /// Fold the sidebar to a rail, or open it again.
+    FoldSidebar,
     /// A row of the new-tab chooser.
     Choose(NewKind),
 }
@@ -240,6 +242,13 @@ pub struct Server {
     pub client_focused: bool,
     /// The client's terminal reads kitty images from shared memory.
     pub direct_images: bool,
+    /// The client runs over ssh (its clipboard is not this machine's).
+    client_remote: bool,
+    /// The sidebar folded to a rail (true) or open (false) by the user; None follows the
+    /// window's width. Kept while the server runs, like the app keeps it with its layout.
+    pub sidebar: Option<bool>,
+    /// The shell pane a left-button drag started in: it gets the drag wherever the mouse goes.
+    drag: Option<PaneId>,
     /// Graphics bytes for the client from panes that are gone, or to resend after attach.
     gfx_out: Vec<u8>,
     /// Last lists a session reported, used to seed new agent panes.
@@ -294,6 +303,9 @@ pub fn run() -> anyhow::Result<()> {
         shown: HashMap::new(),
         client_focused: true,
         direct_images: false,
+        client_remote: false,
+        sidebar: None,
+        drag: None,
         gfx_out: Vec::new(),
         commands: Vec::new(),
         models: Vec::new(),
@@ -520,6 +532,11 @@ impl Server {
         if let Ev::Pty(id, bytes) = &ev {
             let Some(Pane::Term(t)) = self.panes.get_mut(id) else { return false };
             let visible = t.feed(bytes);
+            let clips = std::mem::take(&mut t.clips);
+            for (targets, data) in clips {
+                self.pass_clipboard(&targets, &data);
+            }
+            let Some(Pane::Term(t)) = self.panes.get_mut(id) else { return false };
             if std::mem::take(&mut t.url_fresh)
                 && let Some(url) = t.local_url.clone()
             {
@@ -568,9 +585,10 @@ impl Server {
     fn on_client(&mut self, id: u64, msg: ClientMsg) {
         match msg {
             ClientMsg::Kill => self.quit = true,
-            ClientMsg::Hello { cols, rows, protocol, font, shm, cwd } => {
+            ClientMsg::Hello { cols, rows, protocol, font, shm, cwd, remote } => {
                 let Some(stream) = self.pending_clients.remove(&id) else { return };
                 self.attach(id, stream, cols, rows, &protocol, font, cwd);
+                self.client_remote = remote;
                 self.direct_images = shm && self.picker.protocol_type() == ProtocolType::Kitty;
             }
             ClientMsg::Event { ev } if self.client.as_ref().is_some_and(|c| c.id == id) => self.on_event(ev),
@@ -764,6 +782,51 @@ impl Server {
             }
         }
         self.bell();
+    }
+
+    /// Puts text on the clipboard: through the client's terminal (OSC 52), and with pbcopy when
+    /// the client is on this Mac. A terminal never says whether it took an OSC 52 write
+    /// (Terminal.app ignores it; tmux and iTerm2 may be set to), so locally pbcopy makes sure.
+    fn copy_text(&mut self, text: &str) {
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(text);
+        let sent = data.len() <= crate::term::OSC52_MAX && self.write_client(crate::term::osc52(b"c", data.as_bytes()).as_bytes());
+        let local = self.copy_locally(text.as_bytes());
+        let n = text.chars().count();
+        if sent || local {
+            self.flash(format!("Copied {n} {}", if n == 1 { "character" } else { "characters" }), false);
+        } else {
+            self.flash("Too large to copy through the terminal", true);
+        }
+    }
+
+    /// Passes a program's clipboard write (OSC 52, base64 as it came) to the client's terminal,
+    /// and to pbcopy when the client is on this Mac.
+    fn pass_clipboard(&mut self, targets: &str, data: &str) {
+        self.write_client(crate::term::osc52(targets.as_bytes(), data.as_bytes()).as_bytes());
+        use base64::Engine;
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) {
+            self.copy_locally(&bytes);
+        }
+    }
+
+    /// pbcopy, when the attached client is on this machine and it is a Mac.
+    fn copy_locally(&self, bytes: &[u8]) -> bool {
+        cfg!(target_os = "macos") && self.client.is_some() && !self.client_remote && copy_to_clipboard(bytes)
+    }
+
+    /// Bytes for the client's terminal outside a frame; false when no client is attached.
+    fn write_client(&mut self, bytes: &[u8]) -> bool {
+        self.client.as_mut().is_some_and(|c| c.term.backend_mut().write_raw(bytes).is_ok())
+    }
+
+    fn screen_width(&self) -> u16 {
+        use ratatui::backend::Backend;
+        self.client.as_ref().and_then(|c| c.term.backend().size().ok()).map_or(0, |s| s.width)
+    }
+
+    pub fn toggle_sidebar(&mut self) {
+        self.sidebar = Some(!ui::sidebar_folded(self.sidebar, self.screen_width()));
     }
 
     /// Rings the attached terminal's bell.
@@ -1269,7 +1332,7 @@ impl Server {
                     }
                     KeyCode::Char('c') => {
                         if let Some(p) = a.selected_image_path().map(|p| p.to_path_buf()) {
-                            copy_to_clipboard(&p.to_string_lossy());
+                            self.copy_text(&p.to_string_lossy());
                             self.flash(format!("Copied: {}", tilde(&p)), false);
                         }
                     }
@@ -1322,7 +1385,9 @@ impl Server {
         let Some(id) = self.focused() else { return };
         let notice = match self.panes.get_mut(&id) {
             Some(Pane::Term(t)) => {
-                t.on_key(k);
+                if let Some(text) = t.on_key(k) {
+                    self.copy_text(&text);
+                }
                 None
             }
             Some(Pane::Agent(a)) => a.on_key(k, &mut self.bridge),
@@ -1425,12 +1490,14 @@ impl Server {
             KeyCode::Char(c @ ('[' | ']')) => {
                 let Some(id) = self.focused() else { return };
                 match self.panes.get_mut(&id) {
+                    Some(Pane::Term(t)) if c == '[' => t.enter_copy(),
                     Some(Pane::Agent(a)) => a.image_step(if c == '[' { -1 } else { 1 }),
                     Some(Pane::Web(w)) => w.action(if c == '[' { "back" } else { "forward" }, &mut self.bridge),
                     _ => {}
                 }
             }
             KeyCode::Char('o') => self.open_web_here(),
+            KeyCode::Char('b') => self.toggle_sidebar(),
             KeyCode::Char('v') => match self.focused().and_then(|id| self.panes.get_mut(&id)) {
                 Some(Pane::Web(w)) => w.start_select(),
                 _ => self.flash(format!("Area selection works in a web pane ({} o opens one)", crate::style::pfx()), true),
@@ -1521,6 +1588,7 @@ impl Server {
                 Some(Hit::NewSpace) => return self.open_space_form(),
                 Some(Hit::Help) => return self.overlay = Overlay::Help,
                 Some(Hit::OpenWeb) => return self.open_web_here(),
+                Some(Hit::FoldSidebar) => return self.toggle_sidebar(),
                 Some(Hit::Pane(id)) => {
                     if let Some(tab) = self.tab_mut() {
                         tab.focus = id;
@@ -1529,6 +1597,22 @@ impl Server {
                 Some(Hit::Choose(_)) | None => {}
             }
         }
+        // A drag that started in a shell stays with it, even where the mouse leaves the pane.
+        if let Some(id) = self.drag
+            && matches!(m.kind, MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left))
+        {
+            if matches!(m.kind, MouseEventKind::Up(_)) {
+                self.drag = None;
+            }
+            let rect = self.pane_rects.iter().find(|(p, _)| *p == id).map(|(_, r)| *r);
+            if let (Some(rect), Some(Pane::Term(t))) = (rect, self.panes.get_mut(&id)) {
+                let (col, row) = (m.column as i32 - rect.x as i32, m.row as i32 - rect.y as i32);
+                if let Some(text) = t.on_mouse(m, col, row) {
+                    self.copy_text(&text);
+                }
+            }
+            return;
+        }
         // Mouse inside a pane goes to that pane, relative to its inner rect.
         let Some((id, rect)) = self.pane_rects.iter().find(|(_, r)| at(r)).copied() else { return };
         let wheel = matches!(m.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown);
@@ -1536,7 +1620,14 @@ impl Server {
             return;
         }
         match self.panes.get_mut(&id) {
-            Some(Pane::Term(t)) => t.on_mouse(m, m.column - rect.x, m.row - rect.y),
+            Some(Pane::Term(t)) => {
+                if click {
+                    self.drag = Some(id);
+                }
+                if let Some(text) = t.on_mouse(m, (m.column - rect.x) as i32, (m.row - rect.y) as i32) {
+                    self.copy_text(&text);
+                }
+            }
             Some(Pane::Agent(a)) if wheel => a.on_wheel(m.kind == MouseEventKind::ScrollUp),
             Some(Pane::Web(w)) => w.on_mouse(m, &mut self.bridge),
             Some(Pane::Diff(d)) if wheel => d.on_wheel(m.kind == MouseEventKind::ScrollUp),
@@ -1789,11 +1880,14 @@ fn bridge_id(ev: &BridgeEvent) -> Option<String> {
     }
 }
 
-fn copy_to_clipboard(s: &str) {
-    if let Ok(mut child) = Command::new("pbcopy").stdin(std::process::Stdio::piped()).spawn() {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(s.as_bytes());
-        }
-        let _ = child.wait();
+/// macOS's clipboard through pbcopy; false when it could not run.
+fn copy_to_clipboard(bytes: &[u8]) -> bool {
+    let quiet = std::process::Stdio::null;
+    let Ok(mut child) = Command::new("pbcopy").stdin(std::process::Stdio::piped()).stdout(quiet()).stderr(quiet()).spawn() else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(bytes);
     }
+    child.wait().is_ok_and(|s| s.success())
 }

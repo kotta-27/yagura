@@ -164,7 +164,8 @@ fn attach(stream: UnixStream, protocol: &str, font: (u16, u16), shm: bool) -> an
         writer.flush()?;
         Ok(())
     };
-    send(&ClientMsg::Hello { cols, rows, protocol: protocol.into(), font, shm, cwd: std::env::current_dir()? })?;
+    let remote = ["SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT"].iter().any(|v| std::env::var_os(v).is_some());
+    send(&ClientMsg::Hello { cols, rows, protocol: protocol.into(), font, shm, cwd: std::env::current_dir()?, remote })?;
 
     let done = Arc::new(AtomicBool::new(false));
     let done_reader = done.clone();

@@ -4,6 +4,7 @@ mod backend;
 mod bridge;
 mod client;
 mod config;
+mod copy;
 // Not shown by the server yet.
 mod diff;
 mod gfx;

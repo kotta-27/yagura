@@ -12,6 +12,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
+use crate::copy::{CopyMode, Outcome};
 use crate::gfx::{ApcScanner, Chunk, Gfx};
 use crate::server::{Ev, PaneId};
 
@@ -23,7 +24,13 @@ pub struct Replies {
     bell: bool,
     /// Cell size in pixels on the client's terminal, for size queries.
     cell: (u16, u16),
+    /// Clipboard writes (OSC 52) as (targets, base64), for the client's terminal.
+    clips: Vec<(String, String)>,
 }
+
+/// The largest OSC 52 payload (base64) passed on: what most terminals take, and well above
+/// what a yank needs. Larger writes are dropped rather than cut.
+pub const OSC52_MAX: usize = 1 << 20;
 
 impl vt100::Callbacks for Replies {
     fn audible_bell(&mut self, _: &mut vt100::Screen) {
@@ -32,6 +39,15 @@ impl vt100::Callbacks for Replies {
 
     fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
         self.title = Some(String::from_utf8_lossy(title).to_string());
+    }
+
+    // A program setting the clipboard (nvim, tmux, a remote shell): passed on to the terminal
+    // the client runs in. vt100 has checked the targets and that the data is base64. Requests
+    // to *read* the clipboard (`?`) go unanswered: a program in a pane has no business there.
+    fn copy_to_clipboard(&mut self, _: &mut vt100::Screen, ty: &[u8], data: &[u8]) {
+        if data.len() <= OSC52_MAX {
+            self.clips.push((String::from_utf8_lossy(ty).into_owned(), String::from_utf8_lossy(data).into_owned()));
+        }
     }
 
     // vt100 keeps no answers for status queries; programs that wait on them would hang.
@@ -78,6 +94,13 @@ pub struct TermPane {
     pub cwd: PathBuf,
     /// Rows scrolled back into history; 0 shows the live screen.
     pub scroll: usize,
+    /// Copy mode: a frozen view with its own cursor and selection. Output keeps arriving underneath.
+    pub copy: Option<CopyMode>,
+    /// Where the left button went down (pane coordinates), and whether it has moved since.
+    press: Option<(i32, i32)>,
+    dragged: bool,
+    /// Clipboard writes from the program, (targets, base64), for the server to pass on.
+    pub clips: Vec<(String, String)>,
     pub bell: bool,
     /// Last local dev-server address printed here, and whether it is news.
     pub local_url: Option<String>,
@@ -144,6 +167,10 @@ impl TermPane {
             osc_title: None,
             cwd,
             scroll: 0,
+            copy: None,
+            press: None,
+            dragged: false,
+            clips: Vec::new(),
             bell: false,
             local_url: None,
             url_fresh: false,
@@ -187,6 +214,7 @@ impl TermPane {
         let mut out = std::mem::take(&mut replies.out);
         out.extend(gfx_reply);
         let title = replies.title.take();
+        self.clips.append(&mut replies.clips);
         self.bell |= std::mem::take(&mut replies.bell);
         if let Some(t) = title
             && !t.trim().is_empty()
@@ -253,17 +281,43 @@ impl TermPane {
 
     fn go_live(&mut self) {
         self.scroll = 0;
+        self.copy = None;
     }
 
-    pub fn on_key(&mut self, k: KeyEvent) {
+    /// Freezes what the pane shows (from where it is scrolled to) for copy mode.
+    pub fn enter_copy(&mut self) {
+        if self.copy.is_none() {
+            self.copy = Some(CopyMode::new(self.parser.screen().clone(), self.scroll));
+        }
+    }
+
+    /// Text to copy when a key ended copy mode with a selection.
+    pub fn on_key(&mut self, k: KeyEvent) -> Option<String> {
+        if let Some(cm) = &mut self.copy {
+            match cm.on_key(k) {
+                Outcome::Stay => return None,
+                Outcome::Leave => {
+                    self.go_live();
+                    return None;
+                }
+                Outcome::Copy(text) => {
+                    self.go_live();
+                    return Some(text);
+                }
+            }
+        }
         self.go_live();
         let bytes = encode_key(k, self.parser.screen().application_cursor());
         if !bytes.is_empty() {
             self.write(&bytes);
         }
+        None
     }
 
     pub fn on_paste(&mut self, s: &str) {
+        if self.copy.as_mut().is_some_and(|cm| cm.on_paste(s)) {
+            return;
+        }
         self.go_live();
         if self.parser.screen().bracketed_paste() {
             self.write(format!("\x1b[200~{s}\x1b[201~").as_bytes());
@@ -273,6 +327,9 @@ impl TermPane {
     }
 
     pub fn scroll_by(&mut self, delta: isize) {
+        if let Some(cm) = &mut self.copy {
+            return cm.scroll(-delta);
+        }
         let max = self.history_len();
         self.scroll = (self.scroll as isize + delta).clamp(0, max as isize) as usize;
     }
@@ -286,9 +343,10 @@ impl TermPane {
         n
     }
 
-    /// Mouse at (col, row) inside the pane. Programs that asked for the mouse get it;
-    /// otherwise the wheel scrolls history (or sends arrows on the alternate screen).
-    pub fn on_mouse(&mut self, m: MouseEvent, col: u16, row: u16) {
+    /// Mouse at (col, row) in pane coordinates (outside the pane while a drag goes on). Programs
+    /// that asked for the mouse get it; otherwise the wheel scrolls history (or sends arrows on the
+    /// alternate screen), and a left drag selects text, copied on release (returned).
+    pub fn on_mouse(&mut self, m: MouseEvent, col: i32, row: i32) -> Option<String> {
         let screen = self.parser.screen();
         let wants_mouse = screen.mouse_protocol_mode() != vt100::MouseProtocolMode::None;
         let alt = screen.alternate_screen();
@@ -297,13 +355,38 @@ impl TermPane {
             MouseEventKind::ScrollDown => Some(false),
             _ => None,
         };
-        if !wants_mouse {
-            match wheel {
-                Some(up) if alt => self.write(if up { b"\x1b[A\x1b[A\x1b[A" } else { b"\x1b[B\x1b[B\x1b[B" }),
-                Some(up) => self.scroll_by(if up { 3 } else { -3 }),
-                None => {}
+        // In copy mode the frozen view has the mouse, whatever the program asked for.
+        if !wants_mouse || self.copy.is_some() {
+            match (m.kind, wheel) {
+                (_, Some(up)) if alt && self.copy.is_none() => self.write(if up { b"\x1b[A\x1b[A\x1b[A" } else { b"\x1b[B\x1b[B\x1b[B" }),
+                (_, Some(up)) => self.scroll_by(if up { 3 } else { -3 }),
+                (MouseEventKind::Down(MouseButton::Left), _) => {
+                    self.press = Some((col, row));
+                    self.dragged = false;
+                    if let Some(cm) = &mut self.copy {
+                        cm.click(col, row);
+                    }
+                }
+                (MouseEventKind::Drag(MouseButton::Left), _) => {
+                    let from = self.press?;
+                    // The view freezes once the mouse moves, so output does not shift the text under it.
+                    self.enter_copy();
+                    self.dragged = true;
+                    self.copy.as_mut()?.drag(from, col, row);
+                }
+                (MouseEventKind::Up(MouseButton::Left), _) => {
+                    let dragged = std::mem::take(&mut self.dragged);
+                    self.press.take()?;
+                    if !dragged {
+                        return None;
+                    }
+                    let text = self.copy.as_mut().and_then(|cm| cm.selected_text());
+                    self.go_live();
+                    return text.filter(|t| !t.is_empty());
+                }
+                _ => {}
             }
-            return;
+            return None;
         }
         let mut code = match m.kind {
             MouseEventKind::Down(b) | MouseEventKind::Up(b) | MouseEventKind::Drag(b) => match b {
@@ -313,8 +396,7 @@ impl TermPane {
             },
             MouseEventKind::ScrollUp => 64,
             MouseEventKind::ScrollDown => 65,
-            MouseEventKind::Moved => return,
-            _ => return,
+            _ => return None,
         };
         if matches!(m.kind, MouseEventKind::Drag(_)) {
             code += 32;
@@ -329,11 +411,17 @@ impl TermPane {
             code += 16;
         }
         let end = if matches!(m.kind, MouseEventKind::Up(_)) { 'm' } else { 'M' };
+        let (rows, cols) = self.size;
+        let (col, row) = (col.clamp(0, cols as i32 - 1), row.clamp(0, rows as i32 - 1));
         self.write(format!("\x1b[<{code};{};{}{end}", col + 1, row + 1).as_bytes());
+        None
     }
 
     /// Paints the screen into `area`; returns the cursor position when it should show.
     pub fn render(&mut self, area: Rect, buf: &mut Buffer, focused: bool) -> Option<(u16, u16)> {
+        if let Some(cm) = &mut self.copy {
+            return cm.render(area, buf, focused);
+        }
         self.parser.screen_mut().set_scrollback(self.scroll);
         let screen = self.parser.screen();
         let (rows, cols) = screen.size();
@@ -403,13 +491,20 @@ fn color(c: vt100::Color, default: Color) -> Color {
     }
 }
 
+/// A clipboard write for a terminal: "ESC ] 52 ; targets ; base64 BEL". No targets means the
+/// clipboard ("c"), as xterm reads it.
+pub fn osc52(targets: &[u8], base64: &[u8]) -> String {
+    let targets = if targets.is_empty() { "c".into() } else { String::from_utf8_lossy(targets) };
+    format!("\x1b]52;{targets};{}\x07", String::from_utf8_lossy(base64))
+}
+
 /// The answer to an OSC 10 / 11 query: "ESC ] 10 ; rgb:rrrr/gggg/bbbb ESC \\".
 fn osc_color(n: u8, c: Color) -> String {
     let (r, g, b) = crate::style::rgb(c);
     format!("\x1b]{n};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}\x1b\\")
 }
 
-fn cell_style(cell: &vt100::Cell) -> Style {
+pub(crate) fn cell_style(cell: &vt100::Cell) -> Style {
     let mut style = Style::new().fg(color(cell.fgcolor(), crate::style::th().text)).bg(color(cell.bgcolor(), crate::style::th().ground));
     let mut m = Modifier::empty();
     if cell.bold() {
@@ -511,4 +606,37 @@ pub fn encode_key(k: KeyEvent, app_cursor: bool) -> Vec<u8> {
         _ => {}
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(bytes: &[u8]) -> vt100::Parser<Replies> {
+        let mut p = vt100::Parser::new_with_callbacks(nz(5), nz(20), 0, Replies::default());
+        p.process(bytes);
+        p
+    }
+
+    #[test]
+    fn clipboard_writes_are_passed_on() {
+        // "hello" from nvim (ST-terminated) and from tmux (BEL, empty targets).
+        let mut p = parse(b"\x1b]52;c;aGVsbG8=\x1b\\x\x1b]52;;d29ybGQ=\x07");
+        let clips = std::mem::take(&mut p.callbacks_mut().clips);
+        assert_eq!(clips, [("c".to_string(), "aGVsbG8=".to_string()), (String::new(), "d29ybGQ=".to_string())]);
+        assert_eq!(p.screen().contents(), "x", "nothing of it shows");
+        assert_eq!(osc52(b"", b"d29ybGQ="), "\x1b]52;c;d29ybGQ=\x07");
+        assert_eq!(osc52(b"pc", b"aGVsbG8="), "\x1b]52;pc;aGVsbG8=\x07");
+    }
+
+    #[test]
+    fn clipboard_reads_and_oversized_writes_are_not() {
+        let p = parse(b"\x1b]52;c;?\x07");
+        assert!(p.callbacks().clips.is_empty());
+        assert!(p.callbacks().out.is_empty(), "a read gets no answer");
+        let big = format!("\x1b]52;c;{}\x07", "A".repeat(OSC52_MAX + 4));
+        assert!(parse(big.as_bytes()).callbacks().clips.is_empty());
+        let fits = format!("\x1b]52;c;{}\x07", "A".repeat(OSC52_MAX));
+        assert_eq!(parse(fits.as_bytes()).callbacks().clips.len(), 1);
+    }
 }

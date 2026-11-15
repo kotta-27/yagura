@@ -20,15 +20,35 @@ use crate::server::{Confirm, Hit, Limit, NewKind, Overlay, Pane, Place, RenameTa
 use crate::style::*;
 
 const SIDEBAR_W: u16 = 30;
+/// The folded sidebar: a rail of spaces, with the 5-hour limit at its foot.
+const RAIL_W: u16 = 6;
+/// Windows narrower than this start with the sidebar folded.
+const AUTO_FOLD_BELOW: u16 = 100;
+
+/// Whether the sidebar is folded: as the user last set it, else by the window's width.
+pub fn sidebar_folded(chosen: Option<bool>, width: u16) -> bool {
+    chosen.unwrap_or(width < AUTO_FOLD_BELOW)
+}
+
+/// The sidebar's column and the rest.
+fn split_frame(area: Rect, folded: bool) -> [Rect; 2] {
+    let w = if folded { RAIL_W } else { SIDEBAR_W };
+    Layout::horizontal([Constraint::Length(w.min(area.width)), Constraint::Min(0)]).areas(area)
+}
 
 pub fn draw(f: &mut Frame, s: &mut Server) {
     s.hits.clear();
     s.pane_rects.clear();
     // The theme's ground under everything (the terminal's own background stays out of sight).
     f.render_widget(Block::new().style(Style::new().fg(th().text).bg(th().ground)), f.area());
-    let [side, main] = Layout::horizontal([Constraint::Length(SIDEBAR_W), Constraint::Min(20)]).areas(f.area());
+    let folded = sidebar_folded(s.sidebar, f.area().width);
+    let [side, main] = split_frame(f.area(), folded);
     let [tabs, body, status] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(main);
-    draw_sidebar(f, side, s);
+    if folded {
+        draw_rail(f, side, s);
+    } else {
+        draw_sidebar(f, side, s);
+    }
     draw_tabbar(f, tabs, s);
     draw_panes(f, body, s);
     draw_status(f, status, s);
@@ -289,6 +309,10 @@ fn draw_sidebar(f: &mut Frame, area: Rect, s: &mut Server) {
     ])
     .areas(inner);
     f.render_widget(Paragraph::new(Span::styled(" SPACES", fg(th().dim).add_modifier(Modifier::BOLD))), head);
+    // Folds the sidebar, as ⌃Q b does.
+    let fold = Rect::new(head.right().saturating_sub(3), head.y, 3, 1);
+    f.render_widget(Paragraph::new(Span::styled(" « ", fg(th().dim))), fold);
+    s.hits.push((fold, Hit::FoldSidebar));
     f.render_widget(Paragraph::new(usage), usage_area);
 
     let w = list.width as usize;
@@ -331,6 +355,103 @@ fn draw_sidebar(f: &mut Frame, area: Rect, s: &mut Server) {
     s.hits.push((Rect::new(foot_inner.x, foot_inner.y, new_space.width() as u16, 1), Hit::NewSpace));
     s.hits.push((Rect::new(foot_inner.x, foot_inner.y + 1, help.width() as u16, 1), Hit::Help));
     f.render_widget(Paragraph::new(vec![new_space, help]), foot_inner);
+}
+
+// ── sidebar folded: the rail ────────────────────────────────
+
+/// The most pressing state among a space's agents, as the rail marks it.
+fn rail_mark(c: &Counts) -> Option<Span<'static>> {
+    if c.waiting > 0 {
+        Some(Span::styled("◐", fg(th().warn)))
+    } else if c.error > 0 {
+        Some(Span::styled("●", fg(th().red)))
+    } else if c.done > 0 {
+        Some(Span::styled("●", fg(th().accent)))
+    } else if c.working > 0 {
+        Some(Span::styled(spinner(), fg(th().green)))
+    } else {
+        None
+    }
+}
+
+/// A space on the rail: its first letter, and its mark.
+fn rail_tile(sp: &Space, selected: bool, agents: &[&Agent]) -> Line<'static> {
+    let initial: String = sp.name.trim().chars().next().map_or("·".into(), |c| c.to_uppercase().collect());
+    let initial = clip(&initial, 2);
+    let name_style = if selected { fg(th().bright).add_modifier(Modifier::BOLD) } else { fg(th().dim).add_modifier(Modifier::BOLD) };
+    Line::from(vec![
+        if selected { Span::styled("▌", fg(th().accent)) } else { Span::raw(" ") },
+        Span::raw(" "),
+        Span::styled(format!("{initial}{}", " ".repeat(2 - initial.width())), name_style),
+        rail_mark(&counts(agents)).unwrap_or_else(|| Span::raw(" ")),
+    ])
+}
+
+/// The usage at the rail's foot: the 5-hour share and the time left ("3:07"), then a short bar
+/// for each weekly limit.
+fn rail_usage(items: &[UsageItem], now: NaiveDateTime, w: usize) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if let Some(u) = items.iter().find(|u| u.label == "Current session") {
+        let color = level(u.pct);
+        lines.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!("{:.0}", u.pct), fg(color.unwrap_or(th().bright)).add_modifier(Modifier::BOLD)),
+            Span::styled("%", fg(th().dim)),
+        ]));
+        let left = u.resets.as_deref().and_then(|r| reset_time(r, now)).map(|t| time_left_short(t, now)).unwrap_or_default();
+        if !left.is_empty() {
+            lines.push(Line::from(vec![Span::raw(" "), Span::styled(left, fg(th().text))]));
+        }
+    }
+    for u in items.iter().filter(|u| u.label != "Current session") {
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(meter(u.pct, w.saturating_sub(1), "━", "─", level(u.pct).unwrap_or(th().dim)));
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
+fn draw_rail(f: &mut Frame, area: Rect, s: &mut Server) {
+    let block = Block::new().borders(ratatui::widgets::Borders::RIGHT).border_style(fg(th().line));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let usage = rail_usage(&s.usage, chrono::Local::now().naive_local(), inner.width as usize);
+    let foot_h = usage.len() as u16 + 2;
+    let [head, list, foot] = Layout::vertical([Constraint::Length(2), Constraint::Min(0), Constraint::Length(foot_h)]).areas(inner);
+    // Opens the sidebar again, as ⌃Q b does.
+    let open = Rect::new(head.x, head.y, head.width, 1);
+    f.render_widget(Paragraph::new(Span::styled("  »", fg(th().dim))), open);
+    s.hits.push((open, Hit::FoldSidebar));
+
+    // A row per space and one for "+"; the open space stays in view.
+    let rows = list.height as usize;
+    let first = (s.active + 2).saturating_sub(rows).min(s.spaces.len());
+    let mut y = list.y;
+    let mut hits = Vec::new();
+    for (i, sp) in s.spaces.iter().enumerate().skip(first) {
+        if y >= list.bottom() {
+            break;
+        }
+        let rect = Rect::new(list.x, y, list.width, 1);
+        if i == s.active {
+            f.render_widget(Block::new().style(Style::new().bg(th().sel_bg)), rect);
+        }
+        f.render_widget(Paragraph::new(rail_tile(sp, i == s.active, &space_agents(s, sp))), rect);
+        hits.push((rect, Hit::Space(i)));
+        y += 1;
+    }
+    if y < list.bottom() {
+        let rect = Rect::new(list.x, y, list.width, 1);
+        f.render_widget(Paragraph::new(Span::styled("  ＋", fg(th().dim))), rect);
+        hits.push((rect, Hit::NewSpace));
+    }
+    s.hits.extend(hits);
+
+    let mut lines = usage;
+    lines.push(Line::default());
+    lines.push(Line::from(Span::styled("  ?", fg(th().dim))));
+    f.render_widget(Paragraph::new(lines), foot);
+    s.hits.push((Rect::new(foot.x, foot.bottom().saturating_sub(1), foot.width, 1), Hit::Help));
 }
 
 // ── sidebar: usage ──────────────────────────────────────────
@@ -393,6 +514,16 @@ fn time_left(reset: NaiveDateTime, now: NaiveDateTime) -> String {
         (h, 0) => format!("{h}h"),
         (h, m) => format!("{h}h {m}m"),
     }
+}
+
+/// The time until `reset` as the rail shows it: "3:07"; blank once it has passed.
+fn time_left_short(reset: NaiveDateTime, now: NaiveDateTime) -> String {
+    let secs = (reset - now).num_seconds();
+    if secs <= 0 {
+        return String::new();
+    }
+    let mins = (secs + 59) / 60;
+    format!("{}:{:02}", mins / 60, mins % 60)
 }
 
 /// "Nov 15 at 4:30am (Asia/Tokyo)" → "4:30am" today, else "Nov 20 2pm".
@@ -562,7 +693,7 @@ fn draw_panes(f: &mut Frame, area: Rect, s: &mut Server) {
         let Some(pane) = s.panes.get_mut(&id) else { continue };
         let (title, extra) = match pane {
             Pane::Term(t) => {
-                let scroll = if t.scroll > 0 { format!(" ↑{} ", t.scroll) } else { String::new() };
+                let scroll = if t.scroll > 0 && t.copy.is_none() { format!(" ↑{} ", t.scroll) } else { String::new() };
                 (format!(" {} ", truncate(&t.title(), 40)), scroll)
             }
             Pane::Web(w) => (format!(" web · {} ", truncate(&w.label(), 40)), String::new()),
@@ -596,7 +727,14 @@ fn draw_panes(f: &mut Frame, area: Rect, s: &mut Server) {
                 if let Some(pos) = t.render(inner, f.buffer_mut(), active) {
                     f.set_cursor_position(pos);
                 }
-                if !many && t.scroll > 0 {
+                // Copy mode says so in the pane, framed or not: keys mean something else there.
+                if let Some(cm) = &t.copy {
+                    let tag = cm.tag();
+                    let w = (tag.width() as u16).min(inner.width);
+                    let r = Rect::new(inner.right().saturating_sub(w), inner.y, w, 1);
+                    let style = Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD);
+                    f.render_widget(Paragraph::new(Span::styled(tag, style)), r);
+                } else if !many && t.scroll > 0 {
                     let tag = format!("{}· PgDn to return ", extra);
                     let w = tag.width() as u16;
                     let r = Rect::new(inner.right().saturating_sub(w), inner.y, w, 1);
@@ -650,7 +788,7 @@ fn draw_status(f: &mut Frame, area: Rect, s: &mut Server) {
     let mut open_web = None;
     if s.prefix {
         left.push(Span::styled(format!(" {} ", pfx()), Style::new().bg(th().accent).fg(th().on_accent).add_modifier(Modifier::BOLD)));
-        left.push(hint(" t tab  | - split  hjkl focus  x close  o preview  ( ) space  , settings  d detach  q quit  ? keys"));
+        left.push(hint(" t tab  | - split  hjkl focus  x close  [ copy  o preview  ( ) space  b sidebar  , settings  d detach  q quit  ? keys"));
     } else if let Some(id) = s.focused() {
         match s.panes.get(&id) {
             Some(Pane::Agent(a)) => {
@@ -672,6 +810,10 @@ fn draw_status(f: &mut Frame, area: Rect, s: &mut Server) {
                 if a.turns > 0 {
                     left.push(hint(&format!("  {} turns", a.turns)));
                 }
+            }
+            Some(Pane::Term(t)) if t.copy.is_some() => {
+                left.push(Span::styled(" copy ", Style::new().bg(th().accent).fg(th().on_accent).add_modifier(Modifier::BOLD)));
+                left.push(hint("  hjkl w b move  v V select  y copy  / ? search  n N next  q leave"));
             }
             Some(Pane::Term(t)) => {
                 left.push(Span::styled(" term ", Style::new().bg(th().line_hi).fg(th().text)));
@@ -912,6 +1054,7 @@ fn draw_help(f: &mut Frame, area: Rect) {
         ("g  r", "Web: enter a URL / reload"),
         ("v", "Web: select an area and send it to an agent"),
         (",", "Settings (command key, defaults for new tabs and agents)"),
+        ("b", "Fold the sidebar to a rail / open it"),
         ("$", "Show / hide API-equivalent cost"),
         ("d", "Detach (everything keeps running)"),
         ("q", "Quit yagura"),
@@ -924,6 +1067,11 @@ fn draw_help(f: &mut Frame, area: Rect) {
         ("⇧Tab  ⌃C", "Switch permission mode / interrupt"),
         ("⌃O", "Expand / collapse tool runs and subagents"),
         ("⌃V  drop", "Attach an image"),
+        ("", ""),
+        ("", "In copy mode ({P} [ in a shell)"),
+        ("hjkl w b e", "Move; 0 ^ $ line, g G top / bottom, ⌃u ⌃d PgUp PgDn scroll"),
+        ("v  V  drag", "Select / lines / with the mouse; y or Enter copies, q leaves"),
+        ("/ ?  n N", "Search down / up; next / previous match"),
     ];
     let inner = modal(f, centered(area, 82, rows.len() as u16 + 3), "Keys");
     let p = pfx();
@@ -1121,5 +1269,42 @@ mod tests {
         assert!(rows[7].starts_with(" Weekly Fable ━") && rows[7].ends_with(" 90%"), "{}", rows[7]);
         assert_eq!(lines[2].spans[2].style.fg, Some(th().accent), "yellow from 60%");
         assert!(usage_lines(&[], at("2026-11-15 14:42"), w).is_empty());
+    }
+
+    #[test]
+    fn the_sidebar_folds_to_a_rail() {
+        let area = Rect::new(0, 0, 120, 40);
+        let [side, main] = split_frame(area, false);
+        assert_eq!((side.width, main.x, main.width), (SIDEBAR_W, SIDEBAR_W, 120 - SIDEBAR_W));
+        let [side, main] = split_frame(area, true);
+        assert_eq!((side.width, main.x, main.width), (RAIL_W, RAIL_W, 120 - RAIL_W));
+        // Too narrow for even the rail: the panes keep what is left.
+        let [side, main] = split_frame(Rect::new(0, 0, 4, 10), true);
+        assert_eq!((side.width, main.width), (4, 0));
+        // Narrow windows fold by themselves, unless the user chose.
+        assert!(sidebar_folded(None, 99));
+        assert!(!sidebar_folded(None, 100));
+        assert!(!sidebar_folded(Some(false), 80), "unfolded by hand stays open");
+        assert!(sidebar_folded(Some(true), 200));
+    }
+
+    #[test]
+    fn the_rail_keeps_the_5_hour_limit() {
+        let item = |label: &str, pct: f64, resets: Option<&str>| UsageItem { label: label.into(), pct, resets: resets.map(Into::into) };
+        let items = [item("Current session", 61.4, Some("5:49pm (Asia/Tokyo)")), item("Current week (all models)", 100.0, None)];
+        let w = (RAIL_W - 1) as usize;
+        let lines = rail_usage(&items, at("2026-11-15 14:42"), w);
+        assert!(lines.iter().all(|l| l.width() <= w), "fits the rail");
+        let rows = screen(lines, w as u16, 3);
+        assert_eq!(rows, [" 61%", " 3:07", " ━━━━"]);
+        assert_eq!(time_left_short(at("2026-11-15 14:43"), at("2026-11-15 14:42")), "0:01");
+        assert_eq!(time_left_short(at("2026-11-15 14:41"), at("2026-11-15 14:42")), "");
+        let sp = Space { name: "日本".into(), cwd: PathBuf::from("/w"), branch: None, tabs: Vec::new(), active: 0 };
+        let mut wait = agent();
+        wait.state = AgentState::Waiting;
+        let tile = rail_tile(&sp, true, &[&wait]);
+        assert_eq!(tile.width(), w);
+        // The cell under the right half of 日 reads as a blank here.
+        assert_eq!(screen(vec![tile], w as u16, 1), ["▌ 日 ◐"]);
     }
 }

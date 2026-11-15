@@ -17,6 +17,10 @@ pub enum ClientMsg {
         #[serde(default)]
         shm: bool,
         cwd: PathBuf,
+        /// The client runs over ssh: its terminal is on another machine, so the clipboard is
+        /// reached only through that terminal (OSC 52), never this machine's pbcopy.
+        #[serde(default)]
+        remote: bool,
     },
     Event {
         ev: crossterm::event::Event,
