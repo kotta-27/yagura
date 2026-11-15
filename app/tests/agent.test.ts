@@ -184,3 +184,14 @@ test('an interrupted turn ends as interrupted, not failed', () => {
   assert.ok(done.kind === 'done' && done.stopped)
   assert.ok(!a.stopping)
 })
+
+test('a guess at the next message is kept until the next request', () => {
+  const { a, ev } = session()
+  ev({ ev: 'suggestion', text: 'too early' })
+  assert.ok(!a.suggestion, '作業中に来たものは捨てる')
+  ev({ ev: 'result', ok: true, cost: 0, turns: 1, durationMs: 1 })
+  ev({ ev: 'suggestion', text: ' run the tests ' })
+  assert.equal(a.suggestion, 'run the tests')
+  ev({ ev: 'user', text: 'something else' })
+  assert.equal(a.suggestion, null)
+})

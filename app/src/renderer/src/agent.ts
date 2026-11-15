@@ -121,6 +121,8 @@ export interface Agent {
   unread: boolean
   /** What it is working on, in a few words (made from each request by a small model). */
   summary: string | null
+  /** What the user might say next, guessed after the last turn: offered in the empty input. */
+  suggestion?: string | null
   /** Its to-do list, as it last wrote it. */
   todos: Todo[]
   /** The request being named, until the agent's first reply has named it again (not kept). */
@@ -358,6 +360,7 @@ export function applyEvent(a: Agent, ev: any) {
       a.entries.push({ kind: 'user', text: ev.text, notes: ev.notes ?? [], images: ev.images ?? [], reviews: ev.reviews ?? [] })
       // A new request: the name and the to-dos of the last one no longer say what it is doing.
       a.summary = null
+      a.suggestion = null
       a.todos = []
       a.asked = true
       a.turnStarted = Date.now()
@@ -495,6 +498,10 @@ export function applyEvent(a: Agent, ev: any) {
       a.phase = 'idle'
       a.activity = null
       a.turnStarted = null
+      break
+    case 'suggestion':
+      // For the turn just ended; one that comes after work has started again is stale.
+      if (a.phase === 'idle') a.suggestion = String(ev.text ?? '').trim() || null
       break
     case 'mode':
       a.permMode = ev.mode

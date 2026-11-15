@@ -104,6 +104,7 @@ const AGENT_KEYS: [string, string][] = [
   ['Esc', 'Interrupt'],
   ['⌘V  Drop', 'Attach an image'],
   ['@', 'Complete and insert a file name'],
+  ['→  Tab', 'Take the suggested next message (shown faintly in the empty input)'],
 ]
 
 function onKey(e: KeyboardEvent) {

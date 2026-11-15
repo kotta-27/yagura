@@ -56,6 +56,18 @@ export default async ({ page, assert, send, wait, shot, main }) => {
   assert.equal(await page.locator('.pane:visible').count(), 2, 'Review で Changes が開く')
   assert.match(await page.locator('.scope.on').innerText(), /Agent edits/)
 
+  // A guess at the next message sits in the empty input; → takes it.
+  await page.locator('.pane').first().click({ position: { x: 300, y: 200 } })
+  await send({ ev: 'suggestion', text: 'run the tests again' })
+  await wait(200)
+  const box = page.locator('.agent:visible textarea').first()
+  assert.match(await box.getAttribute('placeholder'), /^run the tests again/)
+  await shot('suggestion')
+  await box.press('ArrowRight')
+  assert.equal(await box.inputValue(), 'run the tests again', '→ で入力に入る')
+  await box.fill('')
+  assert.doesNotMatch(await box.getAttribute('placeholder'), /run the tests/, '使ったら消える')
+
   // Interrupted: neutral, not a failure.
   await send({ ev: 'user', text: 'Again', notes: [], reviews: [], images: [] })
   await page.locator('.pane').first().click({ position: { x: 300, y: 200 } })

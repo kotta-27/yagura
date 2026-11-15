@@ -141,6 +141,12 @@ const limitShown = computed(() => {
   return !!r && r.status !== 'allowed' && (!r.resetsAt || r.resetsAt > state.now)
 })
 
+/** The guess at the next message, offered while nothing is typed, asked or under way. */
+const suggested = computed(() => {
+  const a = agent.value
+  return a && !a.input && !a.attachments.length && !a.pending.length && a.phase === 'idle' ? (a.suggestion ?? '') : ''
+})
+
 // ── to-dos ──────────────────────────────────────────────────
 
 /** Shown while the list is being worked through, and while the turn that made it goes on. */
@@ -373,6 +379,13 @@ function onKey(e: KeyboardEvent) {
     }
   }
   if (e.key.length === 1 && plain) typedAt = now
+  // The guess at the next message, shown in the empty input: → (or Tab) takes it, to edit or send.
+  if (suggested.value && !a.input && plain && !e.shiftKey && (e.key === 'ArrowRight' || e.key === 'Tab')) {
+    e.preventDefault()
+    a.input = suggested.value
+    a.suggestion = null
+    return
+  }
   if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
     e.preventDefault()
     submit()
@@ -615,7 +628,7 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
           v-model="agent.input"
           rows="1"
           class="selectable"
-          :placeholder="ended ? 'Session ended. Open a new tab to continue' : agent.dormant ? 'Send a message to resume where you left off' : 'Message (paste or drop images)'"
+          :placeholder="ended ? 'Session ended. Open a new tab to continue' : suggested ? `${suggested}   → to use` : agent.dormant ? 'Send a message to resume where you left off' : 'Message (paste or drop images)'"
           spellcheck="false"
           @keydown="onKey"
           @keyup="track"

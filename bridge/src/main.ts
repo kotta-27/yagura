@@ -239,6 +239,10 @@ function forward(id: string, msg: SDKMessage) {
       }
       return;
     }
+    case "prompt_suggestion":
+      // What the user might say next, guessed after a turn: shown faintly in the input.
+      if (msg.suggestion?.trim()) emit({ ev: "suggestion", id, text: msg.suggestion.trim() });
+      return;
     case "rate_limit_event": {
       // Subscription usage windows (5h / weekly); account-wide, not per session.
       const r = msg.rate_limit_info;
@@ -333,6 +337,7 @@ function spawn(c: Extract<Cmd, { cmd: "spawn" }>) {
       resume: c.resume,
       permissionMode: c.mode ?? "default",
       includePartialMessages: true,
+      promptSuggestions: true,
       systemPrompt: { type: "preset", preset: "claude_code" },
       // Questions come back as plain text; the TUI has no picker for them yet.
       disallowedTools: ["AskUserQuestion"],
