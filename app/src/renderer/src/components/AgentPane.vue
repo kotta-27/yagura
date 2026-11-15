@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, provide, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import DiffView from './DiffView.vue'
 import Icon from './Icon.vue'
 import SubagentCard from './SubagentCard.vue'
@@ -55,10 +55,19 @@ function onWheel(e: WheelEvent) {
 watch(
   () => [agent.value?.entries.length, agent.value?.streaming, agent.value?.pending.length, agent.value?.phase],
   () => {
-    if (stick) nextTick(() => scroller.value && (scroller.value.scrollTop = scroller.value.scrollHeight))
+    if (stick) nextTick(toBottom)
     else unseen.value = true
   },
 )
+function toBottom() {
+  const el = scroller.value
+  if (el) el.scrollTop = el.scrollHeight
+}
+// A pane in a tab not in view has no size, so following does nothing there (a pane opened in a
+// tab behind, or one written to while away, came back scrolled to the top). It catches up as
+// soon as it is shown, and whenever its size changes.
+const sized = new ResizeObserver(() => stick && scroller.value?.clientHeight && toBottom())
+onBeforeUnmount(() => sized.disconnect())
 function toLatest() {
   const el = scroller.value!
   stick = true
@@ -370,7 +379,8 @@ watch(
 )
 onMounted(() => {
   if (props.focused) input.value?.focus()
-  nextTick(() => scroller.value && (scroller.value.scrollTop = scroller.value.scrollHeight))
+  nextTick(toBottom)
+  sized.observe(scroller.value!)
 })
 
 const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.value) || agent.value.phase === 'waiting'))
