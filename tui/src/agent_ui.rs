@@ -46,9 +46,9 @@ pub fn draw_agent(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker, sho
     if a.entries.is_empty() {
         let t = vec![
             match a.state {
-                AgentState::Starting | AgentState::New => Line::from(Span::styled("Starting Claude Code…", fg(BLUE))),
-                AgentState::Error => Line::from(Span::styled("Couldn't start (see ~/.yagura/bridge.log)", fg(RED))),
-                _ => Line::from(vec![Span::styled("✻ ", fg(ACCENT)), Span::styled("Claude Code ready", fg(BRIGHT))]),
+                AgentState::Starting | AgentState::New => Line::from(Span::styled("Starting Claude Code…", fg(th().blue))),
+                AgentState::Error => Line::from(Span::styled("Couldn't start (see ~/.yagura/bridge.log)", fg(th().red))),
+                _ => Line::from(vec![Span::styled("✻ ", fg(th().accent)), Span::styled("Claude Code ready", fg(th().bright))]),
             },
             Line::default(),
             Line::from(vec![hint("Folder "), key(&tilde(&a.cwd))]),
@@ -67,7 +67,7 @@ pub fn draw_agent(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker, sho
             let tag = format!(" ↓ {} lines · PgDn ", a.scroll);
             let w = tag.width() as u16;
             let r = Rect::new(msgs.right().saturating_sub(w), msgs.bottom().saturating_sub(1), w, 1);
-            f.render_widget(Paragraph::new(Span::styled(tag, Style::new().fg(DARK).bg(BLUE))), r);
+            f.render_widget(Paragraph::new(Span::styled(tag, Style::new().fg(th().ink).bg(th().blue))), r);
         }
     }
 
@@ -112,9 +112,9 @@ fn draw_menu(f: &mut Frame, area: Rect, rows: Vec<(String, String)>, sel: usize,
     f.render_widget(Clear, rect);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(fg(BORDER_HI))
-        .style(Style::new().bg(BAR))
-        .title(Span::styled(format!(" {title} "), fg(FG).add_modifier(Modifier::BOLD)))
+        .border_style(fg(th().line_hi))
+        .style(Style::new().bg(th().bar))
+        .title(Span::styled(format!(" {title} "), fg(th().text).add_modifier(Modifier::BOLD)))
         .title_bottom(Line::from(vec![key(" ↑↓"), hint(" select  "), key("Enter"), hint(" choose  "), key("Esc"), hint(" close ")]).right_aligned());
     let inner = block.inner(rect);
     f.render_widget(block, rect);
@@ -135,13 +135,13 @@ fn draw_menu(f: &mut Frame, area: Rect, rows: Vec<(String, String)>, sel: usize,
             let desc = truncate(first_line(desc), width.saturating_sub(used));
             // Fill the row so the highlight spans the whole width.
             let fill = " ".repeat(width.saturating_sub(used + desc.width()));
-            let bg = if on { SEL_BG } else { BAR };
+            let bg = if on { th().sel_bg } else { th().bar };
             Line::from(vec![
-                Span::styled(if on { "▌ " } else { "  " }, Style::new().fg(ACCENT).bg(bg)),
-                Span::styled(mark, Style::new().fg(GREEN).bg(bg)),
-                Span::styled(label, if on { Style::new().fg(BRIGHT).bg(bg).add_modifier(Modifier::BOLD) } else { Style::new().fg(FG).bg(bg) }),
+                Span::styled(if on { "▌ " } else { "  " }, Style::new().fg(th().accent).bg(bg)),
+                Span::styled(mark, Style::new().fg(th().green).bg(bg)),
+                Span::styled(label, if on { Style::new().fg(th().bright).bg(bg).add_modifier(Modifier::BOLD) } else { Style::new().fg(th().text).bg(bg) }),
                 Span::styled(pad, Style::new().bg(bg)),
-                Span::styled(desc, Style::new().fg(DIM).bg(bg)),
+                Span::styled(desc, Style::new().fg(th().dim).bg(bg)),
                 Span::styled(fill, Style::new().bg(bg)),
             ])
         })
@@ -171,9 +171,9 @@ fn draw_thumbs(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker, labels
         let size = preview.as_ref().map_or("Can't load".to_string(), |p| format!("{}×{}", p.size.0, p.size.1));
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
-            .border_style(fg(BORDER_HI))
-            .title(Span::styled(format!(" ▣ {} ", truncate(&label, THUMB_W as usize - 7)), fg(BLUE)))
-            .title_bottom(Line::from(Span::styled(format!(" {size} "), fg(DIM))).right_aligned());
+            .border_style(fg(th().line_hi))
+            .title(Span::styled(format!(" ▣ {} ", truncate(&label, THUMB_W as usize - 7)), fg(th().blue)))
+            .title_bottom(Line::from(Span::styled(format!(" {size} "), fg(th().dim))).right_aligned());
         let inner = block.inner(rect);
         f.render_widget(block, rect);
         if let Some(item) = preview {
@@ -184,7 +184,7 @@ fn draw_thumbs(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker, labels
     let rest = Rect::new(area.x + used + 1, area.y + area.height / 2 - 1, area.width.saturating_sub(used + 1), 2);
     let mut note = Vec::new();
     if paths.len() > shown {
-        note.push(Line::from(Span::styled(format!("+{} more", paths.len() - shown), fg(FG))));
+        note.push(Line::from(Span::styled(format!("+{} more", paths.len() - shown), fg(th().text))));
     }
     note.push(Line::from(vec![key("Backspace"), hint(" removes one (when the input is empty)")]));
     if rest.width >= 36 {
@@ -197,7 +197,7 @@ fn proto_name(picker: &Picker) -> String {
 }
 
 fn draw_image_column(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker) {
-    let block = Block::new().borders(Borders::LEFT).border_style(fg(BORDER));
+    let block = Block::new().borders(Borders::LEFT).border_style(fg(th().line));
     let inner = block.inner(area);
     f.render_widget(block, area);
     let inner = Rect::new(inner.x + 2, inner.y, inner.width.saturating_sub(3), inner.height);
@@ -214,13 +214,13 @@ fn draw_image_column(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker) 
     .areas(inner);
     let n = a.images.len();
     let sel = a.image_sel;
-    f.render_widget(Paragraph::new(Span::styled("IMAGE", fg(DIM).add_modifier(Modifier::BOLD))), head);
+    f.render_widget(Paragraph::new(Span::styled("IMAGE", fg(th().dim).add_modifier(Modifier::BOLD))), head);
     f.render_widget(Paragraph::new(hint(&format!("{} / {n}", sel + 1))).alignment(Alignment::Right), head);
 
     let item = &mut a.images[sel];
     let caption_text = format!("{} · {}×{} · {}", item.label, item.size.0, item.size.1, proto_name(picker));
     f.render_stateful_widget(StatefulImage::new().resize(Resize::Scale(None)), main, item.protocol(picker, Slot::Main));
-    f.render_widget(Paragraph::new(Span::styled(truncate(&caption_text, caption.width as usize), fg(DIM))), caption);
+    f.render_widget(Paragraph::new(Span::styled(truncate(&caption_text, caption.width as usize), fg(th().dim))), caption);
 
     // Up to four thumbnails, keeping the selected one in view.
     const SLOTS: usize = 4;
@@ -229,19 +229,19 @@ fn draw_image_column(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker) 
     let mut labels = Vec::new();
     for (slot, ix) in (start..n.min(start + SLOTS)).enumerate() {
         let cell = cells[slot];
-        let border = if ix == sel { BLUE } else { BORDER_HI };
+        let border = if ix == sel { th().blue } else { th().line_hi };
         let b = Block::bordered().border_style(fg(border));
         let cell_inner = b.inner(cell);
         f.render_widget(b, cell);
         f.render_stateful_widget(StatefulImage::new().resize(Resize::Scale(None)), cell_inner, a.images[ix].protocol(picker, Slot::Thumb));
         labels.push(format!("#{} {}", ix + 1, truncate(&a.images[ix].label, 8)));
     }
-    f.render_widget(Paragraph::new(Span::styled(truncate(&labels.join(" "), thumb_caption.width as usize), fg(DIM))), thumb_caption);
+    f.render_widget(Paragraph::new(Span::styled(truncate(&labels.join(" "), thumb_caption.width as usize), fg(th().dim))), thumb_caption);
     f.render_widget(Paragraph::new(Line::from(vec![cmd("[ ]"), hint(" prev/next  "), cmd("f"), hint(" full screen")])), hints);
 }
 
 fn draw_image_strip(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker) {
-    let block = Block::new().borders(Borders::TOP).border_style(fg(BORDER));
+    let block = Block::new().borders(Borders::TOP).border_style(fg(th().line));
     let inner = block.inner(area);
     f.render_widget(block, area);
     let inner = Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), inner.height);
@@ -250,9 +250,9 @@ fn draw_image_strip(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker) {
     let sel = a.image_sel;
     let item = &mut a.images[sel];
     let lines = vec![
-        Line::from(vec![Span::styled("IMAGE", fg(DIM).add_modifier(Modifier::BOLD)), hint(&format!("  {} / {n}", sel + 1))]),
+        Line::from(vec![Span::styled("IMAGE", fg(th().dim).add_modifier(Modifier::BOLD)), hint(&format!("  {} / {n}", sel + 1))]),
         Line::default(),
-        Line::from(Span::styled(truncate(&item.label, info.width as usize), fg(FG))),
+        Line::from(Span::styled(truncate(&item.label, info.width as usize), fg(th().text))),
         Line::from(hint(&format!("{}×{} · {}", item.size.0, item.size.1, proto_name(picker)))),
         Line::default(),
         Line::from(vec![cmd("[ ]"), hint(" prev/next")]),
@@ -269,9 +269,9 @@ pub fn draw_fullscreen(f: &mut Frame, area: Rect, a: &mut Agent, picker: &Picker
     f.render_widget(Clear, area);
     let title = format!(" {} · {}×{} · {} / {n} ", item.label, item.size.0, item.size.1, sel + 1);
     let block = Block::bordered()
-        .border_style(fg(BLUE))
-        .style(Style::new().bg(DARK))
-        .title(Span::styled(title, fg(BLUE)))
+        .border_style(fg(th().blue))
+        .style(Style::new().bg(th().ink))
+        .title(Span::styled(title, fg(th().blue)))
         .title_bottom(Line::from(vec![key(" [ ]"), hint(" prev/next  "), key("o"), hint(" open  "), key("c"), hint(" copy path  "), hint("any other key closes ")]).right_aligned());
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -283,7 +283,7 @@ fn md_spans(text: &str, base: Style) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     for (i, part) in text.split('`').enumerate() {
         if i % 2 == 1 {
-            spans.push(Span::styled(part.to_string(), fg(CODE)));
+            spans.push(Span::styled(part.to_string(), fg(th().code)));
             continue;
         }
         for (j, seg) in part.split("**").enumerate() {
@@ -318,16 +318,16 @@ fn push_markdown(out: &mut Vec<Line<'static>>, text: &str, lead: Span<'static>, 
         let p = prefix(&mut first);
         if raw.trim_start().starts_with("```") {
             in_fence = !in_fence;
-            out.push(Line::from(vec![p, Span::styled(raw.to_string(), fg(DIM))]));
+            out.push(Line::from(vec![p, Span::styled(raw.to_string(), fg(th().dim))]));
             continue;
         }
         let mut spans = vec![p];
         if in_fence {
-            spans.push(Span::styled(raw.to_string(), fg(CODE)));
+            spans.push(Span::styled(raw.to_string(), fg(th().code)));
         } else if let Some(h) = raw.strip_prefix('#') {
-            spans.push(Span::styled(h.trim_start_matches('#').trim().to_string(), fg(BRIGHT).add_modifier(Modifier::BOLD)));
+            spans.push(Span::styled(h.trim_start_matches('#').trim().to_string(), fg(th().bright).add_modifier(Modifier::BOLD)));
         } else {
-            spans.extend(md_spans(raw, fg(FG)));
+            spans.extend(md_spans(raw, fg(th().text)));
         }
         out.push(Line::from(spans));
     }
@@ -384,17 +384,17 @@ fn push_table(out: &mut Vec<Line<'static>>, rows: &[&str], lead: Span<'static>, 
     let indent = " ".repeat(lead.width());
     let line = |l: &str, m: &str, r: &str| {
         let bar = widths.iter().map(|w| "─".repeat(w + 2)).collect::<Vec<_>>().join(m);
-        Span::styled(format!("{l}{bar}{r}"), fg(BORDER_HI))
+        Span::styled(format!("{l}{bar}{r}"), fg(th().line_hi))
     };
     out.push(Line::from(vec![lead.clone(), line("╭", "┬", "╮")]));
     let mut body_row = 0;
     for (ri, row) in cells.iter().enumerate() {
         let head = header && ri == 0;
         let (base, bg) = if head {
-            (fg(BRIGHT).add_modifier(Modifier::BOLD), None)
+            (fg(th().bright).add_modifier(Modifier::BOLD), None)
         } else {
             body_row += 1;
-            (fg(FG), (body_row % 2 == 0).then_some(ZEBRA))
+            (fg(th().text), (body_row % 2 == 0).then_some(th().zebra))
         };
         let paint = |st: Style| bg.map_or(st, |b| st.bg(b));
         // Cells too wide for their column wrap onto more lines of the same row.
@@ -408,7 +408,7 @@ fn push_table(out: &mut Vec<Line<'static>>, rows: &[&str], lead: Span<'static>, 
             .collect();
         let height = wrapped.iter().map(Vec::len).max().unwrap_or(1);
         for k in 0..height {
-            let mut spans = vec![Span::raw(indent.clone()), Span::styled("│", fg(BORDER_HI))];
+            let mut spans = vec![Span::raw(indent.clone()), Span::styled("│", fg(th().line_hi))];
             for (c, parts) in wrapped.iter().enumerate() {
                 let part = parts.get(k).map(String::as_str).unwrap_or("");
                 spans.push(Span::styled(" ", paint(Style::new())));
@@ -418,7 +418,7 @@ fn push_table(out: &mut Vec<Line<'static>>, rows: &[&str], lead: Span<'static>, 
                 }));
                 let pad = widths[c].saturating_sub(cell_plain(part).width()) + 1;
                 spans.push(Span::styled(" ".repeat(pad), paint(Style::new())));
-                spans.push(Span::styled("│", paint(fg(BORDER_HI))));
+                spans.push(Span::styled("│", paint(fg(th().line_hi))));
             }
             out.push(Line::from(spans));
         }
@@ -435,7 +435,7 @@ fn push_cards(out: &mut Vec<Line<'static>>, head: Option<&Vec<String>>, body: &[
     let labels: Vec<String> = head.map_or_else(Vec::new, |h| h.iter().map(|c| cell_plain(c)).collect());
     let label_w = labels.iter().skip(1).map(|l| l.width()).max().unwrap_or(0).min(16);
     let value_w = width.saturating_sub(indent.width() + 2 + label_w + 2).max(8);
-    let bar = || Span::styled("▌ ", fg(BORDER_HI));
+    let bar = || Span::styled("▌ ", fg(th().line_hi));
     for (i, row) in body.iter().enumerate() {
         if i > 0 {
             out.push(Line::default());
@@ -443,7 +443,7 @@ fn push_cards(out: &mut Vec<Line<'static>>, head: Option<&Vec<String>>, body: &[
         let first = if i == 0 { lead.clone() } else { Span::raw(indent.clone()) };
         let title = row.first().map(String::as_str).unwrap_or("");
         let mut spans = vec![first, bar()];
-        spans.extend(md_spans(title, fg(BRIGHT).add_modifier(Modifier::BOLD)));
+        spans.extend(md_spans(title, fg(th().bright).add_modifier(Modifier::BOLD)));
         out.push(Line::from(spans));
         for (c, cell) in row.iter().enumerate().skip(1) {
             let label = labels.get(c).cloned().unwrap_or_default();
@@ -451,12 +451,12 @@ fn push_cards(out: &mut Vec<Line<'static>>, head: Option<&Vec<String>>, body: &[
             let pad = " ".repeat(label_w.saturating_sub(label.width()) + 2);
             for (k, part) in wrap_cell(&cell_plain(cell), value_w).into_iter().enumerate() {
                 let head = if k == 0 { format!("{label}{pad}") } else { " ".repeat(label_w + 2) };
-                let mut spans = vec![Span::raw(indent.clone()), bar(), Span::styled(head, fg(DIM))];
+                let mut spans = vec![Span::raw(indent.clone()), bar(), Span::styled(head, fg(th().dim))];
                 // The first piece keeps inline styling when the cell fits on one line.
                 if k == 0 && cell_plain(cell).width() <= value_w {
-                    spans.extend(md_spans(cell, fg(FG)));
+                    spans.extend(md_spans(cell, fg(th().text)));
                 } else {
-                    spans.push(Span::styled(part, fg(FG)));
+                    spans.push(Span::styled(part, fg(th().text)));
                 }
                 out.push(Line::from(spans));
             }
@@ -482,7 +482,7 @@ fn wrap_cell(text: &str, width: usize) -> Vec<String> {
 
 fn image_chip(a: &Agent, ix: usize) -> Span<'static> {
     let (w, h) = a.images.get(ix).map_or((0, 0), |i| i.size);
-    let style = if ix == a.image_sel { Style::new().fg(DARK).bg(BLUE) } else { Style::new().fg(BLUE).bg(CHIP_BG) };
+    let style = if ix == a.image_sel { Style::new().fg(th().ink).bg(th().blue) } else { Style::new().fg(th().blue).bg(th().chip_bg) };
     Span::styled(format!(" ▣ img #{} {w}×{h} ", ix + 1), style)
 }
 
@@ -789,8 +789,8 @@ fn entry_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Li
         Entry::User { text, images } => {
             out.push(Line::default());
             for (i, l) in text.lines().enumerate() {
-                let prefix = if i == 0 { Span::styled("› ", fg(ACCENT).add_modifier(Modifier::BOLD)) } else { Span::raw("  ") };
-                out.push(Line::from(vec![prefix, Span::styled(l.to_string(), fg(BRIGHT))]));
+                let prefix = if i == 0 { Span::styled("› ", fg(th().accent).add_modifier(Modifier::BOLD)) } else { Span::raw("  ") };
+                out.push(Line::from(vec![prefix, Span::styled(l.to_string(), fg(th().bright))]));
             }
             if !images.is_empty() {
                 let mut chips = vec![Span::raw("  ")];
@@ -803,13 +803,13 @@ fn entry_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Li
         }
         Entry::Assistant { text, sub: false } => {
             out.push(Line::default());
-            push_markdown(out, text, Span::styled("⏺ ", fg(FG)), width);
+            push_markdown(out, text, Span::styled("⏺ ", fg(th().text)), width);
         }
         Entry::Assistant { text, sub: true } if first_line(text).is_empty() => {}
         Entry::Assistant { text, sub: true } => {
             let lead = format!("{ind}↳ ");
             let room = width.saturating_sub(lead.width()).max(10);
-            out.push(Line::from(vec![Span::styled(lead, fg(DIM)), Span::styled(truncate(first_line(text), room), fg(DIM))]));
+            out.push(Line::from(vec![Span::styled(lead, fg(th().dim)), Span::styled(truncate(first_line(text), room), fg(th().dim))]));
         }
         // Thinking often arrives with its text omitted; an empty marker is noise.
         Entry::Thinking { text } if first_line(text).is_empty() => {}
@@ -818,19 +818,19 @@ fn entry_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Li
                 out.push(Line::default());
             }
             let t = truncate(first_line(text), width.saturating_sub(ind.width() + 2).max(10));
-            out.push(Line::from(Span::styled(format!("{ind}✻ {t}"), fg(DIM).add_modifier(Modifier::ITALIC))));
+            out.push(Line::from(Span::styled(format!("{ind}✻ {t}"), fg(th().dim).add_modifier(Modifier::ITALIC))));
         }
         Entry::Tool { name, .. } if is_agent_tool(name) => card_lines(v, e, width, nested, out),
         Entry::Tool { .. } => tool_lines(v, e, width, nested, out),
         Entry::Notice { text, error } => {
-            out.push(Line::from(Span::styled(format!("  {text}"), fg(if *error { RED } else { DIM }))));
+            out.push(Line::from(Span::styled(format!("  {text}"), fg(if *error { th().red } else { th().dim }))));
         }
         Entry::Done { ok, cost, turns, secs } => {
             let mark = if *ok { "Done" } else { "Failed" };
             let cost = if v.show_cost { format!(" · {} API cost", money(*cost)) } else { String::new() };
             out.push(Line::from(Span::styled(
                 format!("  ── {mark} · {turns} turns · {secs:.1}s{cost} ──"),
-                fg(if *ok { DIM } else { RED }),
+                fg(if *ok { th().dim } else { th().red }),
             )));
         }
     }
@@ -842,28 +842,28 @@ fn tool_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Lin
     let a = v.a;
     let lead = if nested { "⎿ " } else { "  ⎿ " };
     let mut spans = vec![
-        Span::styled(lead, fg(DIM)),
-        Span::styled(name.clone(), fg(FG).add_modifier(Modifier::BOLD)),
+        Span::styled(lead, fg(th().dim)),
+        Span::styled(name.clone(), fg(th().text).add_modifier(Modifier::BOLD)),
         Span::raw(" "),
         // Keep the call on one row: name, stat and status take about 16 columns.
         Span::styled(
             truncate(&tool_summary(name, input, &a.cwd), width.saturating_sub(lead.width() + name.width() + 16).max(10)),
-            fg(DIM),
+            fg(th().dim),
         ),
     ];
     match name.as_str() {
         "Edit" => {
             let (add, del) = edit_stat(str_field(input, "old_string"), str_field(input, "new_string"));
-            spans.push(Span::styled(format!(" +{add}"), fg(GREEN)));
-            spans.push(Span::styled(format!(" −{del}"), fg(RED)));
+            spans.push(Span::styled(format!(" +{add}"), fg(th().green)));
+            spans.push(Span::styled(format!(" −{del}"), fg(th().red)));
         }
-        "Write" => spans.push(Span::styled(format!(" +{}", line_count(str_field(input, "content"))), fg(GREEN))),
+        "Write" => spans.push(Span::styled(format!(" +{}", line_count(str_field(input, "content"))), fg(th().green))),
         _ => {}
     }
     spans.push(match status {
-        ToolStatus::Running => Span::styled(format!(" {}", spinner()), fg(BLUE)),
-        ToolStatus::Ok => Span::styled(" ✓", fg(GREEN)),
-        ToolStatus::Err => Span::styled(" ✗", fg(RED)),
+        ToolStatus::Running => Span::styled(format!(" {}", spinner()), fg(th().blue)),
+        ToolStatus::Ok => Span::styled(" ✓", fg(th().green)),
+        ToolStatus::Err => Span::styled(" ✗", fg(th().red)),
     });
     for &ix in images {
         spans.push(Span::raw(" "));
@@ -876,15 +876,15 @@ fn tool_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Lin
         return;
     }
     let detail = match (status, name.as_str()) {
-        (ToolStatus::Err, _) => Some((truncate(first_line(result), 120), RED)),
+        (ToolStatus::Err, _) => Some((truncate(first_line(result), 120), th().red)),
         (_, "Read") if images.is_empty() && !result.is_empty() => {
             let n = result.lines().count();
-            Some((format!("({n} {})", if n == 1 { "line" } else { "lines" }), DIM))
+            Some((format!("({n} {})", if n == 1 { "line" } else { "lines" }), th().dim))
         },
         (ToolStatus::Ok, "Bash" | "Grep" | "Glob" | "WebSearch" | "WebFetch") if !result.trim().is_empty() => {
             let n = result.lines().count();
             let more = if n > 1 { format!("  (+{} lines)", n - 1) } else { String::new() };
-            Some((format!("{}{more}", truncate(first_line(result), 100)), DIM))
+            Some((format!("{}{more}", truncate(first_line(result), 100)), th().dim))
         }
         _ => None,
     };
@@ -905,24 +905,24 @@ fn run_lines(v: &View, items: &[Entry], tools: &[&Entry], width: usize, nested: 
     // A failure retried with success does not leave the run broken.
     let broken = running.is_none() && tools.last().is_some_and(|t| status(t) == ToolStatus::Err);
     let (mark, color) = match (running, broken) {
-        (Some(_), _) => (spinner(), BLUE),
-        (None, true) => ("✗", RED),
-        (None, false) => ("✓", GREEN),
+        (Some(_), _) => (spinner(), th().blue),
+        (None, true) => ("✗", th().red),
+        (None, false) => ("✓", th().green),
     };
     let lead = format!("{}{mark} ", if nested { "" } else { "  " });
     let summary = truncate(&run_summary(tools), width.saturating_sub(lead.width()).max(10));
     let mut used = lead.width() + summary.width();
-    let mut spans = vec![Span::styled(lead, fg(color)), Span::styled(summary, fg(FG))];
+    let mut spans = vec![Span::styled(lead, fg(color)), Span::styled(summary, fg(th().text))];
     if failed > 0 {
         let t = format!("  {failed} failed");
         used += t.width();
-        spans.push(Span::styled(t, fg(RED)));
+        spans.push(Span::styled(t, fg(th().red)));
     }
     if let Some(Entry::Tool { name, input, .. }) = running.copied() {
         let now = format!("{} {}", tool_label(name), tool_summary(name, input, &a.cwd)).trim().to_string();
         let room = width.saturating_sub(used + 2);
         if room > 8 {
-            spans.push(Span::styled(format!("  {}", truncate(&now, room)), fg(DIM)));
+            spans.push(Span::styled(format!("  {}", truncate(&now, room)), fg(th().dim)));
         }
     }
     // Pictures the calls brought back (screenshots, say) are worth seeing without opening the run.
@@ -940,7 +940,7 @@ fn run_lines(v: &View, items: &[Entry], tools: &[&Entry], width: usize, nested: 
         for e in items {
             entry_lines(v, e, width.saturating_sub(4), true, &mut body);
         }
-        out.extend(nest(body, width, BORDER_HI));
+        out.extend(nest(body, width, th().line_hi));
     }
 }
 
@@ -954,20 +954,20 @@ fn card_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Lin
     let held = running && v.held.contains(id);
     let background = task.as_ref().is_some_and(|t| t.background);
     let (mark, color) = match st {
-        SubState::Running if held => (spinner(), ACCENT),
-        SubState::Running => (spinner(), BLUE),
-        SubState::Ok => ("✓", GREEN),
-        SubState::Err => ("✗", RED),
-        SubState::Stopped => ("■", DIM),
+        SubState::Running if held => (spinner(), th().accent),
+        SubState::Running => (spinner(), th().blue),
+        SubState::Ok => ("✓", th().green),
+        SubState::Err => ("✗", th().red),
+        SubState::Stopped => ("■", th().dim),
     };
     let lead = format!("{}{mark} ", if nested { "" } else { "  " });
     let kind = sub_kind(input, "agent");
     let tag = if held {
-        Some(("Needs approval", ACCENT))
+        Some(("Needs approval", th().warn))
     } else if background && running {
-        Some(("Background", DIM))
+        Some(("Background", th().dim))
     } else if st == SubState::Stopped {
-        Some(("Stopped", DIM))
+        Some(("Stopped", th().dim))
     } else {
         None
     };
@@ -988,18 +988,18 @@ fn card_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Lin
     let title = truncate(&sub_title(input), width.saturating_sub(fixed + meta_w).max(6));
     let mut spans = vec![
         Span::styled(lead.clone(), fg(color)),
-        Span::styled(kind.clone(), fg(ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled(kind.clone(), fg(th().accent).add_modifier(Modifier::BOLD)),
         Span::raw(" "),
-        Span::styled(title.clone(), fg(FG)),
+        Span::styled(title.clone(), fg(th().text)),
     ];
     if let Some((t, c)) = tag {
         spans.push(Span::raw(" "));
-        spans.push(Span::styled(format!(" {t} "), Style::new().fg(c).bg(BORDER)));
+        spans.push(Span::styled(format!(" {t} "), Style::new().fg(c).bg(th().line)));
     }
     if !meta.is_empty() {
         let used = fixed + title.width();
         spans.push(Span::raw(" ".repeat(width.saturating_sub(used + meta.width()).max(2))));
-        spans.push(Span::styled(meta, fg(if running { FG } else { DIM })));
+        spans.push(Span::styled(meta, fg(if running { th().text } else { th().dim })));
     }
     out.push(Line::from(spans));
 
@@ -1020,7 +1020,7 @@ fn card_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Lin
     let now_line = |now: &str| {
         Line::from(vec![
             Span::raw(pad.clone()),
-            Span::styled(truncate(now, width.saturating_sub(pad.len()).max(10)), fg(if st == SubState::Err { RED } else { DIM })),
+            Span::styled(truncate(now, width.saturating_sub(pad.len()).max(10)), fg(if st == SubState::Err { th().red } else { th().dim })),
         ])
     };
     if !(a.expanded || *open) {
@@ -1035,25 +1035,25 @@ fn card_lines(v: &View, e: &Entry, width: usize, nested: bool, out: &mut Vec<Lin
     let prompt = str_field(input, "prompt").unwrap_or("");
     if !prompt.trim().is_empty() {
         const MAX: usize = 6;
-        body.push(Line::from(Span::styled("Prompt", fg(DIM).add_modifier(Modifier::BOLD))));
+        body.push(Line::from(Span::styled("Prompt", fg(th().dim).add_modifier(Modifier::BOLD))));
         let lines: Vec<&str> = prompt.trim().lines().collect();
         for l in lines.iter().take(MAX) {
-            body.push(Line::from(Span::styled(format!("  {l}"), fg(DIM))));
+            body.push(Line::from(Span::styled(format!("  {l}"), fg(th().dim))));
         }
         if lines.len() > MAX {
-            body.push(Line::from(Span::styled(format!("  … +{} lines", lines.len() - MAX), fg(DIM))));
+            body.push(Line::from(Span::styled(format!("  … +{} lines", lines.len() - MAX), fg(th().dim))));
         }
     }
     body.extend(list_lines(v, children, inner, true));
     if running && children.is_empty() {
-        body.push(Line::from(Span::styled(now, fg(DIM))));
+        body.push(Line::from(Span::styled(now, fg(th().dim))));
     }
     if !report.trim().is_empty() {
         let label = if st == SubState::Err { "Error" } else { "Report" };
-        body.push(Line::from(Span::styled(label, fg(if st == SubState::Err { RED } else { DIM }).add_modifier(Modifier::BOLD))));
+        body.push(Line::from(Span::styled(label, fg(if st == SubState::Err { th().red } else { th().dim }).add_modifier(Modifier::BOLD))));
         push_markdown(&mut body, report.trim(), Span::raw("  "), inner);
     }
-    out.extend(nest(body, width, if running { BLUE } else { BORDER_HI }));
+    out.extend(nest(body, width, if running { th().blue } else { th().line_hi }));
 }
 
 /// Whether the lines under the conversation say the agent is at work.
@@ -1069,9 +1069,9 @@ fn conversation_lines(a: &Agent, show_cost: bool, width: u16) -> Vec<Line<'stati
     let mut out = list_lines(&v, &a.entries, width, false);
     if !a.streaming.is_empty() {
         out.push(Line::default());
-        push_markdown(&mut out, &a.streaming, Span::styled("⏺ ", fg(FG)), width);
+        push_markdown(&mut out, &a.streaming, Span::styled("⏺ ", fg(th().text)), width);
         if let Some(last) = out.last_mut() {
-            last.spans.push(Span::styled("▍", fg(FG)));
+            last.spans.push(Span::styled("▍", fg(th().text)));
         }
     }
     if is_working(a) {
@@ -1149,7 +1149,7 @@ fn permission_lines(p: &Permission, cwd: &std::path::Path) -> Vec<Line<'static>>
     const MAX: usize = 40;
     let mut out = Vec::new();
     if let Some(r) = &p.reason {
-        out.push(Line::from(Span::styled(r.clone(), fg(DIM))));
+        out.push(Line::from(Span::styled(r.clone(), fg(th().dim))));
         out.push(Line::default());
     }
     let s = |k| str_field(&p.input, k).unwrap_or("");
@@ -1160,49 +1160,49 @@ fn permission_lines(p: &Permission, cwd: &std::path::Path) -> Vec<Line<'static>>
         "Bash" => {
             for (i, l) in s("command").lines().take(MAX).enumerate() {
                 let lead = if i == 0 { "$ " } else { "  " };
-                out.push(Line::from(vec![Span::styled(lead, fg(ACCENT)), Span::styled(l.to_string(), fg(BRIGHT))]));
+                out.push(Line::from(vec![Span::styled(lead, fg(th().accent)), Span::styled(l.to_string(), fg(th().bright))]));
             }
             if !s("description").is_empty() {
-                out.push(Line::from(Span::styled(s("description").to_string(), fg(DIM))));
+                out.push(Line::from(Span::styled(s("description").to_string(), fg(th().dim))));
             }
         }
         "Edit" => {
-            out.push(Line::from(Span::styled(short_path(s("file_path"), cwd), fg(DIM))));
+            out.push(Line::from(Span::styled(short_path(s("file_path"), cwd), fg(th().dim))));
             // Lines shared at the start and end are context, not changes.
             let old: Vec<&str> = s("old_string").lines().collect();
             let new: Vec<&str> = s("new_string").lines().collect();
             let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
             let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
-            let context = |l: &str| Line::from(Span::styled(format!("  {l}"), fg(DIM)));
+            let context = |l: &str| Line::from(Span::styled(format!("  {l}"), fg(th().dim)));
             for l in &old[head.saturating_sub(2)..head] {
                 out.push(context(l));
             }
             for l in old[head..old.len() - tail].iter().take(MAX / 2) {
-                out.push(diff_line("-", l, RED, DIFF_DEL_BG));
+                out.push(diff_line("-", l, th().red, th().del_bg));
             }
             for l in new[head..new.len() - tail].iter().take(MAX / 2) {
-                out.push(diff_line("+", l, GREEN, DIFF_ADD_BG));
+                out.push(diff_line("+", l, th().green, th().add_bg));
             }
             for l in old[old.len() - tail..].iter().take(2) {
                 out.push(context(l));
             }
         }
         "Write" => {
-            out.push(Line::from(Span::styled(short_path(s("file_path"), cwd), fg(DIM))));
+            out.push(Line::from(Span::styled(short_path(s("file_path"), cwd), fg(th().dim))));
             let content = s("content");
             for l in content.lines().take(MAX) {
-                out.push(diff_line("+", l, GREEN, DIFF_ADD_BG));
+                out.push(diff_line("+", l, th().green, th().add_bg));
             }
             let n = content.lines().count();
             if n > MAX {
-                out.push(Line::from(Span::styled(format!("… +{} lines", n - MAX), fg(DIM))));
+                out.push(Line::from(Span::styled(format!("… +{} lines", n - MAX), fg(th().dim))));
             }
         }
         "ExitPlanMode" => push_markdown(&mut out, s("plan"), Span::raw(""), 96),
         _ => {
             let pretty = serde_json::to_string_pretty(&p.input).unwrap_or_default();
             for l in pretty.lines().take(MAX) {
-                out.push(Line::from(Span::styled(l.to_string(), fg(FG))));
+                out.push(Line::from(Span::styled(l.to_string(), fg(th().text))));
             }
         }
     }
@@ -1218,27 +1218,27 @@ fn draw_permission(f: &mut Frame, area: Rect, p: &Permission, from: Option<&str>
     f.render_widget(Clear, rect);
     let title = if p.tool == "ExitPlanMode" { " Approve the plan? ".to_string() } else { format!(" Allow {}? ", p.tool) };
     let counter = format!(" 1 / {count} ");
-    let mut head = vec![Span::styled(title.clone(), Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD))];
+    let mut head = vec![Span::styled(title.clone(), Style::new().fg(th().ink).bg(th().warn).add_modifier(Modifier::BOLD))];
     if let Some(from) = from {
         let room = (w as usize).saturating_sub(title.width() + counter.width() + 10);
         if room >= 8 {
-            head.push(Span::styled(format!(" from {} ", truncate(from, room)), fg(DIM)));
+            head.push(Span::styled(format!(" from {} ", truncate(from, room)), fg(th().dim)));
         }
     }
     let block = Block::bordered()
         .border_type(BorderType::Thick)
-        .border_style(fg(ACCENT))
-        .style(Style::new().bg(DARK))
+        .border_style(fg(th().warn))
+        .style(Style::new().bg(th().ink))
         .title(Line::from(head))
-        .title(Line::from(Span::styled(counter, fg(ACCENT))).right_aligned());
+        .title(Line::from(Span::styled(counter, fg(th().warn))).right_aligned());
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     let [content, _, foot] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(1)]).areas(inner);
     let content = Rect::new(content.x + 1, content.y, content.width.saturating_sub(2), content.height);
     f.render_widget(Paragraph::new(body).wrap(Wrap { trim: false }), content);
     let chip = |k: &str, t: &str, primary: bool| {
-        let style = if primary { Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD) } else { fg(FG) };
-        [Span::styled(format!(" {k} "), style), Span::styled(format!(" {t}   "), fg(if primary { FG } else { DIM }))]
+        let style = if primary { Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD) } else { fg(th().text) };
+        [Span::styled(format!(" {k} "), style), Span::styled(format!(" {t}   "), fg(if primary { th().text } else { th().dim }))]
     };
     let mut spans = vec![Span::raw(" ")];
     if typing {
@@ -1259,14 +1259,14 @@ fn draw_deny(f: &mut Frame, area: Rect, reason: &TextInput) {
     let rect = centered(area, area.width.saturating_sub(4).min(80), 5);
     f.render_widget(Clear, rect);
     let block = Block::bordered()
-        .border_style(fg(RED))
-        .style(Style::new().bg(DARK))
-        .title(Span::styled(" Reason for denying (Claude sees it) ", fg(RED)));
+        .border_style(fg(th().red))
+        .style(Style::new().bg(th().ink))
+        .title(Span::styled(" Reason for denying (Claude sees it) ", fg(th().red)));
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(vec![Span::styled(" › ", fg(RED)), Span::styled(reason.text.clone(), fg(BRIGHT))]),
+            Line::from(vec![Span::styled(" › ", fg(th().red)), Span::styled(reason.text.clone(), fg(th().bright))]),
             Line::default(),
             Line::from(vec![key(" Enter"), hint(" deny and send  "), key("Esc"), hint(" back")]),
         ]),
@@ -1278,7 +1278,7 @@ fn draw_deny(f: &mut Frame, area: Rect, reason: &TextInput) {
 
 /// `expand`: offer ⌃O, saying whether it would open the transcript (false) or fold it back (true).
 fn draw_input(f: &mut Frame, area: Rect, input: &TextInput, attachments: &[String], insert: bool, expand: Option<bool>) {
-    let mut block = Block::bordered().border_style(fg(if insert { ACCENT } else { BORDER_HI }));
+    let mut block = Block::bordered().border_style(fg(if insert { th().accent } else { th().line_hi }));
     if let Some(open) = expand {
         block = block.title_bottom(Line::from(vec![key(" ⌃O"), hint(if open { " collapse " } else { " expand " })]).right_aligned());
     }
@@ -1288,17 +1288,17 @@ fn draw_input(f: &mut Frame, area: Rect, input: &TextInput, attachments: &[Strin
     let first = crow.saturating_sub(5);
     let mut lines: Vec<Line> = Vec::new();
     if input.text.is_empty() {
-        lines.push(Line::from(vec![Span::styled(" › ", fg(ACCENT)), hint("Message (drop images or ⌃V)")]));
+        lines.push(Line::from(vec![Span::styled(" › ", fg(th().accent)), hint("Message (drop images or ⌃V)")]));
     } else {
         for (i, l) in rows.into_iter().enumerate().skip(first).take(6) {
-            let prefix = if i == 0 { Span::styled(" › ", fg(ACCENT)) } else { Span::raw("   ") };
-            lines.push(Line::from(vec![prefix, Span::styled(l, fg(BRIGHT))]));
+            let prefix = if i == 0 { Span::styled(" › ", fg(th().accent)) } else { Span::raw("   ") };
+            lines.push(Line::from(vec![prefix, Span::styled(l, fg(th().bright))]));
         }
     }
     if !attachments.is_empty() {
         let mut chips = vec![Span::raw("   ")];
         for name in attachments {
-            chips.push(Span::styled(format!(" ▣ {name} "), Style::new().fg(BLUE).bg(CHIP_BG)));
+            chips.push(Span::styled(format!(" ▣ {name} "), Style::new().fg(th().blue).bg(th().chip_bg)));
             chips.push(Span::raw(" "));
         }
         lines.push(Line::from(chips));
@@ -1321,13 +1321,7 @@ pub fn spinner() -> &'static str {
     FRAMES[(clock_ms() / 80) as usize % FRAMES.len()]
 }
 
-fn lerp(a: (u8, u8, u8), b: (u8, u8, u8), t: f32) -> Color {
-    let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
-    Color::Rgb(mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
-}
 
-const GLOW_LOW: (u8, u8, u8) = (0xb9, 0x7a, 0x2c);
-const GLOW_HIGH: (u8, u8, u8) = (0xff, 0xf2, 0xd8);
 
 /// Text with a band of light sweeping across it.
 fn shimmer(text: &str) -> Vec<Span<'static>> {
@@ -1338,7 +1332,7 @@ fn shimmer(text: &str) -> Vec<Span<'static>> {
         .enumerate()
         .map(|(i, c)| {
             let glow = (1.0 - (i as f32 - pos).abs() / 4.5).clamp(0.0, 1.0);
-            Span::styled(c.to_string(), Style::new().fg(lerp(GLOW_LOW, GLOW_HIGH, glow)).add_modifier(Modifier::BOLD))
+            Span::styled(c.to_string(), Style::new().fg(mix(th().accent_deep, th().glow, glow)).add_modifier(Modifier::BOLD))
         })
         .collect()
 }
@@ -1348,7 +1342,7 @@ fn pulse() -> Span<'static> {
     const FRAMES: [&str; 8] = ["·", "✢", "✳", "✶", "✻", "✶", "✳", "✢"];
     let step = (clock_ms() / 130) as usize % FRAMES.len();
     let glow = 1.0 - (step as f32 - 4.0).abs() / 4.0;
-    Span::styled(format!("{} ", FRAMES[step]), Style::new().fg(lerp(GLOW_LOW, (0xff, 0xc4, 0x6b), glow)))
+    Span::styled(format!("{} ", FRAMES[step]), Style::new().fg(mix(th().accent_deep, th().accent, glow)))
 }
 
 fn fmt_elapsed(secs: u64) -> String {
@@ -1386,14 +1380,14 @@ fn working_lines(a: &Agent, width: usize) -> Vec<Line<'static>> {
     first.extend(shimmer(&verb));
     let room = width.saturating_sub(verb.width() + 8);
     if !detail.is_empty() && room > 8 {
-        first.push(Span::styled(format!("  {}", truncate(&detail, room)), fg(DIM)));
+        first.push(Span::styled(format!("  {}", truncate(&detail, room)), fg(th().dim)));
     }
 
     let secs = a.turn_started.unwrap_or(a.started).elapsed().as_secs();
     // Tool calls this turn, subagents' own included.
     let from = a.entries.iter().rposition(|e| matches!(e, Entry::User { .. })).map_or(0, |i| i + 1);
     let tools = count_tools(&a.entries[from..]);
-    let mut second = vec![Span::raw("    "), Span::styled(fmt_elapsed(secs), fg(FG))];
+    let mut second = vec![Span::raw("    "), Span::styled(fmt_elapsed(secs), fg(th().text))];
     if tools > 0 {
         second.push(hint(&format!(" · {tools} {}", if tools == 1 { "tool" } else { "tools" })));
     }
@@ -1407,15 +1401,15 @@ fn working_lines(a: &Agent, width: usize) -> Vec<Line<'static>> {
 pub fn state_look(a: &Agent) -> (&'static str, Color, String) {
     let act = a.activity.clone().unwrap_or_default();
     match a.state {
-        AgentState::New => ("○", DIM, "Not started".into()),
-        AgentState::Starting => (spinner(), DIM, "Starting".into()),
-        AgentState::Running if act.is_empty() => (spinner(), GREEN, "Running".into()),
-        AgentState::Running => (spinner(), GREEN, format!("Running · {act}")),
-        AgentState::Responding => (spinner(), BLUE, "Responding".into()),
-        AgentState::Waiting => ("◐", ACCENT, format!("Needs approval · {act}")),
-        AgentState::Idle => ("✓", DIM, "Idle".into()),
-        AgentState::Error => ("✗", RED, "Error".into()),
-        AgentState::Closed => ("·", DIM, "Ended".into()),
+        AgentState::New => ("○", th().dim, "Not started".into()),
+        AgentState::Starting => (spinner(), th().dim, "Starting".into()),
+        AgentState::Running if act.is_empty() => (spinner(), th().green, "Running".into()),
+        AgentState::Running => (spinner(), th().green, format!("Running · {act}")),
+        AgentState::Responding => (spinner(), th().blue, "Responding".into()),
+        AgentState::Waiting => ("◐", th().warn, format!("Needs approval · {act}")),
+        AgentState::Idle => ("✓", th().dim, "Idle".into()),
+        AgentState::Error => ("✗", th().red, "Error".into()),
+        AgentState::Closed => ("·", th().dim, "Ended".into()),
     }
 }
 

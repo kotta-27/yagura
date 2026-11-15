@@ -274,6 +274,7 @@ pub fn run() -> anyhow::Result<()> {
     let bridge = Bridge::spawn(tx.clone())?;
     let config = Config::load();
     crate::style::set_prefix_label(&crate::config::key_label(&config.prefix));
+    crate::style::set_theme(config.theme.as_deref());
     let mut server = Server {
         config,
         spaces: Vec::new(),
@@ -1110,6 +1111,7 @@ impl Server {
             ("Model", models.iter().map(|m| (m.value.clone(), m.display_name.clone())).collect(), self.config.agent.model.clone()),
             ("Permission mode", PERMISSION_MODES.iter().map(|m| pair(m, m)).collect(), self.config.agent.mode.clone()),
             ("Sound when done", vec![pair("on", "On"), pair("off", "Off")], (if self.config.sound { "on" } else { "off" }).into()),
+            ("Theme", crate::style::themes().iter().map(|t| pair(&t.id, &t.name)).collect(), crate::style::theme().id.clone()),
             // No choices: Enter waits for a key press instead. Stays last (CapturePrefix returns to it).
             ("Command key", Vec::new(), crate::config::key_label(&self.config.prefix)),
         ]
@@ -1130,6 +1132,10 @@ impl Server {
             2 => self.config.agent.model = next,
             3 => self.config.agent.mode = next,
             4 => self.config.sound = next == "on",
+            5 => {
+                crate::style::set_theme(Some(&next));
+                self.config.theme = Some(next);
+            }
             _ => {}
         }
         self.config.save();

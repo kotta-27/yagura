@@ -391,8 +391,8 @@ impl WebPane {
             }
             None => {
                 let msg = match &self.error {
-                    Some(e) => Span::styled(truncate(e, body.width as usize), fg(RED)),
-                    None => Span::styled("Opening the page…", fg(BLUE)),
+                    Some(e) => Span::styled(truncate(e, body.width as usize), fg(th().red)),
+                    None => Span::styled("Opening the page…", fg(th().blue)),
                 };
                 f.render_widget(Paragraph::new(msg).alignment(ratatui::layout::Alignment::Center), centered(body, body.width, 1));
             }
@@ -400,14 +400,14 @@ impl WebPane {
     }
 
     fn draw_bar(&mut self, f: &mut Frame, bar: Rect, focused: bool) {
-        f.render_widget(ratatui::widgets::Block::new().style(Style::new().bg(BAR)), bar);
+        f.render_widget(ratatui::widgets::Block::new().style(Style::new().bg(th().bar)), bar);
         self.buttons.clear();
         if self.select.is_some() {
             let right = Line::from(vec![key("Esc"), hint(" cancel ")]);
             let room = (bar.width as usize).saturating_sub(right.width() + 12);
             f.render_widget(
                 Paragraph::new(Line::from(vec![
-                    Span::styled(" Select area ", Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD)),
+                    Span::styled(" Select area ", Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD)),
                     hint(&truncate("  Drag to select an area, or click an element; it goes to the agent's input", room)),
                 ])),
                 bar,
@@ -418,7 +418,7 @@ impl WebPane {
         if let Some(edit) = &self.url_edit {
             let (text, col) = edit.scrolled(bar.width.saturating_sub(8));
             f.render_widget(
-                Paragraph::new(Line::from(vec![Span::styled(" URL › ", fg(ACCENT).add_modifier(Modifier::BOLD)), Span::styled(text, fg(BRIGHT))])),
+                Paragraph::new(Line::from(vec![Span::styled(" URL › ", fg(th().accent).add_modifier(Modifier::BOLD)), Span::styled(text, fg(th().bright))])),
                 bar,
             );
             if focused {
@@ -449,7 +449,7 @@ impl WebPane {
         let title = if self.title.is_empty() { String::new() } else { format!("  {}", self.title) };
         let title = truncate(&title, room.saturating_sub(unicode_width::UnicodeWidthStr::width(url.as_str())));
         f.render_widget(
-            Paragraph::new(Line::from(vec![Span::styled(" ◎ ", fg(GREEN)), Span::styled(url, fg(FG)), Span::styled(title, fg(DIM))])),
+            Paragraph::new(Line::from(vec![Span::styled(" ◎ ", fg(th().green)), Span::styled(url, fg(th().text)), Span::styled(title, fg(th().dim))])),
             bar,
         );
         f.render_widget(Paragraph::new(Line::from(spans)).alignment(ratatui::layout::Alignment::Right), bar);

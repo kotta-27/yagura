@@ -62,8 +62,9 @@ impl vt100::Callbacks for Replies {
     // Foreground / background color queries (used to pick a light or dark theme).
     fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
         match params {
-            [b"10", b"?"] => self.out.extend_from_slice(b"\x1b]10;rgb:d6d6/d9d9/e0e0\x1b\\"),
-            [b"11", b"?"] => self.out.extend_from_slice(b"\x1b]11;rgb:0f0f/1111/1515\x1b\\"),
+            // The theme's text and ground: a program that asks picks its light or dark look to match.
+            [b"10", b"?"] => self.out.extend_from_slice(osc_color(10, crate::style::th().text).as_bytes()),
+            [b"11", b"?"] => self.out.extend_from_slice(osc_color(11, crate::style::th().ground).as_bytes()),
             _ => {}
         }
     }
@@ -393,16 +394,23 @@ fn has_visible_text(bytes: &[u8]) -> bool {
     false
 }
 
-fn color(c: vt100::Color) -> Color {
+/// A cell's colour in the theme: the default as the theme's text or ground, the 16 named colours in its hues.
+fn color(c: vt100::Color, default: Color) -> Color {
     match c {
-        vt100::Color::Default => Color::Reset,
-        vt100::Color::Idx(i) => Color::Indexed(i),
+        vt100::Color::Default => default,
+        vt100::Color::Idx(i) => crate::style::ansi(i),
         vt100::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
     }
 }
 
+/// The answer to an OSC 10 / 11 query: "ESC ] 10 ; rgb:rrrr/gggg/bbbb ESC \\".
+fn osc_color(n: u8, c: Color) -> String {
+    let (r, g, b) = crate::style::rgb(c);
+    format!("\x1b]{n};rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}\x1b\\")
+}
+
 fn cell_style(cell: &vt100::Cell) -> Style {
-    let mut style = Style::new().fg(color(cell.fgcolor())).bg(color(cell.bgcolor()));
+    let mut style = Style::new().fg(color(cell.fgcolor(), crate::style::th().text)).bg(color(cell.bgcolor(), crate::style::th().ground));
     let mut m = Modifier::empty();
     if cell.bold() {
         m |= Modifier::BOLD;

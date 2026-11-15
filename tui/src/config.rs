@@ -15,6 +15,9 @@ pub struct Config {
     pub agent: AgentDefaults,
     /// false: no sound when an agent finishes.
     pub sound: bool,
+    /// A theme's id (app/src/shared/themes.json), shared with the app. None: the default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
     /// Settings the app keeps in the same file; written back as they were.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
@@ -39,6 +42,7 @@ impl Default for Config {
             new_tab: "agent".into(),
             agent: AgentDefaults::default(),
             sound: true,
+            theme: None,
             other: Default::default(),
         }
     }

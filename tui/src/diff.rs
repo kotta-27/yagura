@@ -75,10 +75,10 @@ impl Status {
 
     fn color(self) -> Color {
         match self {
-            Status::Modified => ACCENT,
-            Status::Added => GREEN,
-            Status::Deleted => RED,
-            Status::Renamed => BLUE,
+            Status::Modified => th().accent,
+            Status::Added => th().green,
+            Status::Deleted => th().red,
+            Status::Renamed => th().blue,
         }
     }
 }
@@ -878,7 +878,7 @@ impl DiffPane {
             None
         };
         if let Some((title, sub)) = blank {
-            let color = if self.loaded { FG } else { BLUE };
+            let color = if self.loaded { th().text } else { th().blue };
             let t = vec![Line::from(Span::styled(title, fg(color))), Line::from(hint(&sub))];
             f.render_widget(Paragraph::new(t).alignment(Alignment::Center), centered(stream, stream.width, 2));
             return;
@@ -897,13 +897,13 @@ impl DiffPane {
     }
 
     fn draw_bar(&mut self, f: &mut Frame, bar: Rect) {
-        f.buffer_mut().set_style(bar, Style::new().bg(BAR));
+        f.buffer_mut().set_style(bar, Style::new().bg(th().bar));
         self.scope_hits.clear();
         let mut spans = vec![Span::raw(" ")];
         let mut x = bar.x + 1;
         for s in Scope::ALL {
             let label = format!(" {} ", s.name());
-            let style = if s == self.scope { Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD) } else { fg(DIM) };
+            let style = if s == self.scope { Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD) } else { fg(th().dim) };
             let w = label.width() as u16;
             self.scope_hits.push((Rect::new(x, bar.y, w, 1), s));
             x += w + 1;
@@ -916,8 +916,8 @@ impl DiffPane {
             let n = self.files.len();
             let right = Line::from(vec![
                 hint(&format!("{n} {} ", if n == 1 { "file" } else { "files" })),
-                Span::styled(format!("+{add}"), fg(GREEN)),
-                Span::styled(format!(" −{del} "), fg(RED)),
+                Span::styled(format!("+{add}"), fg(th().green)),
+                Span::styled(format!(" −{del} "), fg(th().red)),
             ]);
             if right.width() as u16 + x - bar.x < bar.width {
                 f.render_widget(right.alignment(Alignment::Right), bar);
@@ -936,7 +936,7 @@ impl DiffPane {
         let mut spans = vec![Span::raw(" ")];
         if !self.comments.is_empty() && self.draft.is_none() {
             let n = self.comments.len();
-            spans.push(Span::styled(format!("{n} {}  ", if n == 1 { "comment" } else { "comments" }), fg(ACCENT)));
+            spans.push(Span::styled(format!("{n} {}  ", if n == 1 { "comment" } else { "comments" }), fg(th().accent)));
         }
         for (i, (k, what)) in keys.iter().enumerate() {
             if i > 0 {
@@ -957,36 +957,36 @@ impl DiffPane {
         let w = r.width as usize;
         let mark = |g: usize| {
             if g == self.current {
-                Span::styled("▎", fg(if focused { ACCENT } else { DIM }))
+                Span::styled("▎", fg(if focused { th().accent } else { th().dim }))
             } else {
                 Span::raw(" ")
             }
         };
         let line = match row {
             Row::Gap => return,
-            Row::AdriftTitle => Line::from(Span::styled(" Comments on lines no longer in the diff", fg(ACCENT))),
+            Row::AdriftTitle => Line::from(Span::styled(" Comments on lines no longer in the diff", fg(th().accent))),
             Row::Adrift(ci) => {
                 let c = &self.comments[ci];
                 let at = format!("   {}:{} ", c.file, c.line);
                 let room = w.saturating_sub(at.width());
-                Line::from(vec![hint(&at), Span::styled(fit(&clean(&c.text), room), fg(FG))])
+                Line::from(vec![hint(&at), Span::styled(fit(&clean(&c.text), room), fg(th().text))])
             }
             Row::File(fi) => {
                 let file = &self.files[fi];
-                f.buffer_mut().set_style(r, Style::new().bg(BAR));
+                f.buffer_mut().set_style(r, Style::new().bg(th().bar));
                 let path = match &file.old_path {
                     Some(old) => format!("{old} → {}", file.path),
                     None => file.path.clone(),
                 };
                 let mut counts = Vec::new();
                 if file.add > 0 || file.del > 0 {
-                    counts.push(Span::styled(format!("  +{}", file.add), fg(GREEN)));
-                    counts.push(Span::styled(format!(" −{}", file.del), fg(RED)));
+                    counts.push(Span::styled(format!("  +{}", file.add), fg(th().green)));
+                    counts.push(Span::styled(format!(" −{}", file.del), fg(th().red)));
                 }
                 let used = 4 + counts.iter().map(Span::width).sum::<usize>();
                 let mut spans = vec![
                     Span::styled(format!(" {} ", file.status.letter()), fg(file.status.color()).add_modifier(Modifier::BOLD)),
-                    Span::styled(fit(&clean(&path), w.saturating_sub(used)), fg(BRIGHT).add_modifier(Modifier::BOLD)),
+                    Span::styled(fit(&clean(&path), w.saturating_sub(used)), fg(th().bright).add_modifier(Modifier::BOLD)),
                 ];
                 spans.extend(counts);
                 Line::from(spans)
@@ -1005,7 +1005,7 @@ impl DiffPane {
             Row::Hunk(fi, hi, g) => {
                 let h = &self.files[fi].hunks[hi];
                 let on = g == self.current;
-                let range = Span::styled(h.range.clone(), if on { fg(BLUE).add_modifier(Modifier::BOLD) } else { fg(BLUE) });
+                let range = Span::styled(h.range.clone(), if on { fg(th().blue).add_modifier(Modifier::BOLD) } else { fg(th().blue) });
                 let room = w.saturating_sub(2 + h.range.width());
                 Line::from(vec![mark(g), Span::raw(" "), range, hint(&fit(&format!(" {}", clean(&h.context)), room))])
             }
@@ -1014,9 +1014,9 @@ impl DiffPane {
                 let d = self.digits;
                 let num = |n: Option<u32>| n.map_or(" ".repeat(d), |n| format!("{n:>d$}"));
                 let (sign, color, bg) = match l.kind {
-                    Kind::Add => ("+", GREEN, Some(DIFF_ADD_BG)),
-                    Kind::Del => ("-", RED, Some(DIFF_DEL_BG)),
-                    Kind::Ctx => (" ", FG, None),
+                    Kind::Add => ("+", th().green, Some(th().add_bg)),
+                    Kind::Del => ("-", th().red, Some(th().del_bg)),
+                    Kind::Ctx => (" ", th().text, None),
                 };
                 if let Some(bg) = bg {
                     f.buffer_mut().set_style(r, Style::new().bg(bg));
@@ -1029,28 +1029,28 @@ impl DiffPane {
                     hint(&num(l.new)),
                     Span::raw(" "),
                     Span::styled(sign, fg(color)),
-                    Span::styled(fit(&clean(&l.text), room), fg(FG)),
+                    Span::styled(fit(&clean(&l.text), room), fg(th().text)),
                 ])
             }
             Row::Comment(ci) => {
-                f.buffer_mut().set_style(r, Style::new().bg(CHIP_BG));
+                f.buffer_mut().set_style(r, Style::new().bg(th().chip_bg));
                 let room = w.saturating_sub(self.gutter() + 2);
                 Line::from(vec![
                     Span::raw(" ".repeat(self.gutter())),
-                    Span::styled("» ", fg(ACCENT)),
-                    Span::styled(fit(&clean(&self.comments[ci].text), room), fg(BRIGHT)),
+                    Span::styled("» ", fg(th().accent)),
+                    Span::styled(fit(&clean(&self.comments[ci].text), room), fg(th().bright)),
                 ])
             }
             Row::Draft => {
                 let Some(d) = &self.draft else { return };
-                f.buffer_mut().set_style(r, Style::new().bg(CHIP_BG));
+                f.buffer_mut().set_style(r, Style::new().bg(th().chip_bg));
                 let lead = self.gutter() + 2;
                 let (text, col) = d.input.scrolled(r.width.saturating_sub(lead as u16 + 1));
                 if focused {
                     f.set_cursor_position((r.x + lead as u16 + col, r.y));
                 }
-                let lead_text = if text.is_empty() { hint("Comment on this line") } else { Span::styled(text, fg(BRIGHT)) };
-                Line::from(vec![Span::raw(" ".repeat(self.gutter())), Span::styled("› ", fg(ACCENT)), lead_text])
+                let lead_text = if text.is_empty() { hint("Comment on this line") } else { Span::styled(text, fg(th().bright)) };
+                Line::from(vec![Span::raw(" ".repeat(self.gutter())), Span::styled("› ", fg(th().accent)), lead_text])
             }
         };
         f.render_widget(line, r);
@@ -1360,8 +1360,8 @@ Binary files /dev/null and b/pic.png differ
         assert_eq!(rows[4], "▎  2     -two");
         assert_eq!(rows[5], "▎      2 +TWO");
         assert!(rows[11].starts_with(" j k hunk  [ ] file  1 2 3 view  c comment  r refresh  ⌘↩/⌃S send"), "{}", rows[11]);
-        assert_eq!(buf[(6, 5)].bg, DIFF_ADD_BG);
-        assert_eq!(buf[(6, 4)].bg, DIFF_DEL_BG);
-        assert_eq!(buf[(1, 0)].bg, ACCENT, "the current scope is marked");
+        assert_eq!(buf[(6, 5)].bg, th().add_bg);
+        assert_eq!(buf[(6, 4)].bg, th().del_bg);
+        assert_eq!(buf[(1, 0)].bg, th().accent, "the current scope is marked");
     }
 }

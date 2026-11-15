@@ -24,6 +24,8 @@ const SIDEBAR_W: u16 = 30;
 pub fn draw(f: &mut Frame, s: &mut Server) {
     s.hits.clear();
     s.pane_rects.clear();
+    // The theme's ground under everything (the terminal's own background stays out of sight).
+    f.render_widget(Block::new().style(Style::new().fg(th().text).bg(th().ground)), f.area());
     let [side, main] = Layout::horizontal([Constraint::Length(SIDEBAR_W), Constraint::Min(20)]).areas(f.area());
     let [tabs, body, status] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(main);
     draw_sidebar(f, side, s);
@@ -99,16 +101,16 @@ fn counts(agents: &[&Agent]) -> Counts {
 fn badges(c: &Counts) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     if c.waiting > 0 {
-        out.push(Span::styled(format!(" Needs approval {} ", c.waiting), Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD)));
+        out.push(Span::styled(format!(" Needs approval {} ", c.waiting), Style::new().fg(th().ink).bg(th().warn).add_modifier(Modifier::BOLD)));
     }
     if c.working > 0 {
-        out.push(Span::styled(format!("{} Working {}", spinner(), c.working), fg(GREEN)));
+        out.push(Span::styled(format!("{} Working {}", spinner(), c.working), fg(th().green)));
     }
     if c.done > 0 {
-        out.push(Span::styled(format!("Done {}", c.done), fg(ACCENT)));
+        out.push(Span::styled(format!("Done {}", c.done), fg(th().accent)));
     }
     if c.error > 0 {
-        out.push(Span::styled(format!("Error {}", c.error), fg(RED)));
+        out.push(Span::styled(format!("Error {}", c.error), fg(th().red)));
     }
     out
 }
@@ -185,25 +187,25 @@ fn task_rows(a: &Agent) -> Vec<TaskRow> {
 fn task_lines(r: &TaskRow, w: usize, now: Instant) -> [Vec<Span<'static>>; 2] {
     let indent = 2 + 2 * r.depth.min(3);
     let (icon, color) = match r.mark {
-        Mark::Work => (spinner(), GREEN),
-        Mark::Wait => ("◐", ACCENT),
-        Mark::Done => ("●", ACCENT),
-        Mark::Sub => ("▪", BLUE),
-        Mark::SubWait => ("▪", ACCENT),
+        Mark::Work => (spinner(), th().green),
+        Mark::Wait => ("◐", th().warn),
+        Mark::Done => ("●", th().accent),
+        Mark::Sub => ("▪", th().blue),
+        Mark::SubWait => ("▪", th().warn),
     };
     let time = r.since.map(|t| fmt_elapsed(now.saturating_duration_since(t).as_secs())).unwrap_or_default();
     let title_w = w.saturating_sub(1 + indent + 2 + if time.is_empty() { 0 } else { time.width() + 1 });
     let title = clip(&r.title, title_w);
     let pad = " ".repeat(title_w.saturating_sub(title.width()) + usize::from(!time.is_empty()));
-    let title_style = if r.depth == 0 { fg(FG).add_modifier(Modifier::BOLD) } else { fg(FG) };
-    let doing_color = if matches!(r.mark, Mark::Wait | Mark::SubWait) { ACCENT } else { DIM };
+    let title_style = if r.depth == 0 { fg(th().text).add_modifier(Modifier::BOLD) } else { fg(th().text) };
+    let doing_color = if matches!(r.mark, Mark::Wait | Mark::SubWait) { th().warn } else { th().dim };
     [
         vec![
             Span::raw(" ".repeat(indent)),
             Span::styled(format!("{icon} "), fg(color)),
             Span::styled(title, title_style),
             Span::raw(pad),
-            Span::styled(time, fg(DIM)),
+            Span::styled(time, fg(th().dim)),
         ],
         vec![
             Span::raw(" ".repeat(indent + 2)),
@@ -233,15 +235,15 @@ fn wrap_spans(spans: Vec<Span<'static>>, w: usize, indent: &str) -> Vec<Vec<Span
 
 /// A space's card: name, branch and tabs, badges, then a row for each agent at work.
 fn space_lines(i: usize, sp: &Space, selected: bool, agents: &[&Agent], w: usize, now: Instant) -> Vec<Line<'static>> {
-    let bar = if selected { Span::styled("▌", fg(ACCENT)) } else { Span::raw(" ") };
+    let bar = if selected { Span::styled("▌", fg(th().accent)) } else { Span::raw(" ") };
     let line = |mut spans: Vec<Span<'static>>| {
         spans.insert(0, bar.clone());
         Line::from(spans)
     };
-    let name_style = if selected { fg(BRIGHT).add_modifier(Modifier::BOLD) } else { fg(FG).add_modifier(Modifier::BOLD) };
+    let name_style = if selected { fg(th().bright).add_modifier(Modifier::BOLD) } else { fg(th().text).add_modifier(Modifier::BOLD) };
     let num = format!("{} ", i + 1);
     let mut lines = vec![line(vec![
-        Span::styled(num.clone(), fg(DIM)),
+        Span::styled(num.clone(), fg(th().dim)),
         Span::styled(clip(&sp.name, w.saturating_sub(1 + num.width())), name_style),
     ])];
 
@@ -250,7 +252,7 @@ fn space_lines(i: usize, sp: &Space, selected: bool, agents: &[&Agent], w: usize
     let room = w.saturating_sub(1 + tabs.width() + 1);
     let branch = clip(&format!("  ⎇ {}", sp.branch.as_deref().unwrap_or("-")), room);
     let pad = " ".repeat(w.saturating_sub(1 + branch.width() + tabs.width()));
-    lines.push(line(vec![Span::styled(branch, fg(DIM)), Span::raw(pad), Span::styled(tabs, fg(DIM))]));
+    lines.push(line(vec![Span::styled(branch, fg(th().dim)), Span::raw(pad), Span::styled(tabs, fg(th().dim))]));
 
     for spans in wrap_spans(badges(&counts(agents)), w.saturating_sub(1), "  ") {
         lines.push(line(spans));
@@ -275,7 +277,7 @@ fn space_agents<'a>(s: &'a Server, sp: &Space) -> Vec<&'a Agent> {
 }
 
 fn draw_sidebar(f: &mut Frame, area: Rect, s: &mut Server) {
-    let block = Block::new().borders(ratatui::widgets::Borders::RIGHT).border_style(fg(BORDER));
+    let block = Block::new().borders(ratatui::widgets::Borders::RIGHT).border_style(fg(th().line));
     let inner = block.inner(area);
     f.render_widget(block, area);
     let usage = usage_lines(&s.usage, chrono::Local::now().naive_local(), inner.width as usize);
@@ -286,7 +288,7 @@ fn draw_sidebar(f: &mut Frame, area: Rect, s: &mut Server) {
         Constraint::Length(3),
     ])
     .areas(inner);
-    f.render_widget(Paragraph::new(Span::styled(" SPACES", fg(DIM).add_modifier(Modifier::BOLD))), head);
+    f.render_widget(Paragraph::new(Span::styled(" SPACES", fg(th().dim).add_modifier(Modifier::BOLD))), head);
     f.render_widget(Paragraph::new(usage), usage_area);
 
     let w = list.width as usize;
@@ -312,7 +314,7 @@ fn draw_sidebar(f: &mut Frame, area: Rect, s: &mut Server) {
         let h = (lines.len() as u16).min(list.bottom() - y);
         let rect = Rect::new(list.x, y, list.width, h);
         if i == s.active {
-            f.render_widget(Block::new().style(Style::new().bg(SEL_BG)), rect);
+            f.render_widget(Block::new().style(Style::new().bg(th().sel_bg)), rect);
         }
         f.render_widget(Paragraph::new(lines), rect);
         hits.push((Rect { height: (h + 1).min(list.bottom() - y), ..rect }, Hit::Space(i)));
@@ -320,7 +322,7 @@ fn draw_sidebar(f: &mut Frame, area: Rect, s: &mut Server) {
     }
     s.hits.extend(hits);
 
-    let foot_block = Block::new().borders(ratatui::widgets::Borders::TOP).border_style(fg(BORDER));
+    let foot_block = Block::new().borders(ratatui::widgets::Borders::TOP).border_style(fg(th().line));
     let foot_inner = foot_block.inner(foot);
     f.render_widget(foot_block, foot);
     let p = pfx();
@@ -418,9 +420,9 @@ fn usage_name(label: &str) -> String {
 /// The color of a share used, once it is worth noticing.
 fn level(pct: f64) -> Option<Color> {
     if pct >= 85.0 {
-        Some(RED)
+        Some(th().red)
     } else if pct >= 60.0 {
-        Some(ACCENT)
+        Some(th().accent)
     } else {
         None
     }
@@ -428,7 +430,7 @@ fn level(pct: f64) -> Option<Color> {
 
 fn meter(pct: f64, cells: usize, full: &str, empty: &str, color: Color) -> Vec<Span<'static>> {
     let filled = ((pct.clamp(0.0, 100.0) / 100.0) * cells as f64).round() as usize;
-    vec![Span::styled(full.repeat(filled), fg(color)), Span::styled(empty.repeat(cells - filled), fg(BORDER_HI))]
+    vec![Span::styled(full.repeat(filled), fg(color)), Span::styled(empty.repeat(cells - filled), fg(th().line_hi))]
 }
 
 /// Subscription usage from the CLI's /usage, `w` columns wide. The 5-hour window is the limit
@@ -438,7 +440,7 @@ fn usage_lines(items: &[UsageItem], now: NaiveDateTime, w: usize) -> Vec<Line<'s
     if items.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec![Line::default(), Line::from(Span::styled(" USAGE", fg(DIM).add_modifier(Modifier::BOLD)))];
+    let mut lines = vec![Line::default(), Line::from(Span::styled(" USAGE", fg(th().dim).add_modifier(Modifier::BOLD)))];
     let session = items.iter().find(|u| u.label == "Current session");
     if let Some(u) = session {
         let color = level(u.pct);
@@ -446,13 +448,13 @@ fn usage_lines(items: &[UsageItem], now: NaiveDateTime, w: usize) -> Vec<Line<'s
         let num = format!("{:.0}", u.pct);
         let pad = " ".repeat(w.saturating_sub(label.width() + num.width() + 2));
         lines.push(Line::from(vec![
-            Span::styled(label, fg(FG).add_modifier(Modifier::BOLD)),
+            Span::styled(label, fg(th().text).add_modifier(Modifier::BOLD)),
             Span::raw(pad),
-            Span::styled(num, fg(color.unwrap_or(BRIGHT)).add_modifier(Modifier::BOLD)),
-            Span::styled("%", fg(DIM)),
+            Span::styled(num, fg(color.unwrap_or(th().bright)).add_modifier(Modifier::BOLD)),
+            Span::styled("%", fg(th().dim)),
         ]));
         let mut bar = vec![Span::raw(" ")];
-        bar.extend(meter(u.pct, w.saturating_sub(2), "█", "░", color.unwrap_or(GREEN)));
+        bar.extend(meter(u.pct, w.saturating_sub(2), "█", "░", color.unwrap_or(th().green)));
         lines.push(Line::from(bar));
         if let Some(r) = u.resets.as_deref() {
             let left = reset_time(r, now).map(|t| time_left(t, now)).unwrap_or_default();
@@ -460,7 +462,7 @@ fn usage_lines(items: &[UsageItem], now: NaiveDateTime, w: usize) -> Vec<Line<'s
             lines.push(Line::from(if left.is_empty() {
                 vec![Span::raw(" "), hint(&at)]
             } else {
-                vec![Span::raw(" "), Span::styled(format!("{left} left"), fg(FG).add_modifier(Modifier::BOLD)), hint(&format!(" · {at}"))]
+                vec![Span::raw(" "), Span::styled(format!("{left} left"), fg(th().text).add_modifier(Modifier::BOLD)), hint(&format!(" · {at}"))]
             }));
         }
     }
@@ -473,9 +475,9 @@ fn usage_lines(items: &[UsageItem], now: NaiveDateTime, w: usize) -> Vec<Line<'s
         let color = level(u.pct);
         let name = clip(&usage_name(&u.label), NAME_W);
         let pct = format!("{:>4}", format!("{:.0}%", u.pct));
-        let mut spans = vec![Span::styled(format!(" {name}{} ", " ".repeat(NAME_W - name.width())), fg(DIM))];
-        spans.extend(meter(u.pct, w.saturating_sub(NAME_W + 3 + pct.width()), "━", "─", color.unwrap_or(DIM)));
-        spans.push(Span::styled(format!(" {pct}"), fg(color.unwrap_or(DIM))));
+        let mut spans = vec![Span::styled(format!(" {name}{} ", " ".repeat(NAME_W - name.width())), fg(th().dim))];
+        spans.extend(meter(u.pct, w.saturating_sub(NAME_W + 3 + pct.width()), "━", "─", color.unwrap_or(th().dim)));
+        spans.push(Span::styled(format!(" {pct}"), fg(color.unwrap_or(th().dim))));
         lines.push(Line::from(spans));
     }
     lines
@@ -497,7 +499,7 @@ fn tab_title(s: &Server, tab: &crate::server::Tab) -> String {
 }
 
 fn draw_tabbar(f: &mut Frame, area: Rect, s: &mut Server) {
-    f.render_widget(Block::new().style(Style::new().bg(BAR)), area);
+    f.render_widget(Block::new().style(Style::new().bg(th().bar)), area);
     let Some(space) = s.space() else { return };
     let mut x = area.x;
     let mut hits = Vec::new();
@@ -507,13 +509,13 @@ fn draw_tabbar(f: &mut Frame, area: Rect, s: &mut Server) {
         let label = format!(" {} {} ", i + 1, truncate(&tab_title(s, tab), 18));
         let w = label.width() as u16 + u16::from(waiting) * 2;
         let style = if i == space.active {
-            Style::new().bg(ACCENT).fg(DARK).add_modifier(Modifier::BOLD)
+            Style::new().bg(th().accent).fg(th().on_accent).add_modifier(Modifier::BOLD)
         } else {
-            Style::new().fg(DIM)
+            Style::new().fg(th().dim)
         };
         spans.push(Span::styled(label, style));
         if waiting {
-            spans.push(Span::styled("◐ ", fg(ACCENT)));
+            spans.push(Span::styled("◐ ", fg(th().accent)));
         }
         hits.push((Rect::new(x, area.y, w, 1), Hit::Tab(i)));
         x += w;
@@ -526,11 +528,11 @@ fn draw_tabbar(f: &mut Frame, area: Rect, s: &mut Server) {
     spans.push(new_tab);
     spans.push(hint(&key_hint));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
-    let right = Span::styled(format!("{} ", tilde(&space.cwd)), fg(DIM));
+    let right = Span::styled(format!("{} ", tilde(&space.cwd)), fg(th().dim));
     let room = area.width.saturating_sub(x - area.x + 18) as usize;
     if room > 8 {
         f.render_widget(
-            Paragraph::new(Span::styled(truncate(&right.content, room), fg(DIM))).alignment(Alignment::Right),
+            Paragraph::new(Span::styled(truncate(&right.content, room), fg(th().dim))).alignment(Alignment::Right),
             area,
         );
     }
@@ -572,12 +574,12 @@ fn draw_panes(f: &mut Frame, area: Rect, s: &mut Server) {
         };
         // A lone pane fills the tab without a frame; its name is already on the tab.
         let inner = if many {
-            let border = if focused { ACCENT } else { BORDER };
+            let border = if focused { th().accent } else { th().line };
             let block = Block::bordered()
                 .border_type(BorderType::Rounded)
                 .border_style(fg(border))
-                .title(Span::styled(title, fg(if focused { FG } else { DIM })))
-                .title(Line::from(Span::styled(extra.clone(), fg(DIM))).right_aligned());
+                .title(Span::styled(title, fg(if focused { th().text } else { th().dim })))
+                .title(Line::from(Span::styled(extra.clone(), fg(th().dim))).right_aligned());
             let inner = block.inner(rect);
             f.render_widget(block, rect);
             inner
@@ -598,7 +600,7 @@ fn draw_panes(f: &mut Frame, area: Rect, s: &mut Server) {
                     let tag = format!("{}· PgDn to return ", extra);
                     let w = tag.width() as u16;
                     let r = Rect::new(inner.right().saturating_sub(w), inner.y, w, 1);
-                    f.render_widget(Paragraph::new(Span::styled(tag, Style::new().fg(DARK).bg(BLUE))), r);
+                    f.render_widget(Paragraph::new(Span::styled(tag, Style::new().fg(th().ink).bg(th().blue))), r);
                 }
             }
             Pane::Agent(a) => agent_ui::draw_agent(f, inner, a, &s.picker, s.show_cost, active),
@@ -619,9 +621,9 @@ fn limit_spans(kind: &str, l: &Limit) -> Vec<Span<'static>> {
         other => other,
     };
     let color = match l.status.as_str() {
-        "rejected" => RED,
-        "allowed_warning" => ACCENT,
-        _ => DIM,
+        "rejected" => th().red,
+        "allowed_warning" => th().warn,
+        _ => th().dim,
     };
     let level = match (l.status.as_str(), l.utilization) {
         ("rejected", _) => "reached".to_string(),
@@ -643,16 +645,16 @@ fn limit_spans(kind: &str, l: &Limit) -> Vec<Span<'static>> {
 }
 
 fn draw_status(f: &mut Frame, area: Rect, s: &mut Server) {
-    f.render_widget(Block::new().style(Style::new().bg(BAR)), area);
+    f.render_widget(Block::new().style(Style::new().bg(th().bar)), area);
     let mut left = Vec::new();
     let mut open_web = None;
     if s.prefix {
-        left.push(Span::styled(format!(" {} ", pfx()), Style::new().bg(ACCENT).fg(DARK).add_modifier(Modifier::BOLD)));
+        left.push(Span::styled(format!(" {} ", pfx()), Style::new().bg(th().accent).fg(th().on_accent).add_modifier(Modifier::BOLD)));
         left.push(hint(" t tab  | - split  hjkl focus  x close  o preview  ( ) space  , settings  d detach  q quit  ? keys"));
     } else if let Some(id) = s.focused() {
         match s.panes.get(&id) {
             Some(Pane::Agent(a)) => {
-                left.push(Span::styled(" agent ", Style::new().bg(BORDER_HI).fg(FG)));
+                left.push(Span::styled(" agent ", Style::new().bg(th().line_hi).fg(th().text)));
                 if let Some((_, shown)) = a.preview_target() {
                     left.push(Span::raw("  "));
                     let at = Line::from(left.clone()).width() as u16;
@@ -672,7 +674,7 @@ fn draw_status(f: &mut Frame, area: Rect, s: &mut Server) {
                 }
             }
             Some(Pane::Term(t)) => {
-                left.push(Span::styled(" term ", Style::new().bg(BORDER_HI).fg(FG)));
+                left.push(Span::styled(" term ", Style::new().bg(th().line_hi).fg(th().text)));
                 // The button comes before the path, which can be long enough to push it off.
                 if let Some(url) = &t.local_url {
                     left.push(Span::raw("  "));
@@ -684,11 +686,11 @@ fn draw_status(f: &mut Frame, area: Rect, s: &mut Server) {
                 left.push(hint(&format!("  {}", tilde(&t.cwd))));
             }
             Some(Pane::Web(w)) => {
-                left.push(Span::styled(" web ", Style::new().bg(BORDER_HI).fg(FG)));
+                left.push(Span::styled(" web ", Style::new().bg(th().line_hi).fg(th().text)));
                 left.push(hint(&format!("  {}", w.url)));
             }
             Some(Pane::Diff(d)) => {
-                left.push(Span::styled(" changes ", Style::new().bg(BORDER_HI).fg(FG)));
+                left.push(Span::styled(" changes ", Style::new().bg(th().line_hi).fg(th().text)));
                 left.push(hint(&format!("  {}", tilde(&d.cwd))));
             }
             None => {}
@@ -706,7 +708,7 @@ fn draw_status(f: &mut Frame, area: Rect, s: &mut Server) {
 
     let mut right: Vec<Span> = Vec::new();
     match s.flash_text() {
-        Some((msg, err)) => right.push(Span::styled(format!("{msg} "), fg(if err { RED } else { GREEN }))),
+        Some((msg, err)) => right.push(Span::styled(format!("{msg} "), fg(if err { th().red } else { th().green }))),
         None => {
             for (kind, limit) in s.limits.iter().filter(|_| s.usage.is_empty()) {
                 right.extend(limit_spans(kind, limit));
@@ -727,9 +729,9 @@ fn modal(f: &mut Frame, rect: Rect, title: &str) -> Rect {
     f.render_widget(Clear, rect);
     let block = Block::bordered()
         .border_type(BorderType::Thick)
-        .border_style(fg(ACCENT))
-        .style(Style::new().bg(DARK))
-        .title(Span::styled(format!(" {title} "), Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD)));
+        .border_style(fg(th().accent))
+        .style(Style::new().bg(th().ink))
+        .title(Span::styled(format!(" {title} "), Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD)));
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     Rect::new(inner.x + 1, inner.y + 1, inner.width.saturating_sub(2), inner.height.saturating_sub(1))
@@ -746,8 +748,8 @@ fn draw_chooser(f: &mut Frame, area: Rect, place: Place, default: &str) -> Vec<(
     let inner = modal(f, centered(area, 60, 12), title);
     let row = |k: &str, name: &str, desc: &str| {
         Line::from(vec![
-            Span::styled(format!(" {k} "), Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD)),
-            Span::styled(format!("  {name:<8}"), fg(BRIGHT)),
+            Span::styled(format!(" {k} "), Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  {name:<8}"), fg(th().bright)),
             hint(desc),
         ])
     };
@@ -796,7 +798,7 @@ fn draw_rename(f: &mut Frame, area: Rect, target: RenameTarget, input: &TextInpu
         RenameTarget::Space(_) => "",
     };
     let lines = vec![
-        Line::from(Span::styled(text, fg(BRIGHT))),
+        Line::from(Span::styled(text, fg(th().bright))),
         Line::default(),
         Line::from(vec![key("Enter"), hint(" rename  "), key("Esc"), hint(" cancel"), hint(empty)]),
     ];
@@ -807,7 +809,7 @@ fn draw_rename(f: &mut Frame, area: Rect, target: RenameTarget, input: &TextInpu
 /// `capturing`: the selected row is waiting for a key press (the command key).
 fn draw_settings(f: &mut Frame, area: Rect, s: &Server, sel: usize, capturing: bool) {
     let rows = s.setting_rows();
-    let inner = modal(f, centered(area, 76, rows.len() as u16 * 2 + 6), "Settings");
+    let inner = modal(f, centered(area, 76, rows.len() as u16 * 2 + 7), "Settings");
     let mut lines = Vec::new();
     for (i, (label, choices, current)) in rows.iter().enumerate() {
         let on = i == sel;
@@ -821,23 +823,33 @@ fn draw_settings(f: &mut Frame, area: Rect, s: &Server, sel: usize, capturing: b
             };
             let pad = " ".repeat(16usize.saturating_sub(label.width()));
             lines.push(Line::from(vec![
-                Span::styled(if on { "▌ " } else { "  " }, fg(ACCENT)),
-                Span::styled(format!("{label}{pad}  "), if on { fg(FG).add_modifier(Modifier::BOLD) } else { fg(DIM) }),
-                Span::styled(value, if on { Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD) } else { fg(BRIGHT) }),
+                Span::styled(if on { "▌ " } else { "  " }, fg(th().accent)),
+                Span::styled(format!("{label}{pad}  "), if on { fg(th().text).add_modifier(Modifier::BOLD) } else { fg(th().dim) }),
+                Span::styled(value, if on { Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD) } else { fg(th().bright) }),
                 hint(tail),
             ]));
             lines.push(Line::default());
             continue;
         }
         let pad = " ".repeat(16usize.saturating_sub(label.width()));
-        let value_style = if on { Style::new().fg(DARK).bg(ACCENT).add_modifier(Modifier::BOLD) } else { fg(BRIGHT) };
+        let value_style = if on { Style::new().fg(th().on_accent).bg(th().accent).add_modifier(Modifier::BOLD) } else { fg(th().bright) };
         lines.push(Line::from(vec![
-            Span::styled(if on { "▌ " } else { "  " }, fg(ACCENT)),
-            Span::styled(format!("{label}{pad}"), if on { fg(FG).add_modifier(Modifier::BOLD) } else { fg(DIM) }),
-            Span::styled(if on { "‹ " } else { "  " }, fg(ACCENT)),
+            Span::styled(if on { "▌ " } else { "  " }, fg(th().accent)),
+            Span::styled(format!("{label}{pad}"), if on { fg(th().text).add_modifier(Modifier::BOLD) } else { fg(th().dim) }),
+            Span::styled(if on { "‹ " } else { "  " }, fg(th().accent)),
             Span::styled(format!(" {shown} "), value_style),
-            Span::styled(if on { " ›" } else { "" }, fg(ACCENT)),
+            Span::styled(if on { " ›" } else { "" }, fg(th().accent)),
         ]));
+        if *label == "Theme" {
+            // The theme in use, as swatches: accent, waiting, working, responding, error, text.
+            let p = th();
+            let mut sw = vec![Span::raw(" ".repeat(18))];
+            for c in [p.accent, p.warn, p.green, p.blue, p.red, p.text] {
+                sw.push(Span::styled("██", fg(c)));
+            }
+            sw.push(hint(if p.light { "  light" } else { "  dark" }));
+            lines.push(Line::from(sw));
+        }
         lines.push(Line::default());
     }
     lines.push(Line::from(vec![key("↑↓"), hint(" item  "), key("←→"), hint(" change  "), key("Esc"), hint(" close")]));
@@ -850,7 +862,7 @@ const LABEL_W: u16 = 10;
 fn draw_space_form(f: &mut Frame, area: Rect, form: &SpaceForm) {
     let inner = modal(f, centered(area, area.width.saturating_sub(8).min(80), 11), "New space");
     let label = |i: usize, t: &str| {
-        let style = if form.field == i { fg(ACCENT).add_modifier(Modifier::BOLD) } else { fg(DIM) };
+        let style = if form.field == i { fg(th().accent).add_modifier(Modifier::BOLD) } else { fg(th().dim) };
         // Pad by display width: a wide label takes more columns than chars.
         Span::styled(format!("{t}{}", " ".repeat(LABEL_W as usize - t.width())), style)
     };
@@ -863,13 +875,13 @@ fn draw_space_form(f: &mut Frame, area: Rect, form: &SpaceForm) {
     let (dir_text, dir_col) = form.dir.scrolled(field_w);
     let check = if form.worktree { "[x]" } else { "[ ]" };
     let lines = vec![
-        Line::from(vec![label(0, "Name"), Span::styled(name_text, fg(BRIGHT)), Span::styled(branch_hint, fg(DIM))]),
+        Line::from(vec![label(0, "Name"), Span::styled(name_text, fg(th().bright)), Span::styled(branch_hint, fg(th().dim))]),
         Line::default(),
-        Line::from(vec![label(1, "Location"), Span::styled(dir_text, fg(BRIGHT))]),
+        Line::from(vec![label(1, "Location"), Span::styled(dir_text, fg(th().bright))]),
         Line::default(),
-        Line::from(vec![Span::styled(format!("{check} Make a git worktree and work there  "), fg(FG)), key("⌃T")]),
+        Line::from(vec![Span::styled(format!("{check} Make a git worktree and work there  "), fg(th().text)), key("⌃T")]),
         match &form.error {
-            Some(e) => Line::from(Span::styled(e.clone(), fg(RED))),
+            Some(e) => Line::from(Span::styled(e.clone(), fg(th().red))),
             None => Line::default(),
         },
         Line::from(vec![key("Tab"), hint(" next  "), key("Enter"), hint(" create  "), key("Esc"), hint(" cancel")]),
@@ -920,9 +932,9 @@ fn draw_help(f: &mut Frame, area: Rect) {
         .map(|(k, t)| (k.replace("{P}", &p), t.replace("{P}", &p)))
         .map(|(k, t)| {
             if k.is_empty() {
-                Line::from(Span::styled(t.to_string(), fg(DIM).add_modifier(Modifier::BOLD)))
+                Line::from(Span::styled(t.to_string(), fg(th().dim).add_modifier(Modifier::BOLD)))
             } else {
-                Line::from(vec![Span::styled(format!(" {k:<12}"), fg(ACCENT)), Span::styled(t.to_string(), fg(FG))])
+                Line::from(vec![Span::styled(format!(" {k:<12}"), fg(th().accent)), Span::styled(t.to_string(), fg(th().text))])
             }
         })
         .collect();
@@ -1107,7 +1119,7 @@ mod tests {
         assert_eq!(rows[4], " 3h 7m left · resets 5:49pm");
         assert!(rows[6].starts_with(" Weekly       ━") && rows[6].ends_with(" 12%"), "{}", rows[6]);
         assert!(rows[7].starts_with(" Weekly Fable ━") && rows[7].ends_with(" 90%"), "{}", rows[7]);
-        assert_eq!(lines[2].spans[2].style.fg, Some(ACCENT), "yellow from 60%");
+        assert_eq!(lines[2].spans[2].style.fg, Some(th().accent), "yellow from 60%");
         assert!(usage_lines(&[], at("2026-11-15 14:42"), w).is_empty());
     }
 }

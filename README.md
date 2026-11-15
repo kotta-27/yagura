@@ -154,7 +154,9 @@ in the pane you're looking at stay silent. It can be turned off in Settings (tur
 
 Settings → Theme shows each theme as a small picture of the window and switches the colours at once (the arrow keys walk them):
 Night (default), Mono, Phosphor, Indigo, Cobalt, Dusk, Tide, Slate, Moss, Ember, Sakura, and the light Paper, Sand, Snow and Mint.
-The terminal follows. Themes live in `app/src/shared/themes.ts`; to add one, append an entry with every colour of the palette.
+The terminal follows, and so does the terminal version: it reads the same setting and paints its own ground in the theme
+(Settings → Theme there too, `←` `→` to switch). Themes live in `app/src/shared/themes.json`, shared by both;
+to add one, append an entry with every colour of the palette (the TUI picks it up on its next build).
 
 ### The agent input
 
@@ -221,7 +223,7 @@ when a URL appears in a shell also work with a click.
 | `o` | Open a preview in a web pane on the right: in a shell, the `http://localhost:…` it printed; in an agent, the HTML file it made or the server it started. Reloads when the agent rewrites it |
 | `v` | Select an area in a web pane (drag / click). On release the image is attached to the agent's input, where you write and send the message |
 | `g` `r` | Web pane URL input / reload |
-| `,` | Settings (command key, default for new tabs, agent model and permission mode) |
+| `,` | Settings (command key, default for new tabs, agent model and permission mode, theme) |
 | `←↑↓→` | Move the pane (swaps with its neighbor, or goes to that edge of the tab) |
 | `c` / `T` | Change what the pane shows, in place / move the pane to a new tab |
 | `e` / `E` | Rename the tab / the space |
