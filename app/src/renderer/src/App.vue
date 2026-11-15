@@ -5,6 +5,7 @@ import PaneLayer from './components/PaneLayer.vue'
 import Sidebar from './components/Sidebar.vue'
 import StatusBar from './components/StatusBar.vue'
 import TabBar from './components/TabBar.vue'
+import Tooltip from './components/Tooltip.vue'
 import { focusToward, focusedPane, moveToward, focusPane, leaves, nextAttention, nextScreen, openDiff, openPreview, place, requestClose, space, state, tab } from './store'
 import type { Dir, PaneType, Side } from './store'
 
@@ -97,6 +98,7 @@ const toast = computed(() => (state.flash && state.now - state.flash.at < 4500 ?
       <StatusBar />
     </main>
     <Overlays />
+    <Tooltip />
     <Transition name="toast">
       <div v-if="toast" class="toast" :class="{ error: toast.error }">{{ toast.text }}</div>
     </Transition>
