@@ -15,6 +15,10 @@ pub struct Config {
     pub agent: AgentDefaults,
     /// false: no sound when an agent finishes.
     pub sound: bool,
+    /// Which sound, shared with the app: `mac:<name>` plays a macOS sound; anything else (the
+    /// app's own tones) rings the terminal's bell here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chime: Option<String>,
     /// A theme's id (app/src/shared/themes.json), shared with the app. None: the default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
@@ -42,6 +46,7 @@ impl Default for Config {
             new_tab: "agent".into(),
             agent: AgentDefaults::default(),
             sound: true,
+            chime: None,
             theme: None,
             other: Default::default(),
         }
@@ -103,6 +108,38 @@ impl Config {
     }
 }
 
+/// The macOS alert sounds and the user's own (~/Library/Sounds), by name: the same list the app offers.
+pub fn system_sounds() -> &'static [(String, std::path::PathBuf)] {
+    static SOUNDS: std::sync::OnceLock<Vec<(String, std::path::PathBuf)>> = std::sync::OnceLock::new();
+    SOUNDS.get_or_init(|| {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let mut found: Vec<(String, std::path::PathBuf)> = Vec::new();
+        for dir in [home.join("Library/Sounds"), "/System/Library/Sounds".into()] {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            files.sort();
+            for path in files {
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                if !matches!(ext.as_str(), "aif" | "aiff" | "caf" | "wav" | "mp3" | "m4a") {
+                    continue;
+                }
+                let Some(name) = path.file_stem().and_then(|n| n.to_str()).map(str::to_string) else { continue };
+                if !found.iter().any(|(n, _)| *n == name) {
+                    found.push((name, path));
+                }
+            }
+        }
+        found
+    })
+}
+
+/// The settings row's choices as (value, shown): off, the terminal's bell, then each macOS sound.
+pub fn sound_choices() -> Vec<(String, String)> {
+    let mut v = vec![("off".to_string(), "Off".to_string()), ("bell".into(), "Terminal bell".into())];
+    v.extend(system_sounds().iter().map(|(n, _)| (format!("mac:{n}"), n.clone())));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,7 +151,9 @@ mod tests {
         let back = serde_json::to_value(&c).unwrap();
         assert_eq!(back["notify"], false);
         assert_eq!(back["agent"]["thinking"], "high");
-        let quiet: Config = serde_json::from_str(r#"{"sound":false}"#).unwrap();
+        let quiet: Config = serde_json::from_str(r#"{"sound":false,"chime":"mac:Glass"}"#).unwrap();
         assert!(!quiet.sound);
+        assert_eq!(quiet.chime.as_deref(), Some("mac:Glass"));
+        assert!(serde_json::to_value(Config::default()).unwrap().get("chime").is_none());
     }
 }

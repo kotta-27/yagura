@@ -399,3 +399,13 @@ select.field option:checked {
 select.field option::checkmark {
   color: var(--accent);
 }
+/* A group's name: a quiet heading, not one more choice. */
+select.field optgroup {
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 400;
+}
+select.field optgroup option {
+  color: var(--text);
+}

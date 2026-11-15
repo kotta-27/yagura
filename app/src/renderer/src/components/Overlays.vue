@@ -7,7 +7,7 @@ import Switcher from './Switcher.vue'
 import ThemePicker from './ThemePicker.vue'
 import { PERMISSION_MODES } from '../agent'
 import { createSpace, place, saveConfig, space, state, tilde, untilde } from '../store'
-import { playDone } from '../sound'
+import { MAC, playDone, TONES } from '../sound'
 import type { PaneType } from '../store'
 
 const api = window.yagura
@@ -165,6 +165,23 @@ onMounted(() => window.addEventListener('keydown', onKey, true))
 onUnmounted(() => window.removeEventListener('keydown', onKey, true))
 
 const models = computed(() => (state.models.length ? state.models : [{ value: 'default', displayName: 'Default (recommended)' }]))
+
+// The sound when an agent finishes: off, one of the app's tones, or a macOS sound. Picking one plays it.
+const macSounds = ref<string[]>([])
+watch(
+  () => shown.value?.type === 'settings',
+  async (open) => open && (macSounds.value = await api.systemSounds()),
+  { immediate: true },
+)
+const sound = computed({
+  get: () => (state.config.sound === false ? 'off' : (state.config.chime ?? TONES[0].id)),
+  set: (v: string) => {
+    state.config.sound = v !== 'off'
+    if (v !== 'off') state.config.chime = v
+    saveConfig()
+    if (v !== 'off') playDone(true, v)
+  },
+})
 </script>
 
 <template>
@@ -244,9 +261,20 @@ const models = computed(() => (state.models.length ? state.models : [{ value: 'd
                 <option v-for="m in PERMISSION_MODES" :key="m" :value="m">{{ m }}</option>
               </select>
             </label>
+            <label>
+              Sound when an agent finishes
+              <select v-model="sound" class="field">
+                <option value="off">Off</option>
+                <optgroup label="yagura">
+                  <option v-for="t in TONES" :key="t.id" :value="t.id">{{ t.name }}</option>
+                </optgroup>
+                <optgroup v-if="macSounds.length" label="macOS">
+                  <option v-for="n in macSounds" :key="n" :value="MAC + n">{{ n }}</option>
+                </optgroup>
+              </select>
+            </label>
             <label class="check"><Toggle v-model="state.showCost" /> Show cost at API rates</label>
             <label class="check"><Toggle :model-value="state.config.notify !== false" @change="(on) => ((state.config.notify = on), saveConfig())" /> Notify when an agent is done or waiting for approval while you're in another app</label>
-            <label class="check"><Toggle :model-value="state.config.sound !== false" @change="(on) => ((state.config.sound = on), saveConfig(), on && playDone(true))" /> Play a sound when an agent finishes</label>
             <ThemePicker />
           </div>
           <p class="foot">Changes are saved right away and apply to newly opened agents</p>

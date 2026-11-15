@@ -1,10 +1,10 @@
 // The settings dialog: native drop-downs (appearance: base-select) and the switches.
-export default async ({ page, assert, shot, config }) => {
+export default async ({ page, assert, shot, config, main }) => {
   await page.keyboard.press('Escape')
   await page.locator('.sidebar .full footer button', { hasText: 'Settings' }).click()
   const selects = page.locator('dialog select')
   const isOpen = (i) => selects.nth(i).evaluate((el) => el.matches(':open'))
-  assert.equal(await selects.count(), 3)
+  assert.equal(await selects.count(), 4)
   assert.equal(await selects.first().evaluate((el) => getComputedStyle(el).appearance), 'base-select')
 
   // A theme repaints the page at once and is kept; the arrow keys walk the pictures.
@@ -45,11 +45,22 @@ export default async ({ page, assert, shot, config }) => {
   await page.locator('dialog select').nth(0).locator('option', { hasText: 'Terminal' }).click()
   assert.equal(config().new_tab, 'shell')
 
-  const sound = page.locator('dialog .toggle').nth(2)
-  assert.equal(await sound.getAttribute('aria-checked'), 'false')
-  await sound.click()
+  // The sound: off, a tone of the app's own, or a macOS sound (played by afplay; counted here).
+  assert.equal(await selects.nth(3).inputValue(), 'off', 'テストでは消してある')
+  await selects.nth(3).click()
+  await page.waitForTimeout(300)
+  await shot('sounds')
+  await selects.nth(3).locator('option', { hasText: 'Chime' }).click()
   assert.equal(config().sound, true)
-  await page.locator('dialog label.check', { hasText: 'Play a sound' }).locator('text=Play a sound').click()
-  assert.equal(config().sound, false, 'ラベルのクリックでも切り替わる')
+  assert.equal(config().chime, 'chime')
+  const macs = await selects.nth(3).locator('optgroup option').count()
+  if (macs) {
+    await selects.nth(3).selectOption('mac:Glass')
+    assert.equal(config().chime, 'mac:Glass')
+    assert.deepEqual(await main(() => globalThis.yaguraSounds), ['Glass'], '選んだ音が鳴る')
+  }
+  await selects.nth(3).selectOption('off')
+  assert.equal(config().sound, false)
+  assert.equal(config().chime, macs ? 'mac:Glass' : 'chime', '消しても選んだ音は覚えている')
   await shot('dialog')
 }

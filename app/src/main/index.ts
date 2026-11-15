@@ -390,6 +390,40 @@ ipcMain.on('notify', (_e, n: { title: string; body: string; pane: string }) => {
 })
 ipcMain.on('badge', (_e, count: number) => app.dock?.setBadge(count > 0 ? String(count) : ''))
 
+// ── sounds ──────────────────────────────────────────────────
+// Besides the app's own tones, the macOS alert sounds (and any the user put in ~/Library/Sounds)
+// can say an agent is done. The page can't decode AIFF, so afplay plays them.
+
+const SOUND_DIRS = [join(homedir(), 'Library/Sounds'), '/System/Library/Sounds']
+const SOUND_EXT = /\.(aiff?|caf|wav|mp3|m4a)$/i
+/** What tests read instead of listening. */
+const testSounds: string[] = []
+;(globalThis as { yaguraSounds?: unknown }).yaguraSounds = testSounds
+
+function systemSounds(): { name: string; path: string }[] {
+  const seen = new Map<string, string>()
+  for (const dir of SOUND_DIRS) {
+    let names: string[] = []
+    try {
+      names = readdirSync(dir)
+    } catch {
+      continue
+    }
+    for (const f of names.sort()) if (SOUND_EXT.test(f)) {
+      const name = f.replace(SOUND_EXT, '')
+      if (!seen.has(name)) seen.set(name, join(dir, f))
+    }
+  }
+  return [...seen].map(([name, path]) => ({ name, path }))
+}
+ipcMain.handle('sound:list', () => systemSounds().map((s) => s.name))
+ipcMain.on('sound:play', (_e, name: string) => {
+  const found = systemSounds().find((s) => s.name === name)
+  if (!found) return
+  if (process.env.YAGURA_HIDDEN) return void testSounds.push(name)
+  spawn('afplay', [found.path], { stdio: 'ignore' }).on('error', () => {})
+})
+
 // ── files ───────────────────────────────────────────────────
 
 const SKIPPED_DIRS = new Set(['node_modules', 'target', 'dist', 'out', 'build', '__pycache__'])

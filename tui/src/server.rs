@@ -753,6 +753,19 @@ impl Server {
         self.spaces[si].tabs[ti].zoom = false;
     }
 
+    /// Says an agent is done: the chosen macOS sound through afplay, or the terminal's bell.
+    fn chime(&mut self) {
+        if let Some(name) = self.config.chime.as_deref().and_then(|c| c.strip_prefix("mac:"))
+            && let Some((_, path)) = crate::config::system_sounds().iter().find(|(n, _)| n == name)
+        {
+            let quiet = std::process::Stdio::null;
+            if std::process::Command::new("afplay").arg(path).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().is_ok() {
+                return;
+            }
+        }
+        self.bell();
+    }
+
     /// Rings the attached terminal's bell.
     fn bell(&mut self) {
         if let Some(c) = self.client.as_mut() {
@@ -1110,11 +1123,20 @@ impl Server {
             ("Agent", vec![pair("claude", "Claude (others later)")], self.config.agent.kind.clone()),
             ("Model", models.iter().map(|m| (m.value.clone(), m.display_name.clone())).collect(), self.config.agent.model.clone()),
             ("Permission mode", PERMISSION_MODES.iter().map(|m| pair(m, m)).collect(), self.config.agent.mode.clone()),
-            ("Sound when done", vec![pair("on", "On"), pair("off", "Off")], (if self.config.sound { "on" } else { "off" }).into()),
+            ("Sound when done", crate::config::sound_choices(), self.sound_choice()),
             ("Theme", crate::style::themes().iter().map(|t| pair(&t.id, &t.name)).collect(), crate::style::theme().id.clone()),
             // No choices: Enter waits for a key press instead. Stays last (CapturePrefix returns to it).
             ("Command key", Vec::new(), crate::config::key_label(&self.config.prefix)),
         ]
+    }
+
+    /// The sound row's value: off, a macOS sound, or "bell" (the terminal's, for the app's tones).
+    fn sound_choice(&self) -> String {
+        match self.config.chime.as_deref() {
+            _ if !self.config.sound => "off".into(),
+            Some(c) if c.starts_with("mac:") => c.into(),
+            _ => "bell".into(),
+        }
     }
 
     fn step_setting(&mut self, row: usize, delta: isize) {
@@ -1131,7 +1153,17 @@ impl Server {
             1 => self.config.agent.kind = next,
             2 => self.config.agent.model = next,
             3 => self.config.agent.mode = next,
-            4 => self.config.sound = next == "on",
+            4 => {
+                self.config.sound = next != "off";
+                // "bell" stands for the app's tones too: keep the one picked there.
+                let mac = self.config.chime.as_deref().is_some_and(|c| c.starts_with("mac:"));
+                if next.starts_with("mac:") || (next == "bell" && mac) {
+                    self.config.chime = Some(next.clone());
+                }
+                if next != "off" {
+                    self.chime();
+                }
+            }
             5 => {
                 crate::style::set_theme(Some(&next));
                 self.config.theme = Some(next);
@@ -1690,7 +1722,7 @@ impl Server {
         }
         // Heard too when the terminal window is in the background, even on the focused pane.
         if note.as_deref() == Some("done") && self.config.sound && !(self.client_focused && self.focused() == Some(pane_id)) {
-            self.bell();
+            self.chime();
         }
         if let Some(note) = note
             && self.focused() != Some(pane_id)

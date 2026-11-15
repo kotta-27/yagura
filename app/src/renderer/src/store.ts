@@ -106,6 +106,8 @@ export interface Config {
   notify?: boolean
   /** false: no sound when an agent finishes. */
   sound?: boolean
+  /** Which sound: one of the app's tones (sound.ts) or `mac:<name>`. Missing: the default tone. */
+  chime?: string
   /** A theme's id (src/shared/themes.ts); missing or unknown: the default. */
   theme?: string
   agent: { kind: string; model: string; mode: string }
@@ -765,7 +767,7 @@ function onBridge(ev: any) {
     const at = locate(ev.id)
     const watched = tab()?.focus === ev.id && state.windowFocused
     // Finished work is heard too, except a quick answer in the pane being looked at.
-    if (ev.ev === 'result' && at && state.config.sound !== false && (!watched || ev.durationMs >= QUIET_UNDER_MS)) playDone(ev.ok !== false)
+    if (ev.ev === 'result' && at && state.config.sound !== false && (!watched || ev.durationMs >= QUIET_UNDER_MS)) playDone(ev.ok !== false, state.config.chime)
     if (at && !watched) {
       const what = ev.ev === 'permission' ? 'Needs approval' : ev.ok === false ? 'Stopped or failed' : 'Done'
       if (ev.ev === 'result') agent.unread = true

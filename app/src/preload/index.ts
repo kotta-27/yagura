@@ -41,6 +41,9 @@ const api = {
 
   notify: (note: { title: string; body: string; pane: string }) => ipcRenderer.send('notify', note),
   badge: (count: number) => ipcRenderer.send('badge', count),
+  /** The macOS alert sounds (and the user's own) by name, and playing one. */
+  systemSounds: (): Promise<string[]> => ipcRenderer.invoke('sound:list'),
+  playSound: (name: string) => ipcRenderer.send('sound:play', name),
   onFocusPane: (fn: (id: string) => void) => on('focus-pane', fn),
   listFiles: (cwd: string): Promise<string[]> => ipcRenderer.invoke('files:list', cwd),
 

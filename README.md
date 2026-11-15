@@ -147,8 +147,9 @@ When an agent finishes or needs approval while you're in another app, a macOS no
 The Dock badge counts agents that need you. An agent that finished in a tab you weren't looking at gets a "done" mark on the tab and in the sidebar,
 which clears when you look at the pane. Notifications can be turned off in Settings.
 
-A sound plays when an agent finishes (two rising notes when done, two falling notes when stopped or failed). Replies shorter than 10 seconds
-in the pane you're looking at stay silent. It can be turned off in Settings (turning it back on plays it once).
+A sound plays when an agent finishes. Replies shorter than 10 seconds in the pane you're looking at stay silent.
+Settings → Sound picks it: Off, one of yagura's own tones (Bell, Chime, Pop, Soft — each rises when done and falls when stopped or failed),
+or a macOS sound (those in `/System/Library/Sounds` and your own in `~/Library/Sounds`; Basso plays when work failed). Picking one plays it.
 
 ### Themes
 
@@ -233,7 +234,7 @@ In an agent pane: `Enter` sends, `⇧Enter` adds a line, `y a n e` answer approv
 In a changes pane: `j` `k` hunk, `[` `]` file, `1` `2` `3` uncommitted / last commit / agent edits, `c` comment on the hunk, `⌃S` send the comments to the agent, `r` refresh.
 
 The terminal version shows what the app does: subagent cards, folded tool runs, each agent's task and current step in the sidebar,
-the 5-hour limit with its countdown, a changes pane, and a bell when an agent finishes while you look elsewhere (`sound` in the config).
+the 5-hour limit with its countdown, a changes pane, and a sound when an agent finishes while you look elsewhere (the macOS sound picked in either version, else the terminal's bell; `sound` and `chime` in the config).
 
 ## How the web pane is drawn
 
