@@ -2,10 +2,23 @@
 import { nextTick, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { isBusy } from '../agent'
-import { closePane, leaves, renameTab, space, startRenameTab, state, tilde } from '../store'
+import { leaves, renameTab, requestCloseTab, space, startRenameTab, state, tilde } from '../store'
 import type { Tab } from '../store'
 
 const s = space
+
+// More tabs than fit: they narrow first, then the strip scrolls, and the open tab is kept in view.
+const strip = ref<HTMLElement>()
+watch(
+  () => [state.active, s()?.active, s()?.tabs.length],
+  () => nextTick(() => strip.value?.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })),
+  { immediate: true },
+)
+/** An up-and-down wheel moves along the strip. */
+function onWheel(e: WheelEvent) {
+  if (!strip.value || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+  strip.value.scrollLeft += e.deltaY
+}
 
 function look(t: Tab) {
   const pane = state.panes[t.focus]
@@ -21,13 +34,7 @@ function look(t: Tab) {
   }
 }
 
-function closeTab(t: Tab) {
-  const ids = leaves(t.layout)
-  const talked = ids.some((id) => state.agents[id]?.asked)
-  const run = () => ids.forEach(closePane)
-  if (talked) state.overlay = { type: 'confirm', title: 'Close this tab?', detail: 'The conversation with Claude will be lost', yes: 'Close', run }
-  else run()
-}
+const closeTab = requestCloseTab
 
 // ── renaming a tab ──────────────────────────────────────────
 
@@ -56,7 +63,7 @@ const vSelectAll = {
 
 <template>
   <div class="tabbar drag" :class="{ beside: state.sidebarFolded && !state.fullscreen }">
-    <div class="tabs">
+    <div ref="strip" class="tabs" @wheel="onWheel">
       <button v-for="(t, i) in s()?.tabs ?? []" :key="t.id" class="tab no-drag" :class="{ on: i === s()?.active }" @click="s()!.active = i" @dblclick="startRenameTab(t.id)" @auxclick.middle="closeTab(t)">
         <span class="num">{{ i + 1 }}</span>
         <i v-if="look(t).working" class="spinner work" />
@@ -82,8 +89,8 @@ const vSelectAll = {
         <span v-if="look(t).more" class="more">+{{ look(t).more }}</span>
         <span class="x" title="Close tab" @click.stop="closeTab(t)"><Icon name="close" :size="10" /></span>
       </button>
-      <button class="add no-drag" title="New tab (⌘T)" @click="state.overlay = { type: 'chooser', place: 'tab' }"><Icon name="plus" :size="13" /></button>
     </div>
+    <button class="add no-drag" title="New tab (⌘T)" @click="state.overlay = { type: 'chooser', place: 'tab' }"><Icon name="plus" :size="13" /></button>
     <div v-if="s()" class="where"><Icon name="folder" :size="12" /> {{ tilde(s()!.cwd) }}</div>
   </div>
 </template>
@@ -109,10 +116,45 @@ const vSelectAll = {
   align-items: flex-end;
   gap: 2px;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   height: 100%;
   /* the folder gives way long before a tab does */
   flex: 0 1 auto;
+  /* faded at an end that has more beyond it */
+  container-type: scroll-state;
+}
+.tabs::after,
+.tabs::before {
+  content: '';
+  position: sticky;
+  flex: none;
+  width: 18px;
+  height: 100%;
+  margin-inline: -9px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+  z-index: 1;
+}
+.tabs::before {
+  left: 0;
+  background: linear-gradient(to right, var(--ink), transparent);
+}
+.tabs::after {
+  right: 0;
+  background: linear-gradient(to left, var(--ink), transparent);
+}
+@container scroll-state(scrollable: left) {
+  .tabs::before {
+    opacity: 1;
+  }
+}
+@container scroll-state(scrollable: right) {
+  .tabs::after {
+    opacity: 1;
+  }
 }
 .tab {
   position: relative;
@@ -125,8 +167,20 @@ const vSelectAll = {
   color: var(--dim);
   border: 1px solid transparent;
   border-bottom: 0;
-  flex: none;
+  /* gives way down to its number and a little of its name; the open one keeps its width */
+  flex: 0 1 auto;
+  min-width: 128px;
   transition: color 0.12s, background 0.12s;
+}
+.tab.on {
+  flex: none;
+}
+/* only the name gives way */
+.tab > :not(.title) {
+  flex: none;
+}
+.tab .title {
+  flex: 1 1 auto;
 }
 .tab:hover {
   color: var(--text);
@@ -157,6 +211,7 @@ const vSelectAll = {
   color: var(--faint);
 }
 .title {
+  min-width: 0;
   max-width: 190px;
   white-space: nowrap;
   overflow: hidden;
@@ -210,9 +265,11 @@ const vSelectAll = {
 .add {
   display: grid;
   place-items: center;
+  flex: none;
   width: 28px;
   height: 28px;
-  margin: 0 0 2px 2px;
+  /* close to the last tab (the bar's gap is for the folder) */
+  margin: 0 0 2px -8px;
   border-radius: var(--radius);
   color: var(--dim);
 }

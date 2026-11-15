@@ -250,12 +250,19 @@ function wake(agent: Agent) {
 }
 
 /** Opens a pane as a new tab, or beside the focused one. */
+/** The smallest a pane is made by splitting, in pixels. */
+const MIN_PANE = { w: 240, h: 140 }
+
 export function place(type: PaneType, where: Place, url?: string): Pane | undefined {
   const s = space()
   if (!s) return
   const pane = createPane(type, s.cwd, url)
   const t = tab()
-  if (where !== 'tab' && t) {
+  // Halving a pane already narrow (or short) would leave two slivers: the new one opens as a tab.
+  const box = document.querySelector('.pane.focus')?.getBoundingClientRect()
+  const cramped = !!box && (where === 'row' ? box.width < 2 * MIN_PANE.w : where === 'col' && box.height < 2 * MIN_PANE.h)
+  if (cramped) flash('No room to split this pane: opened in a new tab')
+  if (where !== 'tab' && t && !cramped) {
     t.layout = splitAt(t.layout, t.focus, pane.id, where)
     t.focus = pane.id
     t.zoom = false
@@ -294,16 +301,42 @@ export function closePane(id: string) {
   }
 }
 
-/** Closes the focused pane, asking first when that would end something. */
-export function requestClose(id?: string) {
+/** What closing these panes would end, in sentences; empty when nothing would be lost. */
+async function wouldEnd(ids: string[]): Promise<string[]> {
+  const talks = ids.filter((id) => state.panes[id]?.type === 'agent' && state.agents[id]?.asked).length
+  // (Missing until the app restarts after an update that added it: then nothing is reported.)
+  const running: string[] = (await api.ptyBusy?.(ids.filter((id) => state.panes[id]?.type === 'term'))) ?? []
+  const names = [...new Set(running)]
+  return [
+    talks ? (talks === 1 ? 'The conversation with Claude will be lost' : `${talks} conversations with Claude will be lost`) : '',
+    names.length ? `${names.join(', ')} ${names.length === 1 && running.length === 1 ? 'is' : 'are'} still running and will be stopped` : '',
+  ].filter(Boolean)
+}
+
+/** Closes the focused pane, asking first when that would end something (a conversation, a running program). */
+export async function requestClose(id?: string) {
   const pane = id ? state.panes[id] : focusedPane()
   if (!pane) return
-  const agent = state.agents[pane.id]
-  if (pane.type === 'agent' && agent?.asked) {
-    state.overlay = { type: 'confirm', title: 'Close this pane?', detail: 'The conversation with Claude will be lost', yes: 'Close', run: () => closePane(pane.id) }
-  } else {
-    closePane(pane.id)
-  }
+  const lost = await wouldEnd([pane.id])
+  if (lost.length) state.overlay = { type: 'confirm', title: 'Close this pane?', detail: lost.join('. '), yes: 'Close', run: () => closePane(pane.id) }
+  else closePane(pane.id)
+}
+
+/** Closes a tab and all its panes, asking first the same way. */
+export async function requestCloseTab(t: Tab) {
+  const ids = leaves(t.layout)
+  const lost = await wouldEnd(ids)
+  const run = () => ids.forEach(closePane)
+  if (lost.length) state.overlay = { type: 'confirm', title: 'Close this tab?', detail: lost.join('. '), yes: 'Close', run }
+  else run()
+}
+
+/** Whether the focused pane may take the keyboard now: not over a dialog, and not from a field
+    being typed in outside the panes (a tab or space being renamed). */
+export function mayTakeFocus(): boolean {
+  const el = document.activeElement
+  if (state.overlay || state.renamingTab || state.renamingSpace) return false
+  return !(el?.matches('input, textarea, [contenteditable]') && !el.closest('[data-pane]'))
 }
 
 export function focusPane(id: string) {
@@ -634,6 +667,18 @@ export function openPreview() {
   if (!s || !t) return
   const candidates = [t.focus, ...leaves(t.layout), ...s.tabs.flatMap((x) => leaves(x.layout))]
   const found = candidates.map((id) => previewOf(state.panes[id])).find(Boolean)
+  // The tab has a preview already: that one comes forward (given the page, if it has none).
+  const open = leaves(t.layout).find((id) => state.panes[id]?.type === 'web')
+  if (open) {
+    const pane = state.panes[open]
+    if (!pane.url && found?.url) {
+      pane.url = found.url
+      pane.goTick = (pane.goTick ?? 0) + 1
+    }
+    t.zoom = false
+    t.focus = open
+    return
+  }
   place('web', 'row', found?.url ?? '')
 }
 
@@ -733,6 +778,13 @@ export function attachReview(diffPaneId: string, comments: ReviewComment[]) {
 function onBridge(ev: any) {
   if (ev.ev === 'usage') return void (state.usage = ev.items)
   if (ev.ev === 'error' && !ev.id) return flash(ev.message, true)
+  if (ev.ev === 'bridge_down') {
+    // Every agent at work or starting stops here, with the reason in its pane.
+    for (const a of Object.values(state.agents)) {
+      if (!a.dormant && ['starting', 'running', 'responding', 'waiting'].includes(a.phase)) applyEvent(a, { ev: 'error', id: a.id, message: ev.message })
+    }
+    return flash(ev.message, true)
+  }
   if ((ev.ev === 'models' || ev.ev === 'commands') && !ev.id) {
     // Lists from the bridge's own session serve agents that have none yet.
     if (ev.ev === 'models') state.models = ev.list

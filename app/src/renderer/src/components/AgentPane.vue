@@ -5,11 +5,11 @@ import Icon from './Icon.vue'
 import SubagentCard from './SubagentCard.vue'
 import ToolGroup from './ToolGroup.vue'
 import ToolRow from './ToolRow.vue'
-import { awaitingSubagents, eachTool, fileSrc, groupEntries, fmtElapsed, isAgentTool, isBusy, opensInPane, PERMISSION_MODES, runningSubagents, shortPath, toolById, toolLabel, toolSummary } from '../agent'
+import { awaitingSubagents, eachTool, fileSrc, groupEntries, fmtElapsed, isBusy, isSubagent, opensInPane, PERMISSION_MODES, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary } from '../agent'
 import type { ModelInfo } from '../agent'
 import { ranked } from '../fuzzy'
 import { render } from '../markdown'
-import { answer, interrupt, sendMessage, setMode, setModel, showPreview, state, tilde } from '../store'
+import { answer, interrupt, mayTakeFocus, sendMessage, setMode, setModel, showPreview, state, tilde } from '../store'
 import type { Pane } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -89,7 +89,7 @@ const pendingFrom = computed(() => {
   const p = agent.value?.pending[0]
   if (!p) return ''
   const t = askedBy(p.toolUseId)
-  if (t) return `${t.input.subagent_type || 'subagent'}: ${t.input.description ?? ''}`
+  if (t) return `${subagentKind(t)}: ${subagentTitle(t)}`
   return p.fromSub ? 'subagent' : ''
 })
 
@@ -126,6 +126,26 @@ function showImage(path: string, label?: string) {
 
 const pending = computed(() => agent.value?.pending[0])
 const denying = ref(false)
+// The letter keys answer only a question that has been on screen a moment, and not in the middle
+// of typing: a message begun as the question came in ("also…") must not answer it. "Always" is
+// asked twice.
+const SETTLE_MS = 600
+let shownAt = 0
+let typedAt = 0
+watch(
+  () => pending.value?.reqId,
+  () => {
+    shownAt = Date.now()
+    armedAlways.value = false
+  },
+)
+const armedAlways = ref(false)
+let armTimer: ReturnType<typeof setTimeout> | undefined
+function armAlways() {
+  armedAlways.value = true
+  clearTimeout(armTimer)
+  armTimer = setTimeout(() => (armedAlways.value = false), 2000)
+}
 const reason = ref('')
 const reasonInput = ref<HTMLInputElement>()
 
@@ -295,13 +315,18 @@ function onKey(e: KeyboardEvent) {
     return e.preventDefault()
   }
   // With nothing typed, the approval keys answer the open prompt.
-  if (!a.input && !a.attachments.length && pending.value && plain) {
-    const act = { y: () => answer(a, true), a: () => answer(a, true, true), n: () => answer(a, false), e: startDeny }[e.key]
+  const now = Date.now()
+  const settled = now - shownAt >= SETTLE_MS && now - typedAt >= SETTLE_MS
+  if (!a.input && !a.attachments.length && pending.value && plain && settled) {
+    const always = () => (armedAlways.value ? answer(a, true, true) : armAlways())
+    const act = { y: () => answer(a, true), a: always, n: () => answer(a, false), e: startDeny }[e.key]
+    if (e.key !== 'a') armedAlways.value = false
     if (act) {
       e.preventDefault()
       return act()
     }
   }
+  if (e.key.length === 1 && plain) typedAt = now
   if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
     e.preventDefault()
     submit()
@@ -341,7 +366,7 @@ function onDrop(e: DragEvent) {
 
 watch(
   () => [props.focused, state.overlay] as const,
-  ([focused, overlay]) => focused && !overlay && nextTick(() => input.value?.focus()),
+  ([focused, overlay]) => focused && !overlay && nextTick(() => mayTakeFocus() && input.value?.focus()),
 )
 onMounted(() => {
   if (props.focused) input.value?.focus()
@@ -390,7 +415,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
             <div v-else-if="e.kind === 'assistant' && !e.sub" class="said-by-agent md selectable" v-html="render(e.text)" />
             <div v-else-if="e.kind === 'assistant'" class="sub-text">↳ {{ e.text.split('\n').find((l) => l.trim()) }}</div>
             <div v-else-if="e.kind === 'thinking'" class="thinking">{{ e.text.split('\n').find((l) => l.trim()) }}</div>
-            <SubagentCard v-else-if="e.kind === 'tool' && isAgentTool(e.name)" :tool="e" :cwd="agent.cwd" />
+            <SubagentCard v-else-if="isSubagent(e)" :tool="e" :cwd="agent.cwd" />
             <ToolRow v-else-if="e.kind === 'tool'" :tool="e" :cwd="agent.cwd" />
             <div v-else-if="e.kind === 'notice'" class="notice" :class="{ err: e.error }">{{ e.text }}</div>
             <div v-else-if="e.kind === 'done'" class="done" :class="{ err: !e.ok }">
@@ -443,7 +468,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
       </div>
       <footer v-if="!denying">
         <button class="btn primary" @click="answer(agent, true)"><kbd>y</kbd> Allow</button>
-        <button class="btn" @click="answer(agent, true, true)"><kbd>a</kbd> Always allow</button>
+        <button class="btn" :class="{ armed: armedAlways }" @click="answer(agent, true, true)"><kbd>a</kbd> {{ armedAlways ? 'Press a again to always allow' : 'Always allow' }}</button>
         <button class="btn" @click="answer(agent, false)"><kbd>n</kbd> Deny</button>
         <button class="btn" @click="startDeny"><kbd>e</kbd> Deny with a reason</button>
       </footer>
@@ -906,6 +931,10 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
   background: rgba(0, 0, 0, 0.18);
   border-color: rgba(0, 0, 0, 0.25);
   color: inherit;
+}
+.approval footer .btn.armed {
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 /* composer */

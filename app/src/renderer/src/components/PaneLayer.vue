@@ -143,7 +143,7 @@ function headline(id: string) {
           :style="box(r)"
           @mousedown.capture="t.focus !== r.id && focusPane(r.id)"
         >
-          <section class="pane" :class="{ focus: t.focus === r.id, lone: leaves(t.layout).length === 1 }">
+          <section class="pane" :data-pane="r.id" :class="{ focus: t.focus === r.id, lone: leaves(t.layout).length === 1 }">
             <header v-if="leaves(t.layout).length > 1" title="Drag onto another pane to move it" @mousedown="startMove($event, t, r.id)">
               <Icon :name="state.panes[r.id].type" :size="12" />
               <span class="title">{{ headline(r.id).title }}</span>

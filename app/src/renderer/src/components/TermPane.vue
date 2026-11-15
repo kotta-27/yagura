@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { findLocalUrl } from '../agent'
 import { termTheme, themeById } from '../../../shared/themes'
-import { closePane, flash, state } from '../store'
+import { closePane, flash, mayTakeFocus, state } from '../store'
 import type { Pane } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -74,9 +74,11 @@ onMounted(async () => {
   if (props.focused) term.focus()
 })
 
+// After the frame is drawn: a tab just shown is still hidden when this runs, and a hidden
+// terminal can't take the focus.
 watch(
   () => [props.focused, state.overlay] as const,
-  ([focused, overlay]) => focused && !overlay && term?.focus(),
+  ([focused, overlay]) => focused && !overlay && nextTick(() => requestAnimationFrame(() => props.focused && mayTakeFocus() && term?.focus())),
 )
 
 watch(

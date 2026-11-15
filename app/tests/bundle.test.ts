@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bridgeLaunch } from '../src/main/bundle.ts'
+import { bridgeLaunch, bridgeStopped } from '../src/main/bundle.ts'
 
 const repo = { packaged: false, appPath: '/r/app', resourcesPath: '/e/Resources', execPath: '/e/Electron', env: {} }
 const built = { packaged: true, appPath: '/y/Resources/app.asar', resourcesPath: '/y/Resources', execPath: '/y/MacOS/yagura', env: {} }
@@ -24,4 +24,11 @@ test('YAGURA_BRIDGE and YAGURA_NODE win either way', () => {
   assert.deepEqual(bridgeLaunch({ ...built, env }), { command: '/x/node', args: ['/x/main.ts'], env: {} })
   assert.deepEqual(bridgeLaunch({ ...repo, env }), { command: '/x/node', args: ['/x/main.ts'], env: {} })
   assert.deepEqual(bridgeLaunch({ ...built, env: { YAGURA_BRIDGE: '/x/main.ts' } }).args, ['/x/main.ts'])
+})
+
+test('a bridge that stops says why: a missing package, else its last error', () => {
+  const missing = ["node:internal/modules/esm/resolve:873", "Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@anthropic-ai/claude-agent-sdk' imported from /r/bridge/src/main.ts"]
+  assert.equal(bridgeStopped(missing, 1, null), "The bridge couldn't load @anthropic-ai/claude-agent-sdk. Run npm install in bridge/ and restart yagura")
+  assert.equal(bridgeStopped(['at x', 'TypeError: boom', '    at y'], 1, null), 'The bridge exited (code 1): TypeError: boom. Restart yagura to start it again')
+  assert.equal(bridgeStopped([], null, 'SIGKILL'), 'The bridge was stopped (SIGKILL). Restart yagura to start it again')
 })

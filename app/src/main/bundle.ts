@@ -27,3 +27,12 @@ export function bridgeLaunch(r: Running): BridgeLaunch {
   if (r.packaged) return { command: r.execPath, args: [script], env: { ELECTRON_RUN_AS_NODE: '1' } }
   return { command: 'node', args: [script], env: {} }
 }
+
+/** Why the bridge stopped, in a line, from its last words on stderr. */
+export function bridgeStopped(said: string[], code: number | null, signal: string | null): string {
+  const missing = said.map((l) => l.match(/Cannot find (?:package|module) '([^']+)'/)).findLast(Boolean)
+  if (missing) return `The bridge couldn't load ${missing[1]}. Run npm install in bridge/ and restart yagura`
+  const reason = said.findLast((l) => /\b\w*Error\b|error:/i.test(l))?.trim()
+  const how = signal ? `was stopped (${signal})` : `exited (code ${code})`
+  return `The bridge ${how}${reason ? `: ${reason.slice(0, 300)}` : ''}. Restart yagura to start it again`
+}

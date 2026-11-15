@@ -70,9 +70,12 @@ function onMenu(action: string, arg: unknown) {
     case 'tab-step':
       if (s?.tabs.length) s.active = (s.active + (arg as number) + s.tabs.length) % s.tabs.length
       break
-    case 'tab':
-      if (s && (arg as number) < s.tabs.length) s.active = arg as number
+    case 'tab': {
+      // ⌘9 is the last tab, however many there are (as in a browser).
+      const i = arg === 8 && s ? s.tabs.length - 1 : (arg as number)
+      if (s && i < s.tabs.length) s.active = i
       break
+    }
     case 'settings':
       state.overlay = { type: 'settings' }
       break

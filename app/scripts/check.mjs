@@ -7,13 +7,17 @@
 //   npm run sandbox -- subagents     the same, set up as that scenario sets it up
 //
 // Flags: --no-build (use out/ as it is), --show (show the window while checking),
-//        --keep (leave the window open after a scenario, until it is closed).
+//        --keep (leave the window open after a scenario, until it is closed),
+//        --jobs=N (instances at once; default 6, 1 with --show/--keep). Scenarios with a
+//        shown window (`export const visible = true`, full screen) run one at a time after the rest.
 // Screenshots and the state go to /tmp/yagura-check/<scenario>/.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inspect } from 'node:util'
 import assert from 'node:assert/strict'
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -25,6 +29,18 @@ const args = process.argv.slice(2)
 const flag = (f) => args.includes(f)
 const names = args.filter((a) => !a.startsWith('--'))
 const sandbox = flag('--sandbox')
+const jobs = flag('--show') || flag('--keep') ? 1 : Number(args.find((a) => a.startsWith('--jobs='))?.slice(7) || 6)
+
+// Scenarios run side by side; what one prints is held and printed with its result, in one piece.
+const held = new AsyncLocalStorage()
+for (const k of ['log', 'error']) {
+  const orig = console[k].bind(console)
+  console[k] = (...a) => {
+    const buf = held.getStore()
+    if (buf) buf.push(a.map((x) => (typeof x === 'string' ? x : inspect(x))).join(' '))
+    else orig(...a)
+  }
+}
 
 /** A workspace from a short description: `[{ name, branch?, tabs: [['web'], ['agent', 'term']] }]`. */
 export function workspace(spaces, { active = 0, folded = false } = {}, cwd) {
@@ -82,7 +98,7 @@ async function launch(name, scenario, show) {
     }
   }
   writeFileSync(join(state, 'config.json'), JSON.stringify({ new_tab: 'agent', agent: { kind: 'agent', model: 'default', mode: 'default' }, sound: false, notify: false, ...scenario.config }))
-  const env = { ...process.env, YAGURA_STATE_DIR: state, YAGURA_CWD: cwd }
+  const env = { ...process.env, ...scenario.env, YAGURA_STATE_DIR: state, YAGURA_CWD: cwd }
   delete env.ELECTRON_RENDERER_URL
   if (!show) env.YAGURA_HIDDEN = '1'
   const app = await _electron.launch({ args: ['.'], cwd: APP, env })
@@ -131,6 +147,13 @@ function kit({ app, page, dir, state, cwd, ws }) {
 }
 
 async function run(name) {
+  const out = []
+  const ok = await held.run(out, () => attempt(name))
+  console.log(out.join('\n'))
+  return ok
+}
+
+async function attempt(name) {
   const scenario = await load(name)
   const started = Date.now()
   const inst = await launch(name, scenario, flag('--show') || flag('--keep') || scenario.visible)
@@ -170,8 +193,19 @@ async function main() {
     if (!sc.live && !sc.manual) offline.push(n)
   }
   const list = names.length ? names : offline
+  const started = Date.now()
+  const shown = []
+  const hidden = []
+  for (const n of list) ((await load(n)).visible ? shown : hidden).push(n)
   let failed = 0
-  for (const n of list) if (!(await run(n))) failed++
+  const queue = [...hidden]
+  const worker = async () => {
+    for (let n; (n = queue.shift()); ) if (!(await run(n))) failed++
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(jobs, queue.length)) }, worker))
+  // A shown window takes the screen (full screen moves to a Space of its own): one at a time.
+  for (const n of shown) if (!(await run(n))) failed++
+  console.log(`${((Date.now() - started) / 1000).toFixed(1)}s`)
   console.log(failed ? `${failed} / ${list.length} failed` : `all ${list.length} passed`)
   process.exitCode = failed ? 1 : 0
 }

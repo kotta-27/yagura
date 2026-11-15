@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import * as pty from 'node-pty'
 import { themeById } from '../shared/themes'
-import { bridgeLaunch } from './bundle'
+import { bridgeLaunch, bridgeStopped } from './bundle'
 
 // Tests point this elsewhere, so they never touch the real layout and settings.
 const STATE_DIR = process.env.YAGURA_STATE_DIR ?? join(homedir(), '.yagura')
@@ -166,11 +166,20 @@ function startBridge() {
   })
   const child = spawn(run.command, run.args, { env: childEnv(run.env), stdio: ['pipe', 'pipe', 'pipe'] })
   bridge = child
-  child.on('error', (err) => {
-    bridgeError = `Couldn't start the bridge: ${err.message}`
-    toWindow('bridge:event', { ev: 'error', id: null, message: bridgeError })
+  // What it last said on stderr: the reason, when it stops.
+  const said: string[] = []
+  // Gone: every agent waiting on it is told why, and so is a window opened later.
+  const down = (message: string) => {
+    if (bridge === child) bridge = null
+    if (bridgeError) return
+    bridgeError = message
+    toWindow('bridge:event', { ev: 'bridge_down', message })
+  }
+  child.on('error', (err) => down(`Couldn't start the bridge: ${err.message}`))
+  child.stderr.on('data', (d) => {
+    said.push(...String(d).split('\n').filter((l) => l.trim()))
+    said.splice(0, Math.max(0, said.length - 30))
   })
-  child.stderr.on('data', () => {})
   createInterface({ input: child.stdout }).on('line', (line) => {
     let ev: BridgeEvent
     try {
@@ -185,14 +194,15 @@ function startBridge() {
     record(ev)
     toWindow('bridge:event', ev)
   })
-  child.on('exit', () => {
-    if (bridge === child) bridge = null
-    toWindow('bridge:event', { ev: 'error', id: null, message: 'The bridge exited' })
-  })
+  child.on('exit', (code, signal) => down(bridgeStopped(said, code, signal)))
 }
 
 function toBridge(cmd: Record<string, unknown>) {
-  bridge?.stdin.write(JSON.stringify(cmd) + '\n')
+  if (bridge) return void bridge.stdin.write(JSON.stringify(cmd) + '\n')
+  // Nobody to hear it: an agent being started or written to learns why at once.
+  if ((cmd.cmd === 'spawn' || cmd.cmd === 'send') && cmd.id) {
+    toWindow('bridge:event', { ev: 'error', id: cmd.id, message: bridgeError ?? 'The bridge is not running. Restart yagura' })
+  }
 }
 
 ipcMain.handle('agent', (_e, cmd: Record<string, unknown> & { cmd: string; id: string }) => {
@@ -269,6 +279,14 @@ ipcMain.on('pty:resize', (_e, id: string, cols: number, rows: number) => {
   } catch {
     // the process may have just exited
   }
+})
+/** The programs running in front of their shells (a server, `sleep`, vim): what closing would stop. */
+ipcMain.handle('pty:busy', (_e, ids: string[]) => {
+  const shells = new Set(['zsh', 'bash', 'fish', 'sh', 'dash', 'tcsh', 'ksh', 'nu', basename(process.env.SHELL ?? 'zsh')])
+  return ids.flatMap((id) => {
+    const front = terms.get(id)?.proc.process?.replace(/^-/, '')
+    return front && !shells.has(front) ? [front] : []
+  })
 })
 ipcMain.on('pty:kill', (_e, id: string) => {
   const t = terms.get(id)
@@ -662,7 +680,8 @@ function buildMenu() {
         act('Next tab', 'Cmd+Shift+]', 'tab-step', 1),
         act('Previous tab', 'Cmd+Shift+[', 'tab-step', -1),
         { type: 'separator' },
-        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => act(`Tab ${n}`, `Cmd+${n}`, 'tab', n - 1)),
+        ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => act(`Tab ${n}`, `Cmd+${n}`, 'tab', n - 1)),
+        act('Last tab', 'Cmd+9', 'tab', 8),
       ],
     },
     { label: 'View', submenu: [act('Toggle sidebar', 'Cmd+B', 'sidebar'), { type: 'separator' },

@@ -3,7 +3,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { DESCRIBE_SELECTION, ELEMENT_BOX_AT, fileUrl } from '../agent'
-import { attachPick, flash, focusPane, SCREENS, screenOf, untilde } from '../store'
+import { attachPick, flash, focusPane, mayTakeFocus, SCREENS, screenOf, state, untilde } from '../store'
 import type { Pane, Viewport } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -141,6 +141,20 @@ onMounted(() => {
   on('focus', () => focusPane(props.pane.id))
   if (!props.pane.url) nextTick(() => addressInput.value?.focus())
 })
+
+// Focused, it takes the keys: the page, or the address field while there is no page yet.
+// After the frame is drawn, so a tab just shown (or a dialog just closed) is there to focus.
+watch(
+  () => [props.focused, state.overlay] as const,
+  ([focused, overlay]) => {
+    if (!focused || overlay) return
+    nextTick(() => requestAnimationFrame(() => {
+      if (!props.focused || !mayTakeFocus() || document.activeElement === addressInput.value) return
+      if (shownAddress.value) wv.value?.focus()
+      else addressInput.value?.focus()
+    }))
+  },
+)
 
 watch(
   () => props.pane.reloadTick,

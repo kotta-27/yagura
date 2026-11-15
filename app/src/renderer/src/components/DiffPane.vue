@@ -6,7 +6,7 @@ import type { FunctionalComponent } from 'vue'
 import Icon from './Icon.vue'
 import { parsePatch, pieces, rowsOf } from '../diff'
 import type { DiffLine, FileDiff, Hunk, Row } from '../diff'
-import { attachReview, baselinesNear, leaves, state } from '../store'
+import { attachReview, baselinesNear, leaves, mayTakeFocus, state } from '../store'
 import type { DiffScope, Pane, ReviewComment } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -342,7 +342,7 @@ function onKey(e: KeyboardEvent) {
 
 watch(
   () => [props.focused, state.overlay] as const,
-  ([focused, overlay]) => focused && !overlay && !draft.value && nextTick(() => root.value?.focus()),
+  ([focused, overlay]) => focused && !overlay && !draft.value && nextTick(() => mayTakeFocus() && root.value?.focus()),
   { immediate: true, flush: 'post' },
 )
 </script>

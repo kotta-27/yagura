@@ -19,6 +19,8 @@ const api = {
   ptyWrite: (id: string, data: string) => ipcRenderer.send('pty:write', id, data),
   ptyResize: (id: string, cols: number, rows: number) => ipcRenderer.send('pty:resize', id, cols, rows),
   ptyKill: (id: string) => ipcRenderer.send('pty:kill', id),
+  /** What is running in front of these terminals' shells, by program name. */
+  ptyBusy: (ids: string[]): Promise<string[]> => ipcRenderer.invoke('pty:busy', ids),
   onPtyData: (fn: (id: string, data: string) => void) => on('pty:data', fn),
   onPtyTitle: (fn: (id: string, title: string) => void) => on('pty:title', fn),
   onPtyExit: (fn: (id: string) => void) => on('pty:exit', fn),
