@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import { agentDoing, awaitingSubagents, fmtElapsed, isBusy, isSubagent, lastRequest, subagentDoing, subagentKind, subagentState, subagentTitle } from '../agent'
+import { agentDoing, awaitingSubagents, distinctTitles, fmtElapsed, isBusy, isSubagent, lastRequest, subagentDoing, subagentKind, subagentState, subagentTitle } from '../agent'
 import type { Entry, ToolEntry } from '../agent'
 import { focusPane, leaves, renameSpace, requestCloseSpace, startRenameSpace, state } from '../store'
 import type { Space, UsageItem } from '../store'
@@ -39,7 +39,7 @@ const rows = computed(() =>
         kind: 'agent',
         key: pane,
         pane,
-        title: a.summary || lastRequest(a) || 'agent',
+        title: a.summary || lastRequest(a) || 'Agent',
         doing: mark === 'done' ? 'Done (unseen)' : agentDoing(a, state.home),
         since: mark === 'done' ? null : a.turnStarted,
         mark,
@@ -67,6 +67,14 @@ const rows = computed(() =>
         }
       }
       walk(a.entries, 1)
+    }
+    // Subagents started side by side often share how their titles begin: show where they differ.
+    for (let i = 0; i < out.length; ) {
+      const r = out[i]
+      let j = i
+      while (j < out.length && out[j].kind === 'sub' && r.kind === 'sub' && out[j].pane === r.pane && (out[j] as typeof r).depth === r.depth) j++
+      if (j - i > 1) distinctTitles(out.slice(i, j).map((x) => x.title)).forEach((t, k) => (out[i + k].title = t))
+      i = Math.max(j, i + 1)
     }
     return out
   }),
@@ -147,7 +155,7 @@ function mark(s: Space) {
 const MARKS = { wait: 'Needs approval', err: 'Error', done: 'Done', work: 'Working', '': '' }
 function tip(s: Space, i: number) {
   const n = rows.value[i]?.filter((r) => r.kind === 'sub').length
-  return [s.name, MARKS[mark(s)], n ? `subagent ${n}` : ''].filter(Boolean).join(' — ')
+  return [s.name, MARKS[mark(s)], n ? `${n} subagent${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' — ')
 }
 const fold = () => (state.sidebarFolded = !state.sidebarFolded)
 
@@ -227,7 +235,7 @@ const vSelectAll = {
           spellcheck="false"
           placeholder="Space name"
           @keydown.enter.prevent="!$event.isComposing && endRename(true)"
-          @keydown.esc.stop="endRename(false)"
+          @keydown.esc.stop="!$event.isComposing && endRename(false)"
           @blur="endRename(true)"
         />
         <div v-else class="acts">
@@ -235,10 +243,10 @@ const vSelectAll = {
           <button v-if="state.spaces.length > 1" class="btn ghost small icon" title="Delete space" @click="requestCloseSpace(i)"><Icon name="close" :size="11" /></button>
         </div>
         <button class="pick" @click="state.active = i" @dblclick="startRenameSpace(i)">
-          <span v-if="state.renamingSpace !== s.id" class="name">{{ s.name }}</span>
+          <span v-if="state.renamingSpace !== s.id" class="name" :title="s.name">{{ s.name }}</span>
           <span class="meta">
             <Icon name="branch" :size="11" />
-            <span class="branch">{{ s.branch ?? '—' }}</span>
+            <span class="branch" :title="s.branch ?? 'No git branch'">{{ s.branch ?? '—' }}</span>
             <span class="tabs">{{ s.tabs.length }} {{ s.tabs.length === 1 ? 'tab' : 'tabs' }}</span>
           </span>
           <span v-if="counts(s).waiting || counts(s).working || counts(s).error || counts(s).unread" class="badges">
@@ -292,7 +300,7 @@ const vSelectAll = {
     </section>
 
     <footer>
-      <button class="btn ghost small" @click="state.overlay = { type: 'settings' }"><Icon name="gear" :size="13" /> Settings</button>
+      <button class="btn ghost small" title="Settings (⌘,)" @click="state.overlay = { type: 'settings' }"><Icon name="gear" :size="13" /> Settings</button>
       <button class="btn ghost small" @click="state.overlay = { type: 'help' }"><Icon name="help" :size="13" /> Keys</button>
     </footer>
     </div>

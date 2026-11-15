@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // One tool call in a conversation: a single line that opens to show what it did.
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import DiffView from './DiffView.vue'
-import { editDiff, fileSrc, linesOf, toolLabel, toolSummary } from '../agent'
+import { editDiff, fileSrc, fmtElapsed, linesOf, outputGist, toolLabel, toolSummary } from '../agent'
 import type { ToolEntry } from '../agent'
 import { state } from '../store'
 
@@ -24,12 +24,28 @@ const stat = computed(() => {
 const gist = computed(() => {
   const t = props.tool
   const lines = t.result.split('\n').filter((l) => l.trim())
-  if (t.status === 'err') return lines[0] ?? ''
+  if (t.status === 'err') return t.name === 'Bash' ? outputGist(t.result, true) : (lines[0] ?? '')
   if (t.status !== 'ok' || !lines.length || t.images.length) return ''
   if (t.name === 'Read') return `${linesOf(t.result).length} lines`
-  if (['Bash', 'Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(t.name)) return lines.length > 1 ? `${lines[0]}  (+${lines.length - 1} lines)` : lines[0]
+  if (t.name === 'Bash') return outputGist(t.result)
+  if (['Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(t.name)) return lines.length > 1 ? `${lines[0]}  (+${lines.length - 1} lines)` : lines[0]
   return ''
 })
+
+/** How long a slow call has been running: a sign it is not stuck. */
+const elapsed = computed(() => {
+  const t = props.tool
+  const s = t.status === 'running' && t.startedAt ? (state.now - t.startedAt) / 1000 : 0
+  return s >= 5 ? fmtElapsed(s) : ''
+})
+
+// A command's output opens at its end, where builds and tests say how they went:
+// when the row opens, and when the result comes to a row already open.
+const out = ref<HTMLElement>()
+watch(
+  () => [props.tool.open, props.tool.result],
+  () => props.tool.open && props.tool.name === 'Bash' && nextTick(() => out.value && (out.value.scrollTop = out.value.scrollHeight)),
+)
 
 function showImage(path: string) {
   state.overlay = { type: 'image', src: fileSrc(path), label: path.split('/').pop() ?? '' }
@@ -38,7 +54,7 @@ function showImage(path: string) {
 
 <template>
   <div class="tool" :class="[tool.status, { open: tool.open }]">
-    <button class="line" @click="tool.open = !tool.open">
+    <button class="line" :aria-expanded="tool.open" @click="tool.open = !tool.open">
       <span class="status">
         <i v-if="tool.status === 'running'" class="spinner" />
         <template v-else>{{ tool.status === 'ok' ? '✓' : '✗' }}</template>
@@ -47,6 +63,8 @@ function showImage(path: string) {
       <span class="summary">{{ summary }}</span>
       <span v-if="stat" class="stat"><b class="add">+{{ stat.add }}</b><b v-if="stat.del" class="del">−{{ stat.del }}</b></span>
       <span v-if="gist" class="gist">{{ gist }}</span>
+      <span v-else-if="elapsed" class="gist time">{{ elapsed }}</span>
+      <span class="fold">{{ tool.open ? '▾' : '▸' }}</span>
     </button>
     <div v-if="tool.images.length" class="images">
       <button v-for="p in tool.images" :key="p" class="thumb" @click="showImage(p)"><img :src="fileSrc(p)" alt="" /></button>
@@ -55,7 +73,8 @@ function showImage(path: string) {
       <DiffView v-if="tool.name === 'Edit'" :before="String(tool.input.old_string ?? '')" :after="String(tool.input.new_string ?? '')" />
       <DiffView v-else-if="tool.name === 'Write'" :after="String(tool.input.content ?? '')" :limit="60" />
       <pre v-else-if="tool.name === 'Bash'" class="selectable cmd">$ {{ tool.input.command }}</pre>
-      <pre v-if="tool.result && tool.name !== 'Edit' && tool.name !== 'Write'" class="selectable out">{{ tool.result }}</pre>
+      <pre v-else-if="Object.keys(tool.input).length" class="selectable cmd">{{ JSON.stringify(tool.input, null, 2) }}</pre>
+      <pre v-if="tool.result && tool.name !== 'Edit' && tool.name !== 'Write'" ref="out" class="selectable out">{{ tool.result }}</pre>
     </div>
   </div>
 </template>
@@ -131,6 +150,26 @@ function showImage(path: string) {
 .err .gist {
   color: var(--red);
 }
+/* A long command leaves room for how it went. */
+.summary:has(~ .gist) {
+  max-width: 60%;
+}
+.time {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fold {
+  flex: none;
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 10px;
+  opacity: 0;
+}
+.line:hover .fold,
+.line:focus-visible .fold,
+.open .fold {
+  opacity: 1;
+}
 .images {
   display: flex;
   flex-wrap: wrap;
@@ -178,5 +217,9 @@ pre {
 }
 .out {
   color: var(--dim);
+}
+.err .out {
+  border-color: color-mix(in srgb, var(--red) 40%, transparent);
+  color: var(--text);
 }
 </style>

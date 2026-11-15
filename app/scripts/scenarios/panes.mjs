@@ -35,48 +35,48 @@ export default async ({ page, assert, shot, saved, wait, menu }) => {
   }
 
   let s = await shape(page)
-  assert.ok(where(s, 'web').x > where(s, 'agent').x, 'はじめは左右')
+  assert.ok(where(s, 'Preview').x > where(s, 'Agent').x, 'はじめは左右')
 
   // Onto the lower edge of the agent: the page goes below it.
-  await drag('web', 'agent', 0.5, 0.92, 'drag-down')
+  await drag('Preview', 'Agent', 0.5, 0.92, 'drag-down')
   s = await shape(page)
-  assert.ok(where(s, 'web').y > where(s, 'agent').y && where(s, 'web').w === where(s, 'agent').w, '下に置く')
+  assert.ok(where(s, 'Preview').y > where(s, 'Agent').y && where(s, 'Preview').w === where(s, 'Agent').w, '下に置く')
 
   // Onto the middle: the two change places.
-  await drag('web', 'agent', 0.5, 0.5, 'drag-swap')
+  await drag('Preview', 'Agent', 0.5, 0.5, 'drag-swap')
   s = await shape(page)
-  assert.ok(where(s, 'web').y < where(s, 'agent').y, '入れ替える')
+  assert.ok(where(s, 'Preview').y < where(s, 'Agent').y, '入れ替える')
 
   // ⇧⌥⌘→: with no pane to its right, it goes to the right edge of the tab.
-  await header('web').click()
+  await header('Preview').click()
   await menu('move', 'right')
   await wait(150)
   s = await shape(page)
-  assert.ok(where(s, 'web').x > where(s, 'agent').x && where(s, 'web').h === where(s, 'agent').h, 'キーで右端へ')
+  assert.ok(where(s, 'Preview').x > where(s, 'Agent').x && where(s, 'Preview').h === where(s, 'Agent').h, 'キーで右端へ')
   await menu('move', 'left')
   await wait(150)
   s = await shape(page)
-  assert.ok(where(s, 'web').x < where(s, 'agent').x, 'キーで左の隣と入れ替え')
+  assert.ok(where(s, 'Preview').x < where(s, 'Agent').x, 'キーで左の隣と入れ替え')
 
   // What a place shows: the page becomes the changes, in the same place.
-  await header('web').locator('.kinds').click()
+  await header('Preview').locator('.kinds').click()
   await wait(150)
   await shot('kinds-menu')
   await page.locator('[popover]:popover-open .item', { hasText: 'Changes' }).click()
   await wait(200)
   s = await shape(page)
   assert.ok(where(s, 'Changes'), '変更になった')
-  assert.ok(!where(s, 'web'), 'プレビューは消えた')
-  assert.ok(where(s, 'Changes').x < where(s, 'agent').x, 'プレビューのいた左に出る')
+  assert.ok(!where(s, 'Preview'), 'プレビューは消えた')
+  assert.ok(where(s, 'Changes').x < where(s, 'Agent').x, 'プレビューのいた左に出る')
 
   // Changing a conversation asks first.
-  await header('agent').locator('.kinds').click()
+  await header('Agent').locator('.kinds').click()
   await page.locator('[popover]:popover-open .item', { hasText: 'Preview' }).click()
   await wait(250)
   assert.ok(await page.locator('dialog[open]').count(), '会話があると確認が出る')
   await page.keyboard.press('n')
   await wait(200)
-  assert.ok(where(await shape(page), 'agent'), 'やめると残る')
+  assert.ok(where(await shape(page), 'Agent'), 'やめると残る')
 
   // Out into a tab of its own.
   await header('Changes').locator('.kinds').click()

@@ -16,6 +16,7 @@ let held = false // el's title is held aside (pointer hover) rather than left on
 let timer = 0
 let watchGone = 0
 let hiddenAt = 0
+let emptied = 0
 const watch = new MutationObserver(() => {
   // The title changed while it was showing (a live gauge, a running agent): follow it.
   // (Holding it aside is a change too; that one leaves no title to read.)
@@ -63,6 +64,9 @@ function hide() {
   if (tip.value?.matches(':popover-open')) {
     tip.value.hidePopover()
     hiddenAt = Date.now()
+    // Once it has faded: no words left behind in the page for a search to find.
+    clearTimeout(emptied)
+    emptied = window.setTimeout(() => !tip.value?.matches(':popover-open') && (text.value = ''), 200)
   }
   release()
 }

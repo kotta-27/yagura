@@ -87,6 +87,8 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
 type Pending = {
   resolve: (r: PermissionResult) => void;
   suggestions?: PermissionUpdate[];
+  /** The permission mode "always" switches to (approving a plan). */
+  mode?: string;
   input: Record<string, unknown>;
 };
 
@@ -241,6 +243,11 @@ function forward(id: string, msg: SDKMessage) {
       // Subscription usage windows (5h / weekly); account-wide, not per session.
       const r = msg.rate_limit_info;
       emit({ ev: "rate_limit", id, status: r.status, kind: r.rateLimitType, utilization: r.utilization, resetsAt: r.resetsAt });
+      // The numbers shown come from /usage: asked again now rather than at the next poll (not too often).
+      if (Date.now() - usageAskedAt > 30_000) {
+        usageAskedAt = Date.now();
+        refreshUsage();
+      }
       return;
     }
     case "result":
@@ -334,13 +341,27 @@ function spawn(c: Extract<Cmd, { cmd: "spawn" }>) {
       canUseTool: (toolName, input, opts) =>
         new Promise<PermissionResult>((resolve) => {
           const reqId = `p${++reqSeq}`;
-          pending.set(reqId, { resolve, suggestions: opts.suggestions, input });
+          // A plan approved "always" goes on accepting edits, as Claude Code's own choice does.
+          const suggestions: PermissionUpdate[] | undefined =
+            toolName === "ExitPlanMode" ? [{ type: "setMode", mode: "acceptEdits", destination: "session" }] : opts.suggestions;
+          pending.set(reqId, { resolve, suggestions, input, mode: toolName === "ExitPlanMode" ? "acceptEdits" : undefined });
           opts.signal.addEventListener("abort", () => {
             pending.delete(reqId);
             emit({ ev: "permission_cancel", id: c.id, reqId });
           });
           // `toolUseId` names the call being asked about, so a host can tell which subagent made it.
-          emit({ ev: "permission", id: c.id, reqId, tool: toolName, input, reason: opts.decisionReason ?? null, toolUseId: opts.toolUseID ?? null, fromSub: !!opts.agentID });
+          emit({
+            ev: "permission",
+            id: c.id,
+            reqId,
+            tool: toolName,
+            input,
+            reason: opts.decisionReason ?? null,
+            toolUseId: opts.toolUseID ?? null,
+            fromSub: !!opts.agentID,
+            // What "always" would allow, in words; null when there is nothing to remember.
+            always: describeAlways(suggestions),
+          });
         }),
     },
   });
@@ -379,10 +400,36 @@ function spawn(c: Extract<Cmd, { cmd: "spawn" }>) {
   })();
 }
 
+const PLACES: Record<string, string> = {
+  session: "for this session",
+  localSettings: "in this project (just you)",
+  projectSettings: "in this project",
+  userSettings: "in every project",
+  cliArg: "for this session",
+};
+
+/** What a set of permission updates would allow, in a line: "Bash(npm install:*) in this project". */
+export function describeAlways(updates: PermissionUpdate[] | undefined): string | null {
+  if (!updates?.length) return null;
+  const parts = updates.map((u) => {
+    const where = PLACES[u.destination] ?? "";
+    if (u.type === "addRules" || u.type === "replaceRules") {
+      const rules = u.rules.map((r) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName)).join(", ");
+      return `${rules} ${where}`.trim();
+    }
+    if (u.type === "setMode") return u.mode === "acceptEdits" ? `accepting edits ${where}`.trim() : `${u.mode} mode ${where}`.trim();
+    if (u.type === "addDirectories") return `access to ${u.directories.join(", ")} ${where}`.trim();
+    return null;
+  });
+  const said = parts.filter(Boolean);
+  return said.length ? said.join("; ") : null;
+}
+
 // Subscription usage comes from the CLI's own /usage, which runs locally (no model call).
 // A dedicated, unsaved session asks for it now and then and on request.
 let usageInbox: Inbox | null = null;
 let usageQuery: Query | null = null;
+let usageAskedAt = 0;
 
 function parseUsage(text: string) {
   const items = [];
@@ -699,6 +746,7 @@ async function handle(c: Cmd) {
           ? { behavior: "allow", updatedInput: p.input, updatedPermissions: c.always ? p.suggestions : undefined }
           : { behavior: "deny", message: c.message ?? "User denied this tool call." },
       );
+      if (c.allow && c.always && p.mode) emit({ ev: "mode", id: c.id, mode: p.mode });
       return;
     }
     case "interrupt":

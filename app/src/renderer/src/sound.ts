@@ -7,7 +7,7 @@ let ctx: AudioContext | null = null
 export const TONES = [
   { id: 'bell', name: 'Bell' },
   { id: 'chime', name: 'Chime' },
-  { id: 'pop', name: 'Pop' },
+  { id: 'pop', name: 'Drop' },
   { id: 'soft', name: 'Soft' },
 ] as const
 

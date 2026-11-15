@@ -3,7 +3,7 @@ import { workspace as ws } from '../check.mjs'
 
 export const workspace = (cwd) => ws([{ name: 'yagura', tabs: [['agent', 'shell']] }], {}, cwd)
 
-export default async ({ page, assert, wait }) => {
+export default async ({ page, assert, wait, shot }) => {
   await page.keyboard.press('Escape')
   // Kept off the system clipboard: the copies are only counted.
   await page.evaluate(() => {
@@ -25,6 +25,8 @@ export default async ({ page, assert, wait }) => {
   const y = said.y + said.height / 2
   await drag({ x: said.x + 1, y }, { x: said.x + said.width - 1, y })
   assert.deepEqual(await copied(), ['（シナリオの会話）'], 'ドラッグで選ぶとコピー')
+  assert.equal(await page.locator('.toast').innerText(), 'Copied', 'コピーしたと知らせる')
+  await shot('toast')
 
   // A click on a button leaves the clipboard alone.
   await page.locator('.agent .chip').first().click()

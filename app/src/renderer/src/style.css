@@ -136,6 +136,10 @@ kbd {
   width: 22px;
   padding: 0;
 }
+.btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 
 .field {
   height: 28px;
@@ -224,6 +228,13 @@ kbd {
 }
 
 /* markdown an agent wrote (answers, plans, subagents' reports) */
+.md {
+  /* A long URL or path breaks rather than run out of sight; code blocks scroll instead. */
+  overflow-wrap: anywhere;
+}
+.md pre code {
+  overflow-wrap: normal;
+}
 .md p {
   margin: 0 0 8px;
 }
@@ -408,4 +419,21 @@ select.field optgroup {
 }
 select.field optgroup option {
   color: var(--text);
+}
+
+/* Reduce Motion: nothing slides, sweeps or pulses; the spinner alone keeps turning, as the
+   one sign that something is running. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .spinner {
+    animation-duration: 0.7s !important;
+    animation-iteration-count: infinite !important;
+  }
 }

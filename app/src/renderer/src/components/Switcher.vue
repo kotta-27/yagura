@@ -5,7 +5,7 @@ import Icon from './Icon.vue'
 import type { PATHS } from './Icon.vue'
 import { isBusy } from '../agent'
 import { fuzzyScore } from '../fuzzy'
-import { focusPane, KIND_NAMES, leaves, moveToward, openDiff, openPreview, paneToNewTab, place, requestCloseSpace, requestReplace, startRenameSpace, startRenameTab, state, tab, wantsUser } from '../store'
+import { focusPane, KIND_NAMES, leaves, menuAction, moveToward, nextAttention, openDiff, openPreview, paneToNewTab, place, requestClose, requestCloseSpace, requestReplace, space, startRenameSpace, startRenameTab, state, tab, wantsUser } from '../store'
 import type { PaneType, Side } from '../store'
 
 interface Item {
@@ -15,6 +15,15 @@ interface Item {
   where: string
   mark: '' | 'waiting' | 'working' | 'unread' | 'error'
   run: () => void
+  /** The shortcut that does the same, shown so it can be learned. */
+  keys?: string
+}
+
+const ARROWS: Record<Side, string> = { left: '←', right: '→', up: '↑', down: '↓' }
+/** Steps through the tabs of the space in view, as ⇧⌘[ ] do. */
+function stepTab(n: number) {
+  const s = space()
+  if (s?.tabs.length) s.active = (s.active + n + s.tabs.length) % s.tabs.length
 }
 
 const MARK = { '': '', waiting: 'Needs approval', working: 'Working', unread: 'Done', error: 'Error' }
@@ -34,7 +43,7 @@ function paneVerbs(): Item[] {
   const id = pane.id
   const kinds = (['agent', 'term', 'web', 'diff'] as PaneType[])
     .filter((k) => k !== pane.type)
-    .map((k) => ({ key: `here:${k}`, icon: k, title: `Switch this pane to ${KIND_NAMES[k]}`, where: 'Pane', mark: '', run: () => requestReplace(id, k) }))
+    .map((k) => ({ key: `here:${k}`, icon: k, title: `Switch this pane to ${KIND_NAMES[k]}`, where: 'Action', mark: '', run: () => requestReplace(id, k) }))
   if (leaves(t.layout).length < 2) return kinds
   const SIDES: [Side, string][] = [
     ['left', 'left'],
@@ -44,8 +53,8 @@ function paneVerbs(): Item[] {
   ]
   return [
     ...kinds,
-    ...SIDES.map(([d, name]) => ({ key: `move:${d}`, icon: 'swap', title: `Move pane ${name}`, where: 'Pane', mark: '', run: () => moveToward(d) })),
-    { key: 'pane:tab', icon: 'plus', title: 'Move pane to new tab', where: 'Pane', mark: '', run: () => paneToNewTab(id) },
+    ...SIDES.map(([d, name]) => ({ key: `move:${d}`, icon: 'swap', title: `Move pane ${name}`, where: 'Action', mark: '', keys: `⇧⌥⌘${ARROWS[d]}`, run: () => moveToward(d) })),
+    { key: 'pane:tab', icon: 'plus', title: 'Move pane to new tab', where: 'Action', mark: '', run: () => paneToNewTab(id) },
   ]
 }
 
@@ -79,18 +88,37 @@ const items = computed<Item[]>(() => {
   const rest = panes.filter((p) => !wantsUser(state.agents[p.key]) && p.key !== tab()?.focus)
   const here = panes.filter((p) => !wantsUser(state.agents[p.key]) && p.key === tab()?.focus)
   const spaces: Item[] = state.spaces.map((s, i) => ({ key: `space:${s.id}`, icon: 'folder', title: s.name, where: 'Space', mark: '', run: () => (state.active = i) }))
+  // Actions, each with the keys that do it without ⌘K. `run` is called after the switcher closes.
+  const act = (key: string, icon: Item['icon'], title: string, keys: string, run: () => unknown): Item => ({ key, icon, title, where: 'Action', mark: '', keys, run: () => void run() })
+  const t = tab()
+  const many = !!t && leaves(t.layout).length > 1
   const verbs: Item[] = [
-    { key: 'new:agent', icon: 'agent', title: 'New agent tab', where: 'Open', mark: '', run: () => void place('agent', 'tab') },
-    { key: 'new:term', icon: 'term', title: 'New terminal tab', where: 'Open', mark: '', run: () => void place('term', 'tab') },
-    { key: 'open:diff', icon: 'diff', title: 'Open Changes (diff) on the right', where: 'Open', mark: '', run: openDiff },
-    { key: 'open:web', icon: 'web', title: 'Open preview on the right', where: 'Open', mark: '', run: openPreview },
+    act('new:tab', 'plus', 'New tab…', '⌘T', () => (state.overlay = { type: 'chooser', place: 'tab' })),
+    act('new:agent', 'agent', 'New agent tab', '⇧⌘A', () => place('agent', 'tab')),
+    act('new:term', 'term', 'New terminal tab', '⇧⌘T', () => place('term', 'tab')),
+    act('split:row', 'preview', 'Split right…', '⌘D', () => (state.overlay = { type: 'chooser', place: 'row' })),
+    act('split:col', 'preview', 'Split down…', '⇧⌘D', () => (state.overlay = { type: 'chooser', place: 'col' })),
+    act('open:web', 'web', 'Show preview on the right', '⇧⌘P', openPreview),
+    act('open:diff', 'diff', 'Show changes on the right', '⇧⌘G', () => openDiff()),
+    act('attention', 'agent', 'Go to the agent that needs you', '⌘J', nextAttention),
+    ...(t ? [act('close:pane', 'close', 'Close pane', '⌘W', () => requestClose())] : []),
+    ...(many ? [act('zoom', 'zoom', t!.zoom ? 'Restore pane' : 'Maximize pane', '⇧⌘↩', () => (t!.zoom = !t!.zoom))] : []),
+    ...(many ? [act('equalize', 'zoom', 'Even out panes', '⌃⌘=', () => menuAction('equalize'))] : []),
     ...paneVerbs(),
-    { key: 'new:space', icon: 'plus', title: 'New space…', where: 'Open', mark: '', run: () => (state.overlay = { type: 'space' }) },
-    { key: 'rename:tab', icon: 'edit', title: 'Rename current tab', where: 'Tab', mark: '', run: () => startRenameTab() },
-    { key: 'rename:space', icon: 'edit', title: 'Rename current space', where: 'Space', mark: '', run: () => startRenameSpace(state.active) },
-    { key: 'close:space', icon: 'close', title: 'Delete current space…', where: 'Space', mark: '', run: () => requestCloseSpace(state.active) },
-    { key: 'sidebar', icon: 'sidebar', title: 'Toggle sidebar', where: 'Open', mark: '', run: () => (state.sidebarFolded = !state.sidebarFolded) },
-    { key: 'settings', icon: 'gear', title: 'Settings…', where: 'Open', mark: '', run: () => (state.overlay = { type: 'settings' }) },
+    act('tab:next', 'forward', 'Next tab', '⇧⌘]', () => stepTab(1)),
+    act('tab:prev', 'back', 'Previous tab', '⇧⌘[', () => stepTab(-1)),
+    act('tab:left', 'back', 'Move tab left', '⌃⇧⌘[', () => menuAction('tab-move', -1)),
+    act('tab:right', 'forward', 'Move tab right', '⌃⇧⌘]', () => menuAction('tab-move', 1)),
+    act('space:next', 'forward', 'Next space', '⌃⌘]', () => menuAction('space-step', 1)),
+    act('space:prev', 'back', 'Previous space', '⌃⌘[', () => menuAction('space-step', -1)),
+    act('new:space', 'plus', 'New space…', '⇧⌘N', () => (state.overlay = { type: 'space' })),
+    act('rename:tab', 'edit', 'Rename current tab', 'double-click', () => startRenameTab()),
+    act('rename:space', 'edit', 'Rename current space', 'double-click', () => startRenameSpace(state.active)),
+    act('close:space', 'close', 'Delete current space…', '', () => requestCloseSpace(state.active)),
+    act('reload:web', 'reload', 'Reload preview', '⌘R', () => menuAction('reload-preview')),
+    act('sidebar', 'sidebar', 'Toggle sidebar', '⌘B', () => (state.sidebarFolded = !state.sidebarFolded)),
+    act('help', 'help', 'Keyboard shortcuts', '⌘/', () => menuAction('help')),
+    act('settings', 'gear', 'Settings…', '⌘,', () => (state.overlay = { type: 'settings' })),
   ]
   return [...urgent, ...rest, ...here, ...spaces, ...verbs]
 })
@@ -105,7 +133,7 @@ const found = computed(() => {
     const around = fuzzyScore(q, `${item.where} ${MARK[item.mark]} ${item.title}`)
     if (title === null && around === null) continue
     // Between equals, a place to go beats an action that would open something new.
-    const kind = item.where === 'Open' ? 0 : item.where === 'Space' ? 2 : 4
+    const kind = item.where === 'Action' ? 0 : item.where === 'Space' ? 2 : 4
     scored.push({ item, score: Math.max(title ?? -Infinity, (around ?? -Infinity) - 3) + kind })
   }
   return scored
@@ -143,7 +171,8 @@ onMounted(() => nextTick(() => field.value?.focus()))
         <Icon :name="it.icon" :size="13" />
         <span class="title">{{ it.title }}</span>
         <span v-if="it.mark" class="mark" :class="it.mark">{{ MARK[it.mark] }}</span>
-        <span class="where">{{ it.where }}</span>
+        <kbd v-if="it.keys" class="keys">{{ it.keys }}</kbd>
+        <span v-else class="where">{{ it.where === 'Action' ? '' : it.where }}</span>
       </button>
       <p v-if="!found.length" class="none">No matches</p>
     </div>
@@ -194,6 +223,10 @@ onMounted(() => nextTick(() => field.value?.focus()))
 }
 .row.on .title {
   color: var(--bright);
+}
+.keys {
+  flex: none;
+  font-size: 11px;
 }
 .where {
   flex: none;

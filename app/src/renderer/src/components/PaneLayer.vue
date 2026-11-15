@@ -23,11 +23,20 @@ function shown(t: Tab) {
   return arrange(t.layout)
 }
 
+// The divider being dragged: the shield over it takes its :hover away, so it is marked by hand.
+const dragNode = ref<Layout | null>(null)
+
 function startDrag(e: MouseEvent, d: { node: Layout & { dir: Dir }; area: Rect }) {
   const el = layer.value
   if (!el) return
+  // The second press of a double-click evens the split out (the drag shield would eat a dblclick).
+  if (e.detail === 2) {
+    d.node.ratio = 0.5
+    return
+  }
   const bounds = el.getBoundingClientRect()
   dragging.value = d.node.dir
+  dragNode.value = d.node
   const move = (ev: MouseEvent) => {
     // Let go outside the window, the mouseup never came: the shield must not stay and eat every scroll and click.
     if (ev.buttons === 0) return up()
@@ -37,6 +46,7 @@ function startDrag(e: MouseEvent, d: { node: Layout & { dir: Dir }; area: Rect }
   }
   const up = () => {
     dragging.value = null
+    dragNode.value = null
     window.removeEventListener('mousemove', move)
     window.removeEventListener('mouseup', up)
   }
@@ -89,7 +99,8 @@ const landing = computed(() => {
 })
 
 function startMove(e: MouseEvent, t: Tab, id: string) {
-  if (e.button !== 0 || (e.target as Element).closest('button, [popover]') || leaves(t.layout).length < 2) return
+  // Not while maximized: the other panes are out of sight, and so would be where this one lands.
+  if (e.button !== 0 || t.zoom || (e.target as Element).closest('button, [popover]') || leaves(t.layout).length < 2) return
   const area = (e.currentTarget as Element).closest('.tab-area')!.getBoundingClientRect()
   const x0 = e.clientX
   const y0 = e.clientY
@@ -128,7 +139,7 @@ function headline(id: string) {
   if (!agent) return { title: pane.title, note: '' }
   const note =
     agent.phase === 'waiting' ? `Needs approval · ${agent.activity ?? ''}` : agent.asked && isBusy(agent) ? (agent.activity ? `Running · ${agent.activity}` : 'Working') : agent.phase === 'error' ? 'Error' : ''
-  return { title: 'agent', note }
+  return { title: 'Agent', note }
 }
 </script>
 
@@ -144,7 +155,12 @@ function headline(id: string) {
           @mousedown.capture="t.focus !== r.id && focusPane(r.id)"
         >
           <section class="pane" :data-pane="r.id" :class="{ focus: t.focus === r.id, lone: leaves(t.layout).length === 1 }">
-            <header v-if="leaves(t.layout).length > 1" title="Drag onto another pane to move it" @mousedown="startMove($event, t, r.id)">
+            <header
+              v-if="leaves(t.layout).length > 1"
+              :title="t.zoom ? undefined : 'Drag onto another pane to move it'"
+              @mousedown="startMove($event, t, r.id)"
+              @dblclick="!($event.target as Element).closest('button, [popover]') && (t.zoom = !t.zoom)"
+            >
               <Icon :name="state.panes[r.id].type" :size="12" />
               <span class="title">{{ headline(r.id).title }}</span>
               <span v-if="headline(r.id).note" class="note">{{ headline(r.id).note }}</span>
@@ -168,7 +184,7 @@ function headline(id: string) {
                 <hr />
                 <button class="item" :popovertarget="`kinds-${r.id}`" popovertargetaction="hide" @click="paneToNewTab(r.id)"><Icon name="plus" :size="13" />Move to new tab</button>
               </div>
-              <button class="btn ghost small icon" :title="t.zoom ? 'Restore' : 'Maximize'" @click="t.zoom = !t.zoom"><Icon name="zoom" :size="11" /></button>
+              <button class="btn ghost small icon" :class="{ on: t.zoom }" :aria-pressed="t.zoom" :title="t.zoom ? 'Restore' : 'Maximize'" @click="t.zoom = !t.zoom"><Icon name="zoom" :size="11" /></button>
               <button class="btn ghost small icon" title="Close (⌘W)" @click="requestClose(r.id)"><Icon name="close" :size="11" /></button>
             </header>
             <div class="body">
@@ -183,8 +199,9 @@ function headline(id: string) {
           v-for="(d, di) in shown(t).dividers"
           :key="di"
           class="divider"
-          :class="d.node.dir"
+          :class="[d.node.dir, { on: dragNode === d.node }]"
           :style="box(d)"
+          title="Drag to resize, double-click to even out"
           @mousedown="startDrag($event, d)"
         />
       </div>
@@ -302,6 +319,12 @@ header {
 }
 .divider:hover::after {
   opacity: 0.55;
+}
+.divider.on::after {
+  opacity: 1;
+}
+header .btn.on {
+  color: var(--accent);
 }
 /* The menu of what a place shows, hung from its button in the top layer. */
 .menu {

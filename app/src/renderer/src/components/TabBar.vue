@@ -14,6 +14,41 @@ watch(
   () => nextTick(() => strip.value?.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })),
   { immediate: true },
 )
+// ── reordering by dragging ──────────────────────────────────
+
+const dragFrom = ref<number | null>(null)
+/** Where the dragged tab would go: before the tab of this index (the count: at the end). */
+const dropAt = ref<number | null>(null)
+function startTabDrag(e: DragEvent, i: number) {
+  dragFrom.value = i
+  e.dataTransfer?.setData('text/x-yagura-tab', String(i))
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+function overTab(e: DragEvent, i: number) {
+  if (dragFrom.value === null) return
+  const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  dropAt.value = e.clientX < box.left + box.width / 2 ? i : i + 1
+}
+function dropTab() {
+  const sp = s()
+  const from = dragFrom.value
+  const at = dropAt.value
+  if (sp && from !== null && at !== null) {
+    const to = at > from ? at - 1 : at
+    if (to !== from) {
+      const open = sp.tabs[sp.active]
+      const [moved] = sp.tabs.splice(from, 1)
+      sp.tabs.splice(to, 0, moved)
+      sp.active = sp.tabs.indexOf(open)
+    }
+  }
+  endTabDrag()
+}
+function endTabDrag() {
+  dragFrom.value = null
+  dropAt.value = null
+}
+
 /** An up-and-down wheel moves along the strip. */
 function onWheel(e: WheelEvent) {
   if (!strip.value || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
@@ -50,8 +85,6 @@ function endRename(keep: boolean) {
   state.renamingTab = null
   if (keep) renameTab(id, draft.value)
 }
-/** Room for what is typed, counting a full-width character as two. */
-const draftWidth = () => Math.min(30, Math.max(8, [...draft.value].reduce((n, c) => n + (c.charCodeAt(0) > 0xff ? 2 : 1), 2)))
 const vSelectAll = {
   mounted: (el: HTMLInputElement) =>
     void nextTick(() => {
@@ -64,10 +97,23 @@ const vSelectAll = {
 <template>
   <div class="tabbar drag" :class="{ beside: state.sidebarFolded && !state.fullscreen }">
     <div ref="strip" class="tabs" @wheel="onWheel">
-      <button v-for="(t, i) in s()?.tabs ?? []" :key="t.id" class="tab no-drag" :class="{ on: i === s()?.active }" @click="s()!.active = i" @dblclick="startRenameTab(t.id)" @auxclick.middle="closeTab(t)">
+      <button
+        v-for="(t, i) in s()?.tabs ?? []"
+        :key="t.id"
+        class="tab no-drag"
+        :class="{ on: i === s()?.active, dragging: dragFrom === i, 'drop-before': dropAt === i && dragFrom !== null && dragFrom !== i && dragFrom !== i - 1, 'drop-after': dropAt === i + 1 && i === (s()?.tabs.length ?? 0) - 1 && dragFrom !== i }"
+        :draggable="state.renamingTab !== t.id"
+        @click="s()!.active = i"
+        @dblclick="startRenameTab(t.id)"
+        @auxclick.middle="closeTab(t)"
+        @dragstart="startTabDrag($event, i)"
+        @dragover.prevent="overTab($event, i)"
+        @drop.prevent="dropTab"
+        @dragend="endTabDrag"
+      >
         <span class="num">{{ i + 1 }}</span>
-        <i v-if="look(t).working" class="spinner work" />
-        <span v-else-if="look(t).waiting" class="dot" />
+        <i v-if="look(t).working" class="spinner work" title="Working" />
+        <span v-else-if="look(t).waiting" class="dot" title="Needs approval" />
         <span v-else-if="look(t).unread" class="dot done" title="Done (unseen)" />
         <Icon v-else :name="look(t).type" :size="13" />
         <!-- the field sits in a button: its keys and clicks stay its own -->
@@ -78,20 +124,19 @@ const vSelectAll = {
           class="rename selectable"
           spellcheck="false"
           :placeholder="look({ ...t, name: undefined }).title"
-          :style="{ width: draftWidth() + 'ch' }"
           @click.stop
           @dblclick.stop
           @keyup.stop
-          @keydown.stop="$event.key === 'Enter' ? !$event.isComposing && endRename(true) : $event.key === 'Escape' && endRename(false)"
+          @keydown.stop="$event.isComposing || $event.keyCode === 229 ? null : $event.key === 'Enter' ? endRename(true) : $event.key === 'Escape' && endRename(false)"
           @blur="endRename(true)"
         />
-        <span v-else class="title" title="Double-click to rename">{{ look(t).title }}</span>
+        <span v-else class="title" :title="`${look(t).title}\nDouble-click to rename`">{{ look(t).title }}</span>
         <span v-if="look(t).more" class="more">+{{ look(t).more }}</span>
         <span class="x" title="Close tab" @click.stop="closeTab(t)"><Icon name="close" :size="10" /></span>
       </button>
     </div>
     <button class="add no-drag" title="New tab (⌘T)" @click="state.overlay = { type: 'chooser', place: 'tab' }"><Icon name="plus" :size="13" /></button>
-    <div v-if="s()" class="where"><Icon name="folder" :size="12" /> {{ tilde(s()!.cwd) }}</div>
+    <div v-if="s()" class="where" :title="s()!.cwd"><Icon name="folder" :size="12" /> {{ tilde(s()!.cwd) }}</div>
   </div>
 </template>
 
@@ -175,6 +220,26 @@ const vSelectAll = {
 .tab.on {
   flex: none;
 }
+.tab.dragging {
+  opacity: 0.45;
+}
+/* where a dragged tab would land */
+.tab.drop-before::before,
+.tab.drop-after::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.tab.drop-before::before {
+  left: -2px;
+}
+.tab.drop-after::before {
+  right: -2px;
+}
 /* only the name gives way */
 .tab > :not(.title) {
   flex: none;
@@ -226,6 +291,10 @@ const vSelectAll = {
   color: var(--bright);
   font: inherit;
   outline: none;
+  /* As wide as what is typed (or the name it would fall back to). */
+  field-sizing: content;
+  min-width: 8ch;
+  max-width: 30ch;
 }
 .more {
   font-size: 11px;

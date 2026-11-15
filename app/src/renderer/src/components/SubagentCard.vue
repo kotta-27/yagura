@@ -64,7 +64,7 @@ const now = computed(() => {
 
 <template>
   <div class="card" :class="[phase, { open: tool.open, waits }]">
-    <button class="head" @click="tool.open = !tool.open">
+    <button class="head" :aria-expanded="tool.open" @click="tool.open = !tool.open">
       <span class="status">
         <i v-if="running" class="spinner" />
         <template v-else>{{ phase === 'ok' ? '✓' : phase === 'err' ? '✗' : '■' }}</template>
@@ -147,18 +147,24 @@ const now = computed(() => {
 .waits > .head .status {
   color: var(--warn);
 }
+/* Narrow, the type gives way before the title, and the title takes a second line before it is cut. */
 .kind {
-  flex: none;
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   font-weight: 700;
   color: var(--accent);
 }
 .what {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 6em;
   color: var(--text);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .tag {
   flex: none;
@@ -180,6 +186,7 @@ const now = computed(() => {
   color: var(--faint);
   font-size: 11.5px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .meta .time {
   font-family: var(--mono);

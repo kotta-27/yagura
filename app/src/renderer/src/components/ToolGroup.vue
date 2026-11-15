@@ -2,7 +2,7 @@
 // A run of tool calls as one line that says what they did, opening to the calls themselves.
 import { computed, ref } from 'vue'
 import ToolRow from './ToolRow.vue'
-import { fileSrc, groupSummary, toolLabel, toolSummary } from '../agent'
+import { fileSrc, groupSummary, outputGist, toolLabel, toolSummary } from '../agent'
 import type { Entry, ToolEntry } from '../agent'
 import { state } from '../store'
 
@@ -12,6 +12,11 @@ const open = ref(false)
 const summary = computed(() => groupSummary(props.tools))
 const running = computed(() => props.tools.find((t) => t.status === 'running'))
 const failed = computed(() => props.tools.filter((t) => t.status === 'err').length)
+/** What the last failure said, so it reads without opening the run. */
+const why = computed(() => {
+  const t = props.tools.findLast((x) => x.status === 'err')
+  return t ? outputGist(t.result, true).replace(/\s+\(\d+ lines\)$/, '') : ''
+})
 /** The run ended in a failure (one retried with success does not count). */
 const broken = computed(() => !running.value && props.tools[props.tools.length - 1]?.status === 'err')
 /** Pictures the calls brought back (screenshots, say): worth seeing without opening the run. */
@@ -31,7 +36,8 @@ function showImage(path: string) {
         <template v-else>{{ broken ? '✗' : '✓' }}</template>
       </span>
       <span class="summary">{{ summary }}</span>
-      <span v-if="failed" class="failed">{{ failed }} failed</span>
+      <span v-if="failed" class="failed" :title="why">{{ failed }} failed</span>
+      <span v-if="failed && !running && why" class="why">{{ why }}</span>
       <span v-if="now" class="now">{{ now }}</span>
       <span class="fold">{{ open ? '▾' : '▸' }}</span>
     </button>
@@ -147,5 +153,16 @@ function showImage(path: string) {
   display: block;
   max-height: 160px;
   max-width: 320px;
+}
+.why {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--red);
+  opacity: 0.8;
+  font-family: var(--mono);
+  font-size: 12px;
 }
 </style>

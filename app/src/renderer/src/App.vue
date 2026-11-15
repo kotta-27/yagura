@@ -6,7 +6,7 @@ import Sidebar from './components/Sidebar.vue'
 import StatusBar from './components/StatusBar.vue'
 import TabBar from './components/TabBar.vue'
 import Tooltip from './components/Tooltip.vue'
-import { focusToward, focusedPane, moveToward, focusPane, leaves, nextAttention, nextScreen, openDiff, openPreview, place, requestClose, space, state, tab } from './store'
+import { flash, focusToward, focusedPane, moveToward, focusPane, leaves, menuAction, nextAttention, nextScreen, openDiff, openPreview, place, requestClose, space, state, tab } from './store'
 import type { Dir, PaneType, Side } from './store'
 
 let off: (() => void) | undefined
@@ -80,6 +80,8 @@ function onMenu(action: string, arg: unknown) {
     case 'settings':
       state.overlay = { type: 'settings' }
       break
+    default:
+      menuAction(action, arg)
   }
 }
 
@@ -95,7 +97,7 @@ function released() {
   const a = document.activeElement
   if (!was || a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || (a instanceof HTMLElement && a.isContentEditable)) return
   const text = getSelection()?.toString()
-  if (text?.trim()) navigator.clipboard.writeText(text).catch(() => {})
+  if (text?.trim()) navigator.clipboard.writeText(text).then(() => flash('Copied'), () => {})
 }
 
 onMounted(() => {
@@ -111,7 +113,7 @@ onUnmounted(() => {
   document.removeEventListener('mouseup', released)
 })
 
-const toast = computed(() => (state.flash && state.now - state.flash.at < 4500 ? state.flash : null))
+const toast = computed(() => (state.flash && state.now - state.flash.at < (state.flash.error ? 12000 : 4500) ? state.flash : null))
 </script>
 
 <template>
@@ -125,7 +127,7 @@ const toast = computed(() => (state.flash && state.now - state.flash.at < 4500 ?
     <Overlays />
     <Tooltip />
     <Transition name="toast">
-      <div v-if="toast" class="toast" :class="{ error: toast.error }">{{ toast.text }}</div>
+      <div v-if="toast" class="toast" :class="{ error: toast.error }" :role="toast.error ? 'alert' : 'status'" @click="state.flash = null">{{ toast.text }}</div>
     </Transition>
   </div>
 </template>

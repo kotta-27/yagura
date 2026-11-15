@@ -5,7 +5,7 @@ import Icon from './Icon.vue'
 import Toggle from './Toggle.vue'
 import Switcher from './Switcher.vue'
 import ThemePicker from './ThemePicker.vue'
-import { PERMISSION_MODES } from '../agent'
+import { PERMISSION_INFO, PERMISSION_MODES, permissionName } from '../agent'
 import { createSpace, place, saveConfig, space, state, tilde, untilde } from '../store'
 import { MAC, playDone, TONES } from '../sound'
 import type { PaneType } from '../store'
@@ -18,7 +18,7 @@ const close = () => (state.overlay = null)
 const shown = ref(state.overlay)
 
 const KINDS: { key: string; type: PaneType; name: string; desc: string }[] = [
-  { key: 'a', type: 'agent', name: 'agent', desc: 'Work with Claude in a conversation' },
+  { key: 'a', type: 'agent', name: 'Agent', desc: 'Work with Claude in a conversation' },
   { key: 's', type: 'term', name: 'Terminal', desc: 'A shell (run claude here for the real Claude Code)' },
   { key: 'w', type: 'web', name: 'Preview', desc: 'Show a page, select an area and give instructions' },
   { key: 'd', type: 'diff', name: 'Changes', desc: 'Read the diff, comment on lines and send them to an agent' },
@@ -44,7 +44,18 @@ async function pickDir() {
   const d = await api.pickDir(untilde(form.dir))
   if (d) form.dir = tilde(d)
 }
+// One at a time: a second Enter while the first is still checking would make two spaces.
+const busy = ref(false)
 async function submitSpace() {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await makeSpace()
+  } finally {
+    busy.value = false
+  }
+}
+async function makeSpace() {
   const dir = untilde(form.dir.trim())
   form.error = ''
   if (!(await api.dirExists(dir))) return void (form.error = `Folder not found: ${form.dir}`)
@@ -67,23 +78,28 @@ const SHORTCUTS: [string, string][] = [
   ['⌘W', 'Close pane'],
   ['⌥⌘←→↑↓', 'Move between panes'],
   ['⇧⌥⌘←→↑↓', 'Move pane in that direction (swaps with its neighbor, or goes to the edge)'],
+  ['⌃⌘←→↑↓  ⌃⌘=', 'Resize pane / even out panes (double-click a divider: half and half)'],
   ['⇧⌘↩', 'Maximize / restore pane'],
-  ['⌘1–9  ⇧⌘[ ]', 'Go to tab / previous / next'],
+  ['⌘1–8  ⌘9  ⇧⌘[ ]', 'Go to tab / last tab / previous / next'],
+  ['⌃⇧⌘[ ]', 'Move tab left / right (or drag it)'],
+  ['⌃⌘1–9  ⌃⌘[ ]', 'Go to space / previous / next'],
   ['⇧⌘N', 'New space'],
   ['⇧⌘P', 'Open preview on the right'],
   ['⇧⌘S', 'Select an area in the preview and send it to an agent'],
   ['⇧⌘M', 'Switch preview size (phone / tablet / desktop)'],
+  ['⌘R  ⌘[ ]  ⌘L', 'Preview: reload / back, forward / address'],
   ['⇧⌘G', 'Open Changes (diff) on the right'],
   ['⌘K', 'Find and go to panes, spaces and actions'],
   ['⌘J', 'Go to the agent that needs you (approval or done)'],
   ['⌘B', 'Toggle sidebar'],
   ['⌘+  ⌘-  ⌘0', 'Zoom in / Zoom out / Reset zoom'],
   ['⌘,', 'Settings'],
+  ['⌘/', 'This list'],
 ]
 const AGENT_KEYS: [string, string][] = [
   ['Enter  ⇧Enter', 'Send / new line'],
   ['/', 'Commands (/model, /compact, …)'],
-  ['y a n e', 'Approve / always allow / deny / deny with a reason (when the input is empty)'],
+  ['y a n e', 'Approve / always allow (press twice) / deny / deny with a reason — with the input empty'],
   ['⇧Tab', 'Switch permission mode'],
   ['Esc', 'Interrupt'],
   ['⌘V  Drop', 'Attach an image'],
@@ -104,6 +120,8 @@ function onKey(e: KeyboardEvent) {
   if (o.type === 'switcher') return
   // While a dialog is open, keys do not reach the panes behind it.
   if (!(e.metaKey || e.ctrlKey)) e.stopPropagation()
+  // A focused button answers Enter itself: on Cancel it cancels, on a kind it opens that kind.
+  if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button')) return
   const typing = (e.target as HTMLElement).tagName === 'INPUT'
   if (o.type === 'chooser' && !typing) {
     const kind = e.key === 'Enter' ? KINDS.find((k) => k.type === (state.config.new_tab === 'shell' ? 'term' : state.config.new_tab)) ?? KINDS[0] : KINDS.find((k) => k.key === e.key)
@@ -121,8 +139,12 @@ function onKey(e: KeyboardEvent) {
       e.preventDefault()
       close()
     }
-  } else if (o.type === 'help' || o.type === 'image') {
+  } else if (o.type === 'image') {
     close()
+  } else if (o.type === 'help') {
+    // Any key closes it, but for the ones that scroll a list taller than the window.
+    const scrolls = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab'].includes(e.key)
+    if (!scrolls && !e.metaKey) close()
   }
 }
 
@@ -228,12 +250,12 @@ const sound = computed({
             <label class="check">
               <Toggle v-model="form.worktree" />
               Create a git worktree and use it as the location
-              <span v-if="form.worktree && slug" class="branch">→ yagura/{{ slug }}</span>
+              <span v-if="form.worktree" class="branch">{{ slug ? `→ yagura/${slug}` : 'needs a name with letters or digits (a–z, 0–9)' }}</span>
             </label>
-            <p v-if="form.error" class="error">{{ form.error }}</p>
+            <p v-if="form.error" class="error" role="alert">{{ form.error }}</p>
             <div class="actions">
               <button type="button" class="btn ghost" @click="close">Cancel</button>
-              <button type="submit" class="btn primary">Create</button>
+              <button type="submit" class="btn primary" :disabled="busy || !form.dir.trim() || (form.worktree && !slug)">Create</button>
             </div>
           </form>
         </template>
@@ -242,23 +264,23 @@ const sound = computed({
           <h2>Settings</h2>
           <div class="settings">
             <label>
-              Default for new tabs (opened with Enter)
+              New tab opens (when you press Enter)
               <select v-model="state.config.new_tab" class="field" @change="saveConfig">
-                <option value="agent">agent</option>
+                <option value="agent">Agent</option>
                 <option value="shell">Terminal</option>
                 <option value="web">Preview</option>
               </select>
             </label>
             <label>
-              agent model
+              Agent model
               <select v-model="state.config.agent.model" class="field" @change="saveConfig">
                 <option v-for="m in models" :key="m.value" :value="m.value">{{ m.displayName }}</option>
               </select>
             </label>
             <label>
-              agent permission mode
+              Permission mode
               <select v-model="state.config.agent.mode" class="field" @change="saveConfig">
-                <option v-for="m in PERMISSION_MODES" :key="m" :value="m">{{ m }}</option>
+                <option v-for="m in PERMISSION_MODES" :key="m" :value="m" :title="PERMISSION_INFO[m]?.desc">{{ permissionName(m) }}</option>
               </select>
             </label>
             <label>
@@ -273,7 +295,7 @@ const sound = computed({
                 </optgroup>
               </select>
             </label>
-            <label class="check"><Toggle v-model="state.showCost" /> Show cost at API rates</label>
+            <label class="check"><Toggle :model-value="state.showCost" @change="(on) => ((state.showCost = state.config.show_cost = on), saveConfig())" /> Show cost at API rates</label>
             <label class="check"><Toggle :model-value="state.config.notify !== false" @change="(on) => ((state.config.notify = on), saveConfig())" /> Notify when an agent is done or waiting for approval while you're in another app</label>
             <ThemePicker />
           </div>
@@ -286,7 +308,7 @@ const sound = computed({
           <dl>
             <template v-for="[k, d] in SHORTCUTS" :key="k"><dt><kbd>{{ k }}</kbd></dt><dd>{{ d }}</dd></template>
           </dl>
-          <h3>agent input</h3>
+          <h3>Agent input</h3>
           <dl>
             <template v-for="[k, d] in AGENT_KEYS" :key="k"><dt><kbd>{{ k }}</kbd></dt><dd>{{ d }}</dd></template>
           </dl>

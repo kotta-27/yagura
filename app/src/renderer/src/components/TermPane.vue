@@ -71,7 +71,7 @@ onMounted(async () => {
   term.onSelectionChange(() => (selected = true))
   host.addEventListener('mousedown', () => (selected = false))
   const released = () => {
-    if (selected && term?.hasSelection()) navigator.clipboard.writeText(term.getSelection()).catch(() => {})
+    if (selected && term?.hasSelection()) navigator.clipboard.writeText(term.getSelection()).then(() => flash('Copied'), () => {})
     selected = false
   }
   window.addEventListener('mouseup', released)

@@ -123,6 +123,8 @@ function watchFiles() {
 }
 
 watch(scope, () => {
+  // A comment being written would stay open out of sight, and hold the refreshing back.
+  if (draft.value) keep()
   lastPatch = null
   files.value = []
   info.loaded = false
@@ -168,6 +170,7 @@ const hunkCount = computed(() => files.value.reduce((n, f) => n + f.hunks.length
 const sizeOf = (f: FileDiff) => f.hunks.reduce((n, x) => n + x.lines.length, 0)
 const isOpen = (f: FileDiff) => !folded.has(f.path) && (sizeOf(f) <= BIG || unfolded.has(f.path))
 function toggle(f: FileDiff) {
+  if (draft.value?.file === f.path && isOpen(f)) keep()
   if (isOpen(f)) {
     folded.add(f.path)
     unfolded.delete(f.path)
@@ -197,11 +200,16 @@ function absOf(f: FileDiff): string | null {
 }
 
 function showFile(path: string) {
-  const f = files.value.find((x) => x.path === path)
-  if (!f) return
+  const i = files.value.findIndex((x) => x.path === path)
+  if (i < 0) return
   activeFile.value = path
+  // The hunk keys go on from here, not from where they were before.
+  current.value = hunkStart.value[i] ?? current.value
   stream.value?.querySelector<HTMLElement>(`[data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'start' })
 }
+
+// The list follows the file being read.
+watch(activeFile, () => root.value?.querySelector('.entry.on')?.scrollIntoView({ block: 'nearest' }), { flush: 'post' })
 
 /** Goes to another hunk, unfolding its file when it is folded. */
 async function step(by: number) {
@@ -218,7 +226,6 @@ function stepFile(by: number) {
   const at = files.value.findIndex((f) => f.path === activeFile.value)
   const next = files.value[Math.min(files.value.length - 1, Math.max(0, (at < 0 ? 0 : at) + by))]
   if (!next) return
-  current.value = hunkStart.value[files.value.indexOf(next)] ?? 0
   showFile(next.path)
 }
 
@@ -264,11 +271,15 @@ const adrift = computed(() => {
 })
 
 async function write(file: string, l: DiffLine, existing?: ReviewComment) {
+  // Going on to another line keeps what was being written; Esc is the way to drop it.
+  if (draft.value?.text.trim()) keep()
   draft.value = { key: keyOf(file, l), file, side: sideOf(l), line: numberOf(l), code: l.text, text: existing?.text ?? '', id: existing?.id ?? null }
   await nextTick()
   draftInput.value[0]?.focus()
 }
 async function rewrite(c: ReviewComment) {
+  if (draft.value?.id === c.id) return
+  if (draft.value?.text.trim()) keep()
   draft.value = { key: `${c.file}|${c.side}|${c.line}`, file: c.file, side: c.side, line: c.line, code: c.code, text: c.text, id: c.id }
   await nextTick()
   draftInput.value[0]?.focus()
@@ -295,12 +306,27 @@ function onDraftKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     keep()
+    if (e.metaKey) send()
   } else if (e.key === 'Escape') {
     e.preventDefault()
     draft.value = null
     root.value?.focus()
   }
 }
+// "Delete all" asks for a second click: it sits next to "Send to agent" and can't be undone.
+const arming = ref(false)
+let disarm: ReturnType<typeof setTimeout> | undefined
+function clearAll() {
+  clearTimeout(disarm)
+  if (!arming.value) {
+    arming.value = true
+    disarm = setTimeout(() => (arming.value = false), 3000)
+    return
+  }
+  arming.value = false
+  props.pane.comments = []
+}
+
 function send() {
   if (!comments.value.length) return
   // In the order of the diff, whatever order they were written in.
@@ -313,10 +339,12 @@ function send() {
 // ── keys ────────────────────────────────────────────────────
 
 function onKey(e: KeyboardEvent) {
-  if ((e.target as HTMLElement).tagName === 'TEXTAREA' || e.metaKey || e.ctrlKey || e.altKey) {
-    if (e.key === 'Enter' && e.metaKey) send()
+  if (e.metaKey || e.ctrlKey || e.altKey) {
+    if (e.key === 'Enter' && e.metaKey && !e.isComposing) send()
     return
   }
+  // The file header is a button of its own.
+  if ((e.key === 'Enter' || e.key === ' ') && (e.target as HTMLElement).matches('.file > header')) return
   const act: Record<string, () => void> = {
     j: () => void step(1),
     n: () => void step(1),
@@ -360,7 +388,7 @@ watch(
       <button class="btn ghost small" :title="split ? 'Unified view (s)' : 'Side-by-side view (s)'" @click="pane.split = !split">
         <Icon :name="split ? 'splitCol' : 'splitRow'" :size="12" /> {{ split ? 'Unified' : 'Side by side' }}
       </button>
-      <button class="btn ghost small icon" title="Refresh (r)" @click="load()"><i v-if="info.busy" class="spinner" /><Icon v-else name="reload" :size="12" /></button>
+      <button class="btn ghost small icon" title="Refresh (r)" aria-label="Refresh" @click="load()"><i v-if="info.busy" class="spinner" /><Icon v-else name="reload" :size="12" /></button>
     </div>
     <p v-if="info.note" class="about">{{ info.note }}</p>
 
@@ -391,7 +419,7 @@ watch(
           <p v-else>{{ scope === 'work' ? 'No changes' : (info.note || 'Nothing to show') }}</p>
         </div>
 
-        <div v-if="adrift.length" class="adrift">
+        <div v-if="info.loaded && adrift.length" class="adrift">
           <p>Comments on lines no longer in the diff</p>
           <div v-for="c in adrift" :key="c.id" class="note">
             <span class="where">{{ c.file }}:{{ c.line }}</span>
@@ -401,15 +429,15 @@ watch(
         </div>
 
         <section v-for="(f, fi) in files" :key="f.path" class="file" :data-file="f.path">
-          <header @click="toggle(f)">
+          <header tabindex="0" role="button" :aria-expanded="isOpen(f)" @click="toggle(f)" @keydown.enter.space.self.prevent="toggle(f)">
             <Icon name="chevron" :size="12" class="fold" :class="{ shut: !isOpen(f) }" />
             <span class="status" :class="f.status">{{ STATUS[f.status] }}</span>
             <span class="path"
-              ><template v-if="f.oldPath">{{ f.oldPath }} → </template><span class="dir">{{ dirOf(f.path) }}</span><span class="name">{{ nameOf(f.path) }}</span></span
+              ><span class="dir"><template v-if="f.oldPath">{{ f.oldPath }} → </template>{{ dirOf(f.path) }}</span><span class="name">{{ nameOf(f.path) }}</span></span
             >
             <span v-if="f.add || f.del" class="count"><b class="add">+{{ f.add }}</b> <b class="del">−{{ f.del }}</b></span>
             <span class="grow" />
-            <button v-if="absOf(f) && f.status !== 'deleted'" class="btn ghost small icon" title="Open file" @click.stop="api.openPath(absOf(f)!)"><Icon name="external" :size="11" /></button>
+            <button v-if="absOf(f) && f.status !== 'deleted'" class="btn ghost small icon" title="Open file" aria-label="Open file" @click.stop="api.openPath(absOf(f)!)"><Icon name="external" :size="11" /></button>
           </header>
 
           <template v-if="isOpen(f)">
@@ -424,14 +452,14 @@ watch(
                   <template v-if="r.left">
                     <span class="no" :class="r.left.type">{{ r.left.old }}</span>
                     <div class="cell" :class="r.left.type">
-                      <button class="plus" title="Comment on this line" @click="write(f.path, r.left)">+</button><Code :line="r.left" />
+                      <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, r.left)">+</button><Code :line="r.left" />
                     </div>
                   </template>
                   <template v-else><span class="no none" /><div class="cell none" /></template>
                   <template v-if="r.right">
                     <span class="no" :class="r.right.type">{{ r.right.new }}</span>
                     <div class="cell" :class="r.right.type">
-                      <button class="plus" title="Comment on this line" @click="write(f.path, r.right)">+</button><Code :line="r.right" />
+                      <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, r.right)">+</button><Code :line="r.right" />
                     </div>
                   </template>
                   <template v-else><span class="no none" /><div class="cell none" /></template>
@@ -440,7 +468,7 @@ watch(
                   <span class="no" :class="(r.right ?? r.left)!.type">{{ r.left?.old }}</span>
                   <span class="no" :class="(r.right ?? r.left)!.type">{{ r.right?.new }}</span>
                   <div class="cell signed" :class="(r.right ?? r.left)!.type">
-                    <button class="plus" title="Comment on this line" @click="write(f.path, (r.right ?? r.left)!)">+</button><Code :line="(r.right ?? r.left)!" />
+                    <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, (r.right ?? r.left)!)">+</button><Code :line="(r.right ?? r.left)!" />
                   </div>
                 </div>
 
@@ -455,7 +483,7 @@ watch(
                   <div v-if="draft?.key === k" class="note writing">
                     <textarea ref="draftInput" v-model="draft.text" rows="2" placeholder="Comment on this line (for the agent)" spellcheck="false" @keydown.stop="onDraftKey" />
                     <div class="acts">
-                      <span class="hint"><kbd>Enter</kbd> save&emsp;<kbd>⇧Enter</kbd> new line&emsp;<kbd>Esc</kbd> cancel</span>
+                      <span class="hint"><kbd>Enter</kbd> save&emsp;<kbd>⌘Enter</kbd> save and send&emsp;<kbd>⇧Enter</kbd> new line&emsp;<kbd>Esc</kbd> cancel</span>
                       <button class="btn small primary" @click="keep">Comment</button>
                     </div>
                   </div>
@@ -471,7 +499,7 @@ watch(
     <div v-if="comments.length" class="review">
       <span>{{ comments.length }} {{ comments.length === 1 ? 'comment' : 'comments' }}</span>
       <span class="grow" />
-      <button class="btn ghost small" @click="pane.comments = []">Delete all</button>
+      <button class="btn ghost small" :class="{ del: arming }" @click="clearAll" @blur="arming = false">{{ arming ? 'Click again to delete' : 'Delete all' }}</button>
       <button class="btn small primary" title="Attach to the agent's input (⌘Enter)" @click="send"><Icon name="send" :size="12" /> Send to agent</button>
     </div>
     <div v-else-if="files.length" class="keys"><kbd>j</kbd><kbd>k</kbd> hunk&emsp;<kbd>[</kbd><kbd>]</kbd> file&emsp;<kbd>c</kbd> comment&emsp;<kbd>s</kbd> layout&emsp;<kbd>r</kbd> refresh</div>
@@ -686,17 +714,34 @@ b {
 .fold.shut {
   transform: rotate(-90deg);
 }
+/* A long path gives up its folders, not the file's name. */
 .file > header .path {
+  display: flex;
+  min-width: 0;
+}
+.file > header .dir {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.file > header .dir {
   color: var(--dim);
 }
 .file > header .name {
+  flex: none;
   color: var(--bright);
   font-weight: 700;
+}
+.file > header:hover {
+  background: var(--lift);
+}
+.file > header:hover .fold {
+  color: var(--bright);
+}
+/* Inside boxes that clip: the ring is drawn inward. */
+.file > header:focus-visible,
+.scope:focus-visible,
+.entry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .plain {
   display: block;

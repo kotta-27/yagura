@@ -13,6 +13,7 @@ const api = window.yagura
 interface WebView extends HTMLElement {
   src: string
   reload(): void
+  stop(): void
   goBack(): void
   goForward(): void
   canGoBack(): boolean
@@ -54,6 +55,12 @@ function navigate(input: string) {
   else wv.value.src = url
 }
 
+/** Esc puts the page's own address back over what was typed and not gone to. */
+function revertAddress(e: KeyboardEvent) {
+  if (e.isComposing) return
+  address.value = props.pane.url ?? ''
+  nextTick(() => addressInput.value?.select())
+}
 const shownAddress = computed(() => (address.value === 'about:blank' ? '' : address.value))
 
 // ── the screen the page is laid out for ─────────────────────
@@ -153,6 +160,17 @@ watch(
       if (shownAddress.value) wv.value?.focus()
       else addressInput.value?.focus()
     }))
+  },
+)
+
+// ⌘[ ⌘] ⌘L, asked of this page.
+watch(
+  () => props.pane.nav?.at,
+  () => {
+    const what = props.pane.nav?.what
+    if (what === 'back' && wv.value?.canGoBack()) wv.value.goBack()
+    else if (what === 'forward' && wv.value?.canGoForward()) wv.value.goForward()
+    else if (what === 'address') nextTick(() => addressInput.value?.select())
   },
 )
 
@@ -263,7 +281,7 @@ const boxStyle = (b: Box) => ({ left: b.x + 'px', top: b.y + 'px', width: b.widt
     <div class="bar">
       <button class="btn ghost small icon" title="Back" :disabled="!canBack" @click="wv?.goBack()"><Icon name="back" :size="13" /></button>
       <button class="btn ghost small icon" title="Forward" :disabled="!canForward" @click="wv?.goForward()"><Icon name="forward" :size="13" /></button>
-      <button class="btn ghost small icon" title="Reload" @click="wv?.reload()"><i v-if="loading" class="spinner" /><Icon v-else name="reload" :size="13" /></button>
+      <button class="btn ghost small icon" :title="loading ? 'Stop' : 'Reload'" :disabled="!pane.url" @click="loading ? wv?.stop() : ready && wv?.reload()"><i v-if="loading" class="spinner" /><Icon v-else name="reload" :size="13" /></button>
       <input
         ref="addressInput"
         :value="shownAddress"
@@ -272,15 +290,16 @@ const boxStyle = (b: Box) => ({ left: b.x + 'px', top: b.y + 'px', width: b.widt
         spellcheck="false"
         @input="address = ($event.target as HTMLInputElement).value"
         @keydown.enter.prevent="!$event.isComposing && navigate(address)"
+        @keydown.esc="revertAddress"
         @focus="($event.target as HTMLInputElement).select()"
       />
-      <div class="size">
-        <button class="btn small" :class="{ set: !!pane.viewport }" title="Screen size (⇧⌘M to switch)" @click="sizeMenu = !sizeMenu">
+      <div class="size" @keydown.esc="sizeMenu = false">
+        <button class="btn small" :class="{ set: !!pane.viewport }" title="Screen size (⇧⌘M to switch)" :aria-expanded="sizeMenu" @click="sizeMenu = !sizeMenu">
           <Icon name="screen" :size="13" /><span class="word">{{ screenName }}</span><span v-if="zoomNote" class="zoom">{{ zoomNote }}</span>
         </button>
         <template v-if="sizeMenu">
           <div class="shade" @mousedown="sizeMenu = false" />
-          <div class="size-menu" @keydown.esc="sizeMenu = false">
+          <div class="size-menu">
             <button v-for="x in SCREENS" :key="x.name" class="choice" :class="{ on: (x.view?.width ?? 0) === (pane.viewport?.width ?? 0) }" @click="setScreen(x.view)">
               <span>{{ x.name }}</span>
               <span class="dim">{{ x.view ? (x.view.height ? `${x.view.width} × ${x.view.height}` : `width ${x.view.width}`) : '' }}</span>
@@ -292,7 +311,7 @@ const boxStyle = (b: Box) => ({ left: b.x + 'px', top: b.y + 'px', width: b.widt
           </div>
         </template>
       </div>
-      <button class="btn small" :class="{ primary: selecting }" title="Select an area and send it to the agent (⇧⌘S)" @click="selecting ? cancelSelect() : startSelect()">
+      <button class="btn small" :class="{ primary: selecting }" title="Select an area and send it to the agent (⇧⌘S)" :disabled="!pane.url" @click="selecting ? cancelSelect() : startSelect()">
         <Icon name="pick" :size="13" /><span class="word">{{ selecting ? 'Selecting' : 'Select area' }}</span>
       </button>
       <button class="btn ghost small icon" title="Open in browser" :disabled="!pane.url" @click="pane.url && api.openUrl(pane.url)"><Icon name="external" :size="13" /></button>
@@ -363,10 +382,6 @@ const boxStyle = (b: Box) => ({ left: b.x + 'px', top: b.y + 'px', width: b.widt
   font-family: var(--mono);
   font-size: 12px;
   margin: 0 4px;
-}
-.btn:disabled {
-  opacity: 0.3;
-  cursor: default;
 }
 .bar .btn {
   gap: 5px;

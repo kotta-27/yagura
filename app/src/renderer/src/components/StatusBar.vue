@@ -1,21 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Icon from './Icon.vue'
-import { focusedPane, openDiff, openPreview, previewOf, space, tilde } from '../store'
+import { focusedPane, KIND_NAMES, openDiff, openPreview, previewOf, space, tilde } from '../store'
 
 const pane = computed(() => focusedPane())
 const preview = computed(() => (pane.value?.type === 'web' ? null : previewOf(pane.value)))
-const LABEL = { agent: 'agent', term: 'Terminal', web: 'Preview', diff: 'Changes' }
 </script>
 
 <template>
   <footer class="status">
     <template v-if="pane">
-      <span class="kind">{{ LABEL[pane.type] }}</span>
+      <span class="kind">{{ KIND_NAMES[pane.type] }}</span>
       <button v-if="preview" class="btn small go" title="Open preview on the right (⇧⌘P)" @click="openPreview"><Icon name="preview" :size="12" /> Preview</button>
-      <span v-if="preview" class="target">{{ preview.shown }}</span>
-      <span v-else class="target">{{ pane.type === 'web' ? pane.url : tilde(pane.cwd) }}</span>
-      <button v-if="pane.type !== 'diff'" class="btn small go" title="Open changes on the right (⇧⌘G)" @click="openDiff"><Icon name="diff" :size="12" /> Changes</button>
+      <span v-if="preview" class="target" :title="preview.shown">{{ preview.shown }}</span>
+      <span v-else class="target" :title="pane.type === 'web' ? pane.url : pane.cwd">{{ pane.type === 'web' ? pane.url : tilde(pane.cwd) }}</span>
+      <button v-if="pane.type !== 'diff'" class="btn small go" title="Open changes on the right (⇧⌘G)" @click="openDiff()"><Icon name="diff" :size="12" /> Changes</button>
     </template>
     <span class="grow" />
     <span v-if="space()?.branch" class="branch"><Icon name="branch" :size="11" /> {{ space()!.branch }}</span>

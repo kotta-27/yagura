@@ -5,11 +5,11 @@ import Icon from './Icon.vue'
 import SubagentCard from './SubagentCard.vue'
 import ToolGroup from './ToolGroup.vue'
 import ToolRow from './ToolRow.vue'
-import { awaitingSubagents, eachTool, fileSrc, groupEntries, fmtElapsed, isBusy, isSubagent, opensInPane, PERMISSION_MODES, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary } from '../agent'
+import { awaitingSubagents, eachTool, fileSrc, groupEntries, fmtDuration, fmtElapsed, isBusy, isSubagent, plural, opensInPane, PERMISSION_INFO, PERMISSION_MODES, permissionName, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary, turnChanges } from '../agent'
 import type { ModelInfo } from '../agent'
 import { ranked } from '../fuzzy'
 import { render } from '../markdown'
-import { answer, interrupt, mayTakeFocus, sendMessage, setMode, setModel, showPreview, state, tilde } from '../store'
+import { answer, interrupt, limitText, mayTakeFocus, openDiff, sendMessage, setMode, setModel, showPreview, state, tilde } from '../store'
 import type { Pane } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -119,6 +119,10 @@ const working = computed(() => {
     verb = `Running ${toolLabel(running.name)}…`
     detail = toolSummary(running.name, running.input, a.cwd, state.home)
   }
+  if (a.stopping) {
+    verb = 'Stopping…'
+    detail = ''
+  }
   // Tool calls this turn, subagents' own included.
   let from = a.entries.length
   while (from > 0 && a.entries[from - 1].kind !== 'user') from--
@@ -130,6 +134,24 @@ const working = computed(() => {
 function showImage(path: string, label?: string) {
   state.overlay = { type: 'image', src: fileSrc(path), label: label ?? path.split('/').pop() ?? '' }
 }
+
+/** A usage limit near or reached, until its window resets. */
+const limitShown = computed(() => {
+  const r = state.rateLimit
+  return !!r && r.status !== 'allowed' && (!r.resetsAt || r.resetsAt > state.now)
+})
+
+// ── to-dos ──────────────────────────────────────────────────
+
+/** Shown while the list is being worked through, and while the turn that made it goes on. */
+const showTodos = computed(() => !!agent.value?.todos.length && (busy.value || agent.value.todos.some((t) => t.status !== 'completed')))
+const todosOpen = ref(true)
+const todoDone = computed(() => agent.value?.todos.filter((t) => t.status === 'completed').length ?? 0)
+const todoNow = computed(() => {
+  const list = agent.value?.todos ?? []
+  const now = list.find((t) => t.status === 'in_progress') ?? list.find((t) => t.status === 'pending')
+  return now ? now.activeForm || now.content : 'All done'
+})
 
 // ── approvals ───────────────────────────────────────────────
 
@@ -146,6 +168,7 @@ watch(
   () => {
     shownAt = Date.now()
     armedAlways.value = false
+    denying.value = false
   },
 )
 const armedAlways = ref(false)
@@ -165,6 +188,10 @@ function startDeny() {
 }
 function deny() {
   answer(agent.value, false, false, reason.value.trim() || undefined)
+  denying.value = false
+  nextTick(() => input.value?.focus())
+}
+function cancelDeny() {
   denying.value = false
   nextTick(() => input.value?.focus())
 }
@@ -303,7 +330,11 @@ function onKey(e: KeyboardEvent) {
     else if (e.key === 'ArrowDown') modelSel.value = Math.min(models.value.length - 1, modelSel.value + 1)
     else if (e.key === 'Enter') pickModel(modelSel.value)
     else if (e.key === 'Escape') modelMenu.value = false
-    else return
+    else {
+      // Typing goes to the message; the menu must not wait under it for the next Enter.
+      if (e.key.length === 1) modelMenu.value = false
+      return
+    }
     return e.preventDefault()
   }
   if (fileMatches.value.length && plain) {
@@ -328,7 +359,13 @@ function onKey(e: KeyboardEvent) {
   const settled = now - shownAt >= SETTLE_MS && now - typedAt >= SETTLE_MS
   if (!a.input && !a.attachments.length && pending.value && plain && settled) {
     const always = () => (armedAlways.value ? answer(a, true, true) : armAlways())
-    const act = { y: () => answer(a, true), a: always, n: () => answer(a, false), e: startDeny }[e.key]
+    const plan = pending.value.tool === 'ExitPlanMode'
+    const act = {
+      y: () => answer(a, true),
+      a: plan || pending.value.always ? always : undefined,
+      n: () => answer(a, false, false, plan ? 'Keep planning.' : undefined),
+      e: startDeny,
+    }[e.key]
     if (e.key !== 'a') armedAlways.value = false
     if (act) {
       e.preventDefault()
@@ -384,10 +421,23 @@ onMounted(() => {
 })
 
 const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.value) || agent.value.phase === 'waiting'))
+const ended = computed(() => agent.value?.phase === 'closed' || agent.value?.phase === 'error')
+
+// The keys all live on the input: a click on a button that then goes away (a menu item,
+// an approval) must not leave them answering nothing.
+function refocus() {
+  requestAnimationFrame(() => {
+    if (document.activeElement === document.body && !getSelection()?.toString() && mayTakeFocus()) input.value?.focus()
+  })
+}
+
+// The chosen row of a menu stays in view as the arrows move it.
+const composer = ref<HTMLElement>()
+watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.value?.querySelector('.menu .item.on')?.scrollIntoView({ block: 'nearest' })))
 </script>
 
 <template>
-  <div v-if="agent" class="agent" :class="{ dropping }" @dragover.prevent="dropping = true" @dragleave="dropping = false" @drop.prevent="onDrop">
+  <div v-if="agent" class="agent" :class="{ dropping }" @dragover.prevent="dropping = true" @dragleave="dropping = false" @drop.prevent="onDrop" @click="refocus">
     <div ref="scroller" class="scroll" @scroll="onScroll" @wheel.passive="onWheel" @click="onLink">
       <div v-if="!agent.entries.length" class="hello">
         <div class="lantern" :class="agent.phase" />
@@ -428,11 +478,16 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
             <SubagentCard v-else-if="isSubagent(e)" :tool="e" :cwd="agent.cwd" />
             <ToolRow v-else-if="e.kind === 'tool'" :tool="e" :cwd="agent.cwd" />
             <div v-else-if="e.kind === 'notice'" class="notice" :class="{ err: e.error }">{{ e.text }}</div>
-            <div v-else-if="e.kind === 'done'" class="done" :class="{ err: !e.ok }">
-              <span>{{ e.ok ? 'Done' : 'Failed' }}</span>
-              <span>{{ e.turns }} turns</span>
-              <span>{{ e.secs.toFixed(1) }}s</span>
+            <div v-else-if="e.kind === 'done'" class="done" :class="{ err: !e.ok && !e.stopped, stopped: e.stopped }">
+              <span>{{ e.ok ? 'Done' : e.stopped ? 'Interrupted' : 'Failed' }}</span>
+              <span>{{ plural(e.turns, 'turn') }}</span>
+              <span>{{ fmtDuration(e.secs) }}</span>
               <span v-if="state.showCost">${{ e.cost.toFixed(2) }} API cost</span>
+              <template v-for="c in [turnChanges(agent.entries, b.index)]" :key="'changes'">
+                <button v-if="c" class="changed" title="Show what the agents edited (Changes)" @click="openDiff('agent')">
+                  {{ plural(c.files, 'file') }} changed <b class="add">+{{ c.add }}</b> <b v-if="c.del" class="del">−{{ c.del }}</b> · Review
+                </button>
+              </template>
             </div>
           </template>
         </template>
@@ -447,7 +502,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
           <div class="sub">
             <span class="time">{{ working.elapsed }}</span>
             <span v-if="working.tools">{{ working.tools }} {{ working.tools === 1 ? 'tool' : 'tools' }}</span>
-            <span><kbd>Esc</kbd> to interrupt</span>
+            <span v-if="!agent.stopping"><kbd>Esc</kbd> to interrupt</span>
           </div>
         </div>
       </div>
@@ -477,38 +532,68 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
         <pre v-else class="selectable">{{ JSON.stringify(pending.input, null, 2) }}</pre>
       </div>
       <footer v-if="!denying">
-        <button class="btn primary" @click="answer(agent, true)"><kbd>y</kbd> Allow</button>
-        <button class="btn" :class="{ armed: armedAlways }" @click="answer(agent, true, true)"><kbd>a</kbd> {{ armedAlways ? 'Press a again to always allow' : 'Always allow' }}</button>
-        <button class="btn" @click="answer(agent, false)"><kbd>n</kbd> Deny</button>
-        <button class="btn" @click="startDeny"><kbd>e</kbd> Deny with a reason</button>
+        <template v-if="pending.tool === 'ExitPlanMode'">
+          <button class="btn primary" @click="answer(agent, true)"><kbd>y</kbd> Approve</button>
+          <button class="btn" :class="{ armed: armedAlways }" title="Approve, then edit files without asking for the rest of this session" @click="answer(agent, true, true)">
+            <kbd>a</kbd> {{ armedAlways ? 'Press a again to approve and accept edits' : 'Approve and accept edits' }}
+          </button>
+          <button class="btn" @click="answer(agent, false, false, 'Keep planning.')"><kbd>n</kbd> Keep planning</button>
+          <button class="btn" @click="startDeny"><kbd>e</kbd> Keep planning, with feedback</button>
+        </template>
+        <template v-else>
+          <button class="btn primary" @click="answer(agent, true)"><kbd>y</kbd> Allow</button>
+          <button v-if="pending.always" class="btn always" :class="{ armed: armedAlways }" :title="`Always allow ${pending.always}`" @click="answer(agent, true, true)">
+            <kbd>a</kbd> <template v-if="armedAlways">Press a again to always allow</template><template v-else>Always allow <span class="scope">{{ pending.always }}</span></template>
+          </button>
+          <button class="btn" @click="answer(agent, false)"><kbd>n</kbd> Deny</button>
+          <button class="btn" @click="startDeny"><kbd>e</kbd> Deny with a reason</button>
+        </template>
       </footer>
       <footer v-else>
-        <input ref="reasonInput" v-model="reason" class="field" placeholder="Reason (Claude will see it)" @keydown.enter.prevent="!$event.isComposing && deny()" @keydown.esc="denying = false" />
+        <input ref="reasonInput" v-model="reason" class="field" placeholder="Reason (Claude will see it)" @keydown.enter.prevent="!$event.isComposing && deny()" @keydown.esc.stop="cancelDeny" />
         <button class="btn primary" @click="deny">Deny</button>
+        <button class="btn" @click="cancelDeny">Back</button>
       </footer>
+    </section>
+
+    <!-- Close to a usage limit, or over it: said where the next message is typed. -->
+    <div v-if="limitShown" class="limit" :class="state.rateLimit!.status">{{ limitText(state.rateLimit!) }}</div>
+
+    <!-- The plan in hand: where the work is in its to-do list, kept in sight while scrolling. -->
+    <section v-if="showTodos" class="todos" :class="{ open: todosOpen }">
+      <button class="todo-head" :aria-expanded="todosOpen" @click="todosOpen = !todosOpen">
+        <Icon name="chevron" :size="11" class="fold" />
+        <span class="todo-count">{{ todoDone }}/{{ agent.todos.length }}</span>
+        <span class="todo-now">{{ todoNow }}</span>
+      </button>
+      <ol v-if="todosOpen">
+        <li v-for="(t, i) in agent.todos" :key="i" :class="t.status">
+          <span class="box">{{ t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '◐' : '○' }}</span>{{ t.status === 'in_progress' ? t.activeForm || t.content : t.content }}
+        </li>
+      </ol>
     </section>
 
     <button v-if="away" class="latest" :class="{ unseen }" title="Jump to the latest" @click="toLatest">
       <Icon name="down" :size="12" /><span v-if="unseen">New</span>
     </button>
 
-    <div class="composer" :class="{ focus: focused }">
-      <div v-if="completions.length" class="menu">
-        <button v-for="(c, i) in completions" :key="c.name" class="item" :class="{ on: i === slashSel }" @mouseenter="slashSel = i" @click="useCompletion(true)">
+    <div ref="composer" class="composer" :class="{ focus: focused, ended }">
+      <div v-if="completions.length" class="menu" @mousedown.prevent>
+        <button v-for="(c, i) in completions" :key="c.name" class="item" :class="{ on: i === slashSel }" @mousemove="slashSel = i" @click="useCompletion(true)">
           <span class="cmd-name">/{{ c.name }} <i>{{ c.argumentHint }}</i></span>
           <span class="desc">{{ c.description.split('\n')[0] }}</span>
         </button>
       </div>
-      <div v-if="fileMatches.length" class="menu">
+      <div v-if="fileMatches.length" class="menu" @mousedown.prevent>
         <div class="menu-title">Files</div>
-        <button v-for="(f, i) in fileMatches" :key="f" class="item" :class="{ on: i === fileSel }" @mouseenter="fileSel = i" @click="useFile()">
+        <button v-for="(f, i) in fileMatches" :key="f" class="item" :class="{ on: i === fileSel }" @mousemove="fileSel = i" @click="useFile()">
           <span class="cmd-name">{{ f.slice(f.lastIndexOf('/') + 1) }}</span>
           <span class="desc">{{ f.slice(0, f.lastIndexOf('/') + 1) }}</span>
         </button>
       </div>
-      <div v-if="modelMenu" class="menu">
+      <div v-if="modelMenu" class="menu" @mousedown.prevent>
         <div class="menu-title">Model</div>
-        <button v-for="(m, i) in models" :key="m.value" class="item" :class="{ on: i === modelSel }" @mouseenter="modelSel = i" @click="pickModel(i)">
+        <button v-for="(m, i) in models" :key="m.value" class="item" :class="{ on: i === modelSel }" @mousemove="modelSel = i" @click="pickModel(i)">
           <span class="cmd-name"><Icon v-if="i === currentModel" name="check" :size="12" class="tick" />{{ m.displayName }}</span>
           <span class="desc">{{ m.description }}</span>
         </button>
@@ -530,7 +615,7 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
           v-model="agent.input"
           rows="1"
           class="selectable"
-          :placeholder="agent.dormant ? 'Send a message to resume where you left off' : 'Message (paste or drop images)'"
+          :placeholder="ended ? 'Session ended. Open a new tab to continue' : agent.dormant ? 'Send a message to resume where you left off' : 'Message (paste or drop images)'"
           spellcheck="false"
           @keydown="onKey"
           @keyup="track"
@@ -538,15 +623,15 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
           @paste="onPaste"
           @input="grow"
         />
-        <button v-if="busy" class="btn icon stop" title="Interrupt (Esc)" @click="interrupt(agent)"><Icon name="stop" :size="12" /></button>
-        <button v-else class="btn icon primary" title="Send (Enter)" :disabled="!agent.input.trim() && !agent.attachments.length" @click="submit"><Icon name="send" :size="13" /></button>
+        <button v-if="busy" class="btn icon stop" title="Interrupt (Esc)" :disabled="agent.stopping" @click="interrupt(agent)"><Icon name="stop" :size="12" /></button>
+        <button v-else class="btn icon primary" title="Send (Enter)" :disabled="ended || (!agent.input.trim() && !agent.attachments.length)" @click="submit"><Icon name="send" :size="13" /></button>
       </div>
 
-      <div class="foot">
-        <button class="chip" title="Permission mode (⇧Tab)" @click="setMode(agent)">Permissions <b>{{ agent.permMode }}</b></button>
+      <div class="foot" @mousedown.prevent>
+        <button class="chip" :title="`${PERMISSION_INFO[agent.permMode]?.desc ?? 'Permission mode'} (⇧Tab to switch)`" @click="setMode(agent)">Permissions <b>{{ permissionName(agent.permMode) }}</b></button>
         <button class="chip" title="Model (/model)" @click="modelMenu ? (modelMenu = false) : openModels()">Model <b>{{ modelLabel }}</b></button>
         <span v-if="subagents.length" class="count live" title="subagents working"><i class="spinner" /> {{ subagents.length }} {{ subagents.length === 1 ? 'subagent' : 'subagents' }}</span>
-        <span v-if="agent.turns" class="count">{{ agent.turns }} turns</span>
+        <span v-if="agent.turns" class="count">{{ plural(agent.turns, 'turn') }}</span>
         <span v-if="state.showCost && agent.cost" class="count">${{ agent.cost.toFixed(2) }} API cost</span>
         <span class="grow" />
         <span class="hint"><kbd>Enter</kbd> send&emsp;<kbd>⇧Enter</kbd> new line</span>
@@ -819,6 +904,32 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
 .done.err {
   color: var(--red);
 }
+.done.stopped {
+  color: var(--dim);
+}
+.done .changed {
+  font: inherit;
+  color: var(--dim);
+  padding: 0 4px;
+  border-radius: var(--radius);
+}
+.done .changed:hover {
+  color: var(--bright);
+  background: rgba(var(--wash-rgb), 0.06);
+}
+.done span + .changed::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--faint);
+}
+.changed .add {
+  color: var(--green);
+  font-weight: 400;
+}
+.changed .del {
+  color: var(--red);
+  font-weight: 400;
+}
 
 .working {
   display: flex;
@@ -942,9 +1053,113 @@ const busy = computed(() => !!agent.value && agent.value.asked && (isBusy(agent.
   border-color: rgba(0, 0, 0, 0.25);
   color: inherit;
 }
+.approval footer .always {
+  max-width: 100%;
+  min-width: 0;
+}
+.approval footer .scope {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--faint);
+}
 .approval footer .btn.armed {
   border-color: var(--warn);
   color: var(--warn);
+}
+
+/* usage limit */
+.limit {
+  flex: none;
+  margin: 0 12px 6px;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--warn);
+  font-size: 12.5px;
+}
+.limit.rejected {
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--red);
+}
+
+/* to-dos */
+.todos {
+  flex: none;
+  margin: 0 12px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  font-size: 12.5px;
+}
+.todo-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 10px;
+  color: var(--dim);
+  text-align: left;
+  min-width: 0;
+}
+.todo-head .fold {
+  flex: none;
+  rotate: -90deg;
+  transition: rotate 0.15s;
+}
+.todos.open .todo-head .fold {
+  rotate: 0deg;
+}
+.todo-count {
+  flex: none;
+  font-family: var(--mono);
+  color: var(--accent);
+}
+.todo-now {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.todos ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 10px 7px 29px;
+  display: grid;
+  gap: 2px;
+  max-height: 30vh;
+  overflow: auto;
+}
+.todos li {
+  display: flex;
+  gap: 8px;
+  color: var(--dim);
+}
+.todos .box {
+  flex: none;
+  width: 12px;
+  font-family: var(--mono);
+  text-align: center;
+}
+.todos li.completed {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+.todos li.completed .box {
+  color: var(--green);
+  text-decoration: none;
+}
+.todos li.in_progress {
+  color: var(--bright);
+}
+.todos li.in_progress .box {
+  color: var(--accent);
 }
 
 /* composer */
@@ -984,10 +1199,6 @@ textarea {
 }
 textarea::placeholder {
   color: var(--faint);
-}
-.btn:disabled {
-  opacity: 0.35;
-  cursor: default;
 }
 .stop {
   border-color: var(--red);

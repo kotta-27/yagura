@@ -672,6 +672,21 @@ function buildMenu() {
         act('Move pane right', 'Cmd+Alt+Shift+Right', 'move', 'right'),
         act('Move pane up', 'Cmd+Alt+Shift+Up', 'move', 'up'),
         act('Move pane down', 'Cmd+Alt+Shift+Down', 'move', 'down'),
+        { type: 'separator' },
+        act('Widen pane left', 'Cmd+Ctrl+Left', 'resize', 'left'),
+        act('Widen pane right', 'Cmd+Ctrl+Right', 'resize', 'right'),
+        act('Grow pane up', 'Cmd+Ctrl+Up', 'resize', 'up'),
+        act('Grow pane down', 'Cmd+Ctrl+Down', 'resize', 'down'),
+        act('Even out panes', 'Cmd+Ctrl+=', 'equalize'),
+      ],
+    },
+    {
+      label: 'Preview',
+      submenu: [
+        act('Reload page', 'Cmd+R', 'reload-preview'),
+        act('Back', 'Cmd+[', 'web-nav', 'back'),
+        act('Forward', 'Cmd+]', 'web-nav', 'forward'),
+        act('Go to address', 'Cmd+L', 'web-nav', 'address'),
       ],
     },
     {
@@ -682,6 +697,18 @@ function buildMenu() {
         { type: 'separator' },
         ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => act(`Tab ${n}`, `Cmd+${n}`, 'tab', n - 1)),
         act('Last tab', 'Cmd+9', 'tab', 8),
+        { type: 'separator' },
+        act('Move tab left', 'Cmd+Ctrl+Shift+[', 'tab-move', -1),
+        act('Move tab right', 'Cmd+Ctrl+Shift+]', 'tab-move', 1),
+      ],
+    },
+    {
+      label: 'Space',
+      submenu: [
+        act('Next space', 'Cmd+Ctrl+]', 'space-step', 1),
+        act('Previous space', 'Cmd+Ctrl+[', 'space-step', -1),
+        { type: 'separator' },
+        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => act(`Space ${n}`, `Cmd+Ctrl+${n}`, 'space', n - 1)),
       ],
     },
     { label: 'View', submenu: [act('Toggle sidebar', 'Cmd+B', 'sidebar'), { type: 'separator' },
@@ -691,7 +718,11 @@ function buildMenu() {
       { label: 'Larger text', accelerator: 'CmdOrCtrl+;', click: () => zoomBy(ZOOM_STEP), visible: false, acceleratorWorksWhenHidden: true },
       { id: 'zoom-out', label: 'Smaller text', accelerator: 'CmdOrCtrl+-', click: () => zoomBy(-ZOOM_STEP) },
       { id: 'zoom-reset', label: 'Reset text size', accelerator: 'CmdOrCtrl+0', click: () => zoomBy(null) },
-      { type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+      { type: 'separator' },
+      act('Keyboard shortcuts', 'Cmd+/', 'help'),
+      // ⌘R is the preview's; reloading yagura itself is for development.
+      { label: 'Reload yagura', accelerator: 'Cmd+Alt+Shift+R', role: 'reload' },
+      { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     { label: 'Window', role: 'windowMenu' },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))

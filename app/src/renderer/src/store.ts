@@ -41,6 +41,8 @@ export interface Pane {
   selectTick?: number
   /** web: bumped to make the page go to `url`. */
   goTick?: number
+  /** web: a request from a key: back, forward, or to the address field (`at` tells requests apart). */
+  nav?: { what: 'back' | 'forward' | 'address'; at: number }
   /** web: the screen the page is laid out for; null or absent: the pane itself. */
   viewport?: Viewport | null
   /** diff: which changes are shown, how, and the comments written on them so far. */
@@ -82,6 +84,15 @@ export interface ReviewComment {
   text: string
 }
 
+/** The latest word from Claude on a usage limit: close to it, or over it, and when it resets. */
+export interface RateLimit {
+  status: 'allowed' | 'allowed_warning' | 'rejected'
+  /** five_hour, seven_day, seven_day_opus, ... */
+  kind: string | null
+  /** When the window resets (ms), if known. */
+  resetsAt: number | null
+}
+
 export interface UsageItem {
   label: string
   pct: number
@@ -104,6 +115,7 @@ export interface Config {
   new_tab: string
   /** false: no notification outside the window when an agent finishes or waits. */
   notify?: boolean
+  show_cost?: boolean
   /** false: no sound when an agent finishes. */
   sound?: boolean
   /** Which sound: one of the app's tones (sound.ts) or `mac:<name>`. Missing: the default tone. */
@@ -124,6 +136,7 @@ export const state = reactive({
   panes: {} as Record<string, Pane>,
   agents: {} as Record<string, Agent>,
   usage: [] as UsageItem[],
+  rateLimit: null as RateLimit | null,
   models: [] as ModelInfo[],
   commands: [] as SlashCommand[],
   config: { new_tab: 'agent', agent: { kind: 'claude', model: 'default', mode: 'default' } } as Config,
@@ -158,6 +171,8 @@ export const tilde = (p: string) => (state.home && p.startsWith(state.home) ? '~
 export const untilde = (p: string) => (p.startsWith('~') ? state.home + p.slice(1) : p)
 
 export function flash(text: string, error = false) {
+  // A passing note ("Copied") does not push an error off the screen while it is still up.
+  if (!error && state.flash?.error && Date.now() - state.flash.at < 12000) return
   state.flash = { text, error, at: Date.now() }
 }
 
@@ -214,7 +229,7 @@ const newId = () => `p${state.seq++}`
 
 function createPane(type: PaneType, cwd: string, url?: string): Pane {
   const id = newId()
-  const pane: Pane = { id, type, cwd, title: type === 'agent' ? 'agent' : type === 'term' ? 'shell' : type === 'diff' ? 'Changes' : 'web' }
+  const pane: Pane = { id, type, cwd, title: type === 'agent' ? 'Agent' : type === 'term' ? 'shell' : type === 'diff' ? 'Changes' : 'Preview' }
   if (type === 'web') {
     pane.url = url ?? ''
     pane.reloadTick = 0
@@ -299,6 +314,25 @@ export function closePane(id: string) {
     at.space.tabs.splice(at.ti, 1)
     at.space.active = Math.min(at.space.active, Math.max(0, at.space.tabs.length - 1))
   }
+}
+
+const LIMIT_NAMES: Record<string, string> = {
+  five_hour: '5-hour limit',
+  seven_day: 'weekly limit',
+  seven_day_opus: 'weekly Opus limit',
+  seven_day_sonnet: 'weekly Sonnet limit',
+  overage: 'extra usage limit',
+}
+
+/** A usage limit in a line: "Close to the 5-hour limit · resets 6:30 PM". */
+export function limitText(r: RateLimit): string {
+  const name = LIMIT_NAMES[r.kind ?? ''] ?? 'usage limit'
+  const head = r.status === 'rejected' ? `${name[0].toUpperCase()}${name.slice(1)} reached` : `Close to the ${name}`
+  if (!r.resetsAt) return head
+  const d = new Date(r.resetsAt)
+  const sameDay = d.toDateString() === new Date().toDateString()
+  const when = d.toLocaleString('en-US', sameDay ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+  return `${head} · resets ${when}`
 }
 
 /** What closing these panes would end, in sentences; empty when nothing would be lost. */
@@ -447,7 +481,7 @@ export function paneToNewTab(id: string) {
 }
 
 /** What a pane of a kind is called. */
-export const KIND_NAMES: Record<PaneType, string> = { agent: 'agent', term: 'Terminal', web: 'Preview', diff: 'Changes' }
+export const KIND_NAMES: Record<PaneType, string> = { agent: 'Agent', term: 'Terminal', web: 'Preview', diff: 'Changes' }
 
 /**
  * Shows something else in a pane's place: a new pane of another kind takes it, and the old
@@ -551,7 +585,7 @@ export function requestCloseSpace(index: number) {
     terms ? `${terms} shell${terms === 1 ? '' : 's'} will exit` : '',
     // Only the space goes: what is on disk is the user's to remove.
     s.branch?.startsWith('yagura/') ? `The worktree folder and branch ${s.branch} are kept` : 'The folder and its files are kept',
-  ].filter(Boolean).join('。')
+  ].filter(Boolean).join('. ')
   // By id: the list may have changed by the time the answer comes.
   const run = () => closeSpace(state.spaces.findIndex((x) => x.id === s.id))
   state.overlay = { type: 'confirm', title: `Delete space "${s.name}"?`, detail, yes: 'Delete', run }
@@ -631,6 +665,7 @@ export function answer(agent: Agent, allow: boolean, always = false, message?: s
 
 export function interrupt(agent: Agent) {
   if (!isBusy(agent) && agent.phase !== 'waiting') return
+  agent.stopping = true
   void api.agent({ cmd: 'interrupt', id: agent.id })
 }
 
@@ -738,14 +773,16 @@ export function attachPick(webPaneId: string, pick: Attachment) {
 // ── changes ─────────────────────────────────────────────────
 
 /** Shows the changes beside the focused pane, or goes to the view of them this tab already has. */
-export function openDiff() {
+/** Shows the tab's Changes pane (opening one beside the focused pane if there is none), on a scope if given. */
+export function openDiff(scope?: DiffScope) {
   const t = tab()
-  if (!t) return void place('diff', 'tab')
-  const open = leaves(t.layout).find((id) => state.panes[id]?.type === 'diff')
-  if (open) {
+  const open = t && leaves(t.layout).find((id) => state.panes[id]?.type === 'diff')
+  if (t && open) {
     t.zoom = false
     t.focus = open
-  } else place('diff', 'row')
+  }
+  const pane = open ? state.panes[open] : place('diff', t ? 'row' : 'tab')
+  if (pane && scope) pane.scope = scope
 }
 
 /** Each file the agents of a pane's space edited, with the copy from before the first edit. */
@@ -778,6 +815,13 @@ export function attachReview(diffPaneId: string, comments: ReviewComment[]) {
 function onBridge(ev: any) {
   if (ev.ev === 'usage') return void (state.usage = ev.items)
   if (ev.ev === 'error' && !ev.id) return flash(ev.message, true)
+  if (ev.ev === 'rate_limit') {
+    const before = state.rateLimit?.status
+    const at = Number(ev.resetsAt) || null
+    state.rateLimit = { status: ev.status ?? 'allowed', kind: ev.kind ?? null, resetsAt: at && at < 1e12 ? at * 1000 : at }
+    if (ev.status !== before && ev.status !== 'allowed') flash(limitText(state.rateLimit), ev.status === 'rejected')
+    return
+  }
   if (ev.ev === 'bridge_down') {
     // Every agent at work or starting stops here, with the reason in its pane.
     for (const a of Object.values(state.agents)) {
@@ -850,6 +894,7 @@ export async function init() {
     flash(`Text size ${Math.round(f * 100)}%`)
   })
   state.config = { ...state.config, ...s.config, agent: { ...state.config.agent, ...(s.config.agent ?? {}) } }
+  if (state.config.show_cost) state.showCost = true
   applyTheme()
   state.usage = s.shared.usage ?? []
   state.models = s.shared.models ?? []
@@ -860,6 +905,11 @@ export async function init() {
   if (saved?.spaces?.length) {
     state.spaces = saved.spaces
     state.panes = saved.panes
+    // Names given before the kinds were called Agent and Preview everywhere.
+    for (const p of Object.values(state.panes)) {
+      if (p.type === 'agent' && p.title === 'agent') p.title = 'Agent'
+      if (p.type === 'web' && p.title === 'web') p.title = 'Preview'
+    }
     state.active = Math.min(saved.active ?? 0, saved.spaces.length - 1)
     state.seq = saved.seq ?? 1
     for (const pane of Object.values(state.panes)) {
@@ -939,4 +989,89 @@ export function applyTheme() {
 
 export function saveConfig() {
   api.saveConfig(JSON.parse(JSON.stringify(state.config)))
+}
+
+// ── keyboard actions with no place of their own ─────────────
+
+/** The preview a key means: the focused pane if it is one, else the first in the tab. */
+function previewHere(): Pane | undefined {
+  const t = tab()
+  const f = focusedPane()
+  if (f?.type === 'web') return f
+  return t ? leaves(t.layout).map((id) => state.panes[id]).find((p) => p?.type === 'web') : undefined
+}
+
+/** Moves the nearest divider beside the focused pane, along that side's axis, a step that way. */
+function resizeToward(dir: Side) {
+  const t = tab()
+  if (!t || t.zoom) return
+  const axis: Dir = dir === 'left' || dir === 'right' ? 'row' : 'col'
+  const step = dir === 'right' || dir === 'down' ? 0.05 : -0.05
+  const path: Layout[] = []
+  const find = (l: Layout): boolean => {
+    if ('pane' in l) return l.pane === t.focus
+    path.push(l)
+    if (find(l.a) || find(l.b)) return true
+    path.pop()
+    return false
+  }
+  find(t.layout)
+  const node = [...path].reverse().find((n) => !('pane' in n) && n.dir === axis) as (Layout & { dir: Dir }) | undefined
+  if (node) node.ratio = Math.min(0.88, Math.max(0.12, node.ratio + step))
+}
+
+/** Every split in the tab shares its room by how many panes each side holds. */
+function equalize(l: Layout): number {
+  if ('pane' in l) return 1
+  const a = equalize(l.a)
+  const b = equalize(l.b)
+  l.ratio = a / (a + b)
+  return a + b
+}
+
+/** Actions from the menu and ⌘K that the window has no other home for. True when handled. */
+export function menuAction(action: string, arg?: unknown): boolean {
+  const s = space()
+  const t = tab()
+  switch (action) {
+    case 'help':
+      state.overlay = state.overlay?.type === 'help' ? null : { type: 'help' }
+      return true
+    case 'space-step':
+      if (state.spaces.length) state.active = (state.active + (arg as number) + state.spaces.length) % state.spaces.length
+      return true
+    case 'space':
+      if ((arg as number) < state.spaces.length) state.active = arg as number
+      return true
+    case 'tab-move': {
+      if (!s || s.tabs.length < 2) return true
+      const to = s.active + (arg as number)
+      if (to < 0 || to >= s.tabs.length) return true
+      const [moved] = s.tabs.splice(s.active, 1)
+      s.tabs.splice(to, 0, moved)
+      s.active = to
+      return true
+    }
+    case 'resize':
+      resizeToward(arg as Side)
+      return true
+    case 'equalize':
+      if (t) equalize(t.layout)
+      return true
+    case 'reload-preview': {
+      const p = previewHere()
+      if (p) p.reloadTick = (p.reloadTick ?? 0) + 1
+      else flash('No preview in this tab to reload')
+      return true
+    }
+    case 'web-nav': {
+      // Back and forward only for a page in focus (they mean nothing elsewhere); the address goes to the tab's page.
+      const p = arg === 'address' ? previewHere() : focusedPane()?.type === 'web' ? focusedPane() : undefined
+      if (!p) return true
+      if (t) t.focus = p.id
+      p.nav = { what: arg as 'back' | 'forward' | 'address', at: Date.now() }
+      return true
+    }
+  }
+  return false
 }

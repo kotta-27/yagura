@@ -45,7 +45,7 @@ export default async ({ page, assert, shot, saved }) => {
 
   await row('beta').hover()
   await row('beta').locator('.acts button').nth(1).click()
-  assert.match(await page.getByText('Delete space').locator('..').innerText(), /worktree folder and branch yagura\/beta are kept/)
+  assert.match(await page.locator('.dialog.is-confirm').innerText(), /worktree folder and branch yagura\/beta are kept/)
   await page.locator('.dialog .btn.primary').click()
   assert.deepEqual(await names(), ['gamma'])
   assert.equal(await page.locator('nav .space .acts button').count(), 1, '最後の 1 つには削除ボタンがない')

@@ -13,7 +13,7 @@ export default async ({ page, assert, send, wait, shot, main }) => {
   })
   const answers = () => main(() => globalThis.asked.filter((c) => c.cmd === 'permission'))
   const input = page.locator('.composer textarea')
-  const ask = (reqId) => send({ ev: 'permission', reqId, tool: 'Bash', input: { command: 'rm -rf dist' }, reason: null, toolUseId: null, fromSub: false })
+  const ask = (reqId) => send({ ev: 'permission', reqId, tool: 'Bash', input: { command: 'rm -rf dist' }, reason: null, toolUseId: null, fromSub: false, always: 'Bash(rm:*) in this project' })
 
   await send({ ev: 'user', text: 'Clean up', notes: [], reviews: [], images: [] })
   await input.click()

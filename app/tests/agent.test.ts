@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEvent, groupEntries, isSubagent, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, toolById } from '../src/renderer/src/agent.ts'
+import { applyEvent, distinctTitles, fmtDuration, groupEntries, isSubagent, outputGist, plural, turnChanges, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, toolById } from '../src/renderer/src/agent.ts'
 
 function session() {
   const a = newAgent('x', '/w', '', 'default')
@@ -137,4 +137,50 @@ test('a new request drops the last name at once; a late name for an earlier requ
   assert.equal(a.summary, null, '前の依頼の遅れた要約は使わない')
   ev({ ev: 'summary', text: '全画面でサイドバーが開けない', turn: 2 })
   assert.equal(a.summary, '全画面でサイドバーが開けない')
+})
+
+test('a command\'s output reads as its telling line, else its last', () => {
+  assert.equal(outputGist('compiling\nlinking\nbuilt in 2s'), 'built in 2s  (3 lines)')
+  assert.equal(outputGist('running 12 tests\nok\nTests: 11 passed, 1 failed\ndone'), 'Tests: 11 passed, 1 failed  (4 lines)')
+  assert.equal(outputGist('one line'), 'one line')
+  assert.equal(outputGist('npm ERR! x\nError: expected 200, got 500\nat foo', true), 'Error: expected 200, got 500  (3 lines)', '失敗は最初のエラー行')
+})
+
+test('titles side by side drop the opening words they share', () => {
+  assert.deepEqual(distinctTitles(['Find unused deps in packages/api', 'Find unused deps in packages/web']), ['…packages/api', '…packages/web'])
+  assert.deepEqual(distinctTitles(['Review a', 'Review b']), ['Review a', 'Review b'], '共通部分が短ければそのまま')
+  assert.deepEqual(distinctTitles(['only one']), ['only one'])
+})
+
+test('counts and durations read as words', () => {
+  assert.equal(plural(1, 'turn'), '1 turn')
+  assert.equal(plural(3, 'file'), '3 files')
+  assert.equal(fmtDuration(4.04), '4.0s')
+  assert.equal(fmtDuration(194), '3m 14s')
+})
+
+test('a turn tells what its edits changed, its subagents\' too', () => {
+  const { a, ev } = session()
+  ev({ ev: 'tool_use', toolUseId: 'e1', name: 'Edit', input: { file_path: '/w/a.ts', old_string: 'x\ny', new_string: 'x\nz\nw' }, sub: null })
+  ev(result('e1', null))
+  ev({ ev: 'tool_use', toolUseId: 'S', name: 'Agent', input: {}, sub: null })
+  ev({ ev: 'tool_use', toolUseId: 'w1', name: 'Write', input: { file_path: '/w/b.ts', content: 'a\nb' }, sub: 'S' })
+  ev(result('w1', 'S'))
+  ev({ ev: 'tool_use', toolUseId: 'e2', name: 'Edit', input: { file_path: '/w/c.ts', old_string: 'q', new_string: 'r' }, sub: null })
+  ev(result('e2', null, 0, true))
+  ev({ ev: 'result', ok: true, cost: 0, turns: 2, durationMs: 1000 })
+  const end = a.entries.length - 1
+  assert.deepEqual(turnChanges(a.entries, end), { files: 2, add: 4, del: 1 }, '失敗した編集は数えない')
+  ev({ ev: 'user', text: 'again' })
+  ev({ ev: 'result', ok: true, cost: 0, turns: 1, durationMs: 1000 })
+  assert.equal(turnChanges(a.entries, a.entries.length - 1), null, '何も変えないターン')
+})
+
+test('an interrupted turn ends as interrupted, not failed', () => {
+  const { a, ev } = session()
+  a.stopping = true
+  ev({ ev: 'result', ok: false, cost: 0, turns: 1, durationMs: 4000 })
+  const done = a.entries.at(-1)!
+  assert.ok(done.kind === 'done' && done.stopped)
+  assert.ok(!a.stopping)
 })

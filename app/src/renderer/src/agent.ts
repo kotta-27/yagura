@@ -9,7 +9,7 @@ export type Entry =
   | { kind: 'thinking'; text: string }
   | ToolEntry
   | { kind: 'notice'; text: string; error: boolean }
-  | { kind: 'done'; ok: boolean; cost: number; turns: number; secs: number }
+  | { kind: 'done'; ok: boolean; cost: number; turns: number; secs: number; stopped?: boolean }
 
 /** A subagent's run as the session reports it: where it runs, how it ended, what it used. */
 export interface TaskInfo {
@@ -56,6 +56,8 @@ export interface Permission {
   toolUseId: string | null
   /** Asked by a subagent rather than the main conversation. */
   fromSub: boolean
+  /** What "always allow" would allow, in words ("Bash(npm test:*) in this project"); null: nothing to remember. */
+  always: string | null
 }
 
 export interface Attachment {
@@ -91,6 +93,8 @@ export interface Agent {
   permMode: string
   cost: number
   turns: number
+  /** The user asked to stop this turn: its end is an interruption, not a failure. */
+  stopping?: boolean
   entries: Entry[]
   streaming: string
   pending: Permission[]
@@ -131,6 +135,14 @@ export interface Todo {
 }
 
 export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto']
+/** How each permission mode reads on screen: a short name and what it lets Claude do. */
+export const PERMISSION_INFO: Record<string, { name: string; desc: string }> = {
+  default: { name: 'Ask first', desc: 'Asks before editing files or running commands' },
+  acceptEdits: { name: 'Accept edits', desc: 'Edits files without asking; asks before commands' },
+  plan: { name: 'Plan only', desc: 'Reads and plans; changes nothing until the plan is approved' },
+  auto: { name: 'Auto', desc: 'Approves safe actions itself and asks about risky ones' },
+}
+export const permissionName = (mode: string) => PERMISSION_INFO[mode]?.name ?? mode
 
 export function newAgent(id: string, cwd: string, model: string, mode: string): Agent {
   const choice = model && model !== 'default' ? model : null
@@ -286,6 +298,18 @@ const firstLine = (text: string) => text.split('\n').find((l) => l.trim())?.trim
 
 /** What a subagent is for, in a line: its description, or else how its instructions begin. */
 export const subagentTitle = (t: ToolEntry) => String(t.input.description || '') || t.resumed?.title || firstLine(String(t.input.prompt ?? t.input.message ?? ''))
+/** Titles of things side by side, told apart: the opening words they all share (when there are
+    a good many) give way to "…", so where they differ is what shows. */
+export function distinctTitles(titles: string[]): string[] {
+  if (titles.length < 2) return titles
+  const words = titles.map((t) => t.split(/(\s+)/))
+  let n = 0
+  while (words.every((w) => n < w.length - 1 && w[n] === words[0][n])) n++
+  const shared = words[0].slice(0, n).join('')
+  if (shared.trim().length < 10) return titles
+  return titles.map((t) => '…' + t.slice(shared.length).trimStart())
+}
+
 /** The subagent's type, as it was started. */
 export const subagentKind = (t: ToolEntry) => String(t.input.subagent_type || t.resumed?.type || 'agent')
 
@@ -448,14 +472,15 @@ export function applyEvent(a: Agent, ev: any) {
       flushStreaming(a)
       a.phase = 'waiting'
       a.activity = ev.tool
-      a.pending.push({ reqId: ev.reqId, tool: ev.tool, input: ev.input ?? {}, reason: ev.reason ?? null, toolUseId: ev.toolUseId ?? null, fromSub: !!ev.fromSub })
+      a.pending.push({ reqId: ev.reqId, tool: ev.tool, input: ev.input ?? {}, reason: ev.reason ?? null, toolUseId: ev.toolUseId ?? null, fromSub: !!ev.fromSub, always: ev.always ?? null })
       break
     case 'permission_cancel':
     case 'permission_answered': {
       const p = a.pending.find((x) => x.reqId === ev.reqId)
       a.pending = a.pending.filter((x) => x.reqId !== ev.reqId)
       if (ev.ev === 'permission_answered' && p && !ev.allow) {
-        a.entries.push({ kind: 'notice', text: ev.message ? `Denied: ${p.tool} — ${ev.message}` : `Denied: ${p.tool}`, error: true })
+        if (p.tool === 'ExitPlanMode') a.entries.push({ kind: 'notice', text: ev.message && ev.message !== 'Keep planning.' ? `Kept planning — ${ev.message}` : 'Kept planning', error: false })
+        else a.entries.push({ kind: 'notice', text: ev.message ? `Denied: ${p.tool} — ${ev.message}` : `Denied: ${p.tool}`, error: true })
       }
       if (!a.pending.length && a.phase === 'waiting') a.phase = 'running'
       break
@@ -463,7 +488,8 @@ export function applyEvent(a: Agent, ev: any) {
     case 'result':
       flushStreaming(a)
       // `cost` is the session total so far; `turns` counts this turn only.
-      a.entries.push({ kind: 'done', ok: ev.ok, cost: Math.max(0, ev.cost - a.cost), turns: ev.turns, secs: ev.durationMs / 1000 })
+      a.entries.push({ kind: 'done', ok: ev.ok, cost: Math.max(0, ev.cost - a.cost), turns: ev.turns, secs: ev.durationMs / 1000, stopped: !ev.ok && !!a.stopping })
+      a.stopping = false
       a.cost = ev.cost
       a.turns += ev.turns
       a.phase = 'idle'
@@ -618,6 +644,47 @@ export function editDiff(oldText: string, newText: string) {
     added: b.slice(head, b.length - tail),
     after: a.slice(a.length - tail, a.length - tail + 2),
   }
+}
+
+/** What one turn changed on disk: the files its edits touched (its subagents' too) and the
+    lines added and removed. `end` is the turn's closing entry; the turn starts after the request before it. */
+export function turnChanges(entries: Entry[], end: number): { files: number; add: number; del: number } | null {
+  let start = end
+  while (start > 0 && entries[start - 1].kind !== 'user') start--
+  const files = new Set<string>()
+  let add = 0
+  let del = 0
+  eachTool(entries.slice(start, end), (t) => {
+    if (t.status !== 'ok') return
+    const path = String(t.input.file_path ?? t.input.notebook_path ?? '')
+    if (t.name === 'Edit' || t.name === 'MultiEdit') {
+      const edits = t.name === 'Edit' ? [t.input] : ((t.input.edits ?? []) as Record<string, unknown>[])
+      for (const e of edits) {
+        const d = editDiff(String(e.old_string ?? ''), String(e.new_string ?? ''))
+        add += d.added.length
+        del += d.removed.length
+      }
+    } else if (t.name === 'Write') add += linesOf(String(t.input.content ?? '')).length
+    else if (t.name !== 'NotebookEdit') return
+    if (path) files.add(path)
+  })
+  return files.size ? { files: files.size, add, del } : null
+}
+
+/** A turn's length: tenths under a minute, then minutes and seconds. */
+export const fmtDuration = (secs: number) => (secs < 60 ? `${secs.toFixed(1)}s` : fmtElapsed(secs))
+
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** What a command's output comes to, in a line: the line that tells (an error, a test tally),
+    else the last one — for builds and tests the end is what matters. */
+export function outputGist(text: string, failed = false): string {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
+  if (!lines.length) return ''
+  const telling = /\b(error|errors|failed|failing|fail|failure|panicked|exception|fatal)\b|✗|✘|\b(tests?|passed|passing)\b.*\d|\d+\s+(passed|failed|tests?)/i
+  const hit = failed ? lines.find((l) => telling.test(l)) : lines.findLast((l) => telling.test(l))
+  const line = hit ?? (failed ? lines[0] : lines[lines.length - 1])
+  return lines.length > 1 ? `${line}  (${lines.length} lines)` : line
 }
 
 export function fmtElapsed(secs: number): string {

@@ -14,6 +14,26 @@ The sidebar shows your Claude Code usage limits. The 5-hour limit is shown large
 (a ring and the time left when the sidebar is folded); the weekly limits are shown small. They turn yellow at 60% and red at 85%.
 kitty images that programs in a shell print (terminal-browser, icat, …) are relayed to the outer terminal.
 
+## Requirements
+
+- macOS (the app and the terminal version are only tried there)
+- Node 22.18 or later (the bridge's TypeScript runs as is)
+- Claude Code installed and signed in (`claude` once in a terminal): agents use that account and its usage limits
+- Rust (cargo) only for the terminal version
+
+## Quick start (desktop app)
+
+```sh
+cd bridge && npm install
+cd ../app && npm install
+npm run dist                                    # builds app/dist/mac-arm64/yagura.app
+ln -s "$PWD/bin/yagura-app" ~/.local/bin/       # then, in any folder:
+yagura-app                                      # opens a space for that folder
+```
+
+Or run it from the source without building the .app: `npm run build && npm start` in `app/`.
+If an agent pane says the bridge couldn't load a package, run `npm install` in `bridge/` and restart yagura.
+
 ## Layout
 
 ```
@@ -78,8 +98,13 @@ Only changes to the main process, the preload script or the bridge need the app 
 | `⌘D` / `⇧⌘D` | Split right / split down |
 | `⌥⌘←↑↓→` | Move between panes |
 | `⇧⌥⌘←↑↓→` | Move the pane in that direction (swaps with its neighbor, or goes to that edge of the tab if there is none) |
+| `⌃⌘←↑↓→` / `⌃⌘=` | Resize the pane (moves the nearest divider that way) / even out the panes. Double-click a divider for half and half |
 | `⇧⌘↩` | Maximize the pane |
-| `⇧⌘P` | Open the current pane's preview beside it |
+| `⌘1`–`⌘8` / `⌘9` / `⇧⌘[` `⇧⌘]` | Go to a tab / the last tab / previous, next tab |
+| `⌃⇧⌘[` `⌃⇧⌘]` | Move the tab left / right (or drag it in the tab bar) |
+| `⌃⌘1`–`⌃⌘9` / `⌃⌘[` `⌃⌘]` | Go to a space / previous, next space |
+| `⇧⌘P` | Show the tab's preview (opens one beside the pane if there is none) |
+| `⌘R` / `⌘[` `⌘]` / `⌘L` | Preview: reload / back, forward / address field (yagura itself reloads with `⌥⇧⌘R`) |
 | `⇧⌘S` | Select an area in the preview (on release, the image is attached to the agent's input) |
 | `⇧⌘M` | Cycle the preview's screen size (fit → phone → tablet → PC …) |
 | `⇧⌘G` | Open Changes (the diff) on the right |
@@ -87,7 +112,7 @@ Only changes to the main process, the preload script or the bridge need the app 
 | `⌘J` | Go to the next agent that needs you (waiting for approval, then done and unseen) |
 | `⌘B` | Fold / unfold the sidebar (folded, it becomes a strip of space initials, status marks and the usage ring) |
 | `⌘+` / `⌘-` / `⌘0` | Zoom the whole window in / out / back to 100%. The level is kept for next time (`~/.yagura/app-window.json`) |
-| `⌘W` / `⇧⌘N` / `⌘,` | Close pane / new space / settings |
+| `⌘W` / `⇧⌘N` / `⌘,` / `⌘/` | Close pane / new space / settings / keyboard shortcuts |
 
 ### Rearranging panes
 
@@ -148,7 +173,7 @@ The Dock badge counts agents that need you. An agent that finished in a tab you 
 which clears when you look at the pane. Notifications can be turned off in Settings.
 
 A sound plays when an agent finishes. Replies shorter than 10 seconds in the pane you're looking at stay silent.
-Settings → Sound picks it: Off, one of yagura's own tones (Bell, Chime, Pop, Soft — each rises when done and falls when stopped or failed),
+Settings → Sound picks it: Off, one of yagura's own tones (Bell, Chime, Drop, Soft — each rises when done and falls when stopped or failed),
 or a macOS sound (those in `/System/Library/Sounds` and your own in `~/Library/Sounds`; Basso plays when work failed). Picking one plays it.
 
 ### Themes
@@ -221,9 +246,11 @@ when a URL appears in a shell also work with a click.
 | `S` `(` `)` | New space / previous / next space |
 | `x` `X` `z` | Close pane / close space / maximize |
 | `f` `[` `]` | Show the agent's image full screen / previous / next |
+| `[` | In a shell: copy mode (below) |
 | `o` | Open a preview in a web pane on the right: in a shell, the `http://localhost:…` it printed; in an agent, the HTML file it made or the server it started. Reloads when the agent rewrites it |
 | `v` | Select an area in a web pane (drag / click). On release the image is attached to the agent's input, where you write and send the message |
 | `g` `r` | Web pane URL input / reload |
+| `b` | Fold the sidebar to a rail (spaces, and the 5-hour limit with its time left) / open it. Windows under 100 columns start folded |
 | `,` | Settings (command key, default for new tabs, agent model and permission mode, theme) |
 | `←↑↓→` | Move the pane (swaps with its neighbor, or goes to that edge of the tab) |
 | `c` / `T` | Change what the pane shows, in place / move the pane to a new tab |
@@ -231,6 +258,23 @@ when a URL appears in a shell also work with a click.
 | `d` `q` | Detach / quit |
 
 In an agent pane: `Enter` sends, `⇧Enter` adds a line, `y a n e` answer approvals, `⇧Tab` cycles the permission mode, `⌃C` interrupts, `⌃V` or drop attaches images, `⌃O` expands or collapses folded tool runs and subagents.
+In copy mode (`⌃Q [` in a shell) the pane stops moving and a cursor goes through the screen and its history:
+
+| Key | Action |
+|---|---|
+| `h j k l` `w b e` `0 ^ $` | Move by character, word, line |
+| `g` `G` / `H M L` | Oldest line / last line; top, middle, bottom of the view |
+| `⌃U` `⌃D` / `PgUp` `PgDn` | Half a page / a page |
+| `v` / `V` | Select / select whole lines (`o` jumps to the other end) |
+| `y` or `Enter` | Copy the selection and leave |
+| `/` `?` then `n` `N` | Search down / up (lowercase ignores case), next / previous match |
+| `Esc` or `q` | Leave |
+
+Dragging with the mouse in a shell selects within that pane and copies on release (unless the program in it reads the mouse itself).
+Copies go to the clipboard of the terminal you attached from (OSC 52), and also through `pbcopy` when that terminal is on the same Mac,
+since terminals don't say whether they took an OSC 52 copy. Programs in a shell that copy with OSC 52 (nvim, tmux, ssh sessions) reach
+the same clipboard; requests to read the clipboard are not answered.
+
 In a changes pane: `j` `k` hunk, `[` `]` file, `1` `2` `3` uncommitted / last commit / agent edits, `c` comment on the hunk, `⌃S` send the comments to the agent, `r` refresh.
 
 The terminal version shows what the app does: subagent cards, folded tool runs, each agent's task and current step in the sidebar,
