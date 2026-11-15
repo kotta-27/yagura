@@ -653,6 +653,8 @@ app.on('web-contents-created', (_e, wc) => {
 
 app.whenReady().then(() => {
   protocol.handle('yagura-file', (req) => net.fetch(pathToFileURL(decodeURIComponent(new URL(req.url).pathname)).toString()))
+  // The app runs from node_modules' Electron.app, not a packaged bundle, so the Dock shows Electron's icon unless told otherwise.
+  app.dock?.setIcon(join(__dirname, '../../resources/icon.png'))
   startBridge()
   buildMenu()
   createWindow()
