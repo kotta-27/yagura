@@ -83,8 +83,33 @@ function onMenu(action: string, arg: unknown) {
   }
 }
 
-onMounted(() => (off = window.yagura.onMenu(onMenu)))
-onUnmounted(() => off?.())
+// Text is copied as soon as it is selected with the pointer, as in a terminal. Only a
+// selection made since the press counts: a click elsewhere must not copy an old one over
+// what was copied since. Editable fields keep their selections to themselves.
+let selected = false
+const pressed = () => (selected = false)
+const changed = () => (selected = true)
+function released() {
+  const was = selected
+  selected = false
+  const a = document.activeElement
+  if (!was || a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || (a instanceof HTMLElement && a.isContentEditable)) return
+  const text = getSelection()?.toString()
+  if (text?.trim()) navigator.clipboard.writeText(text).catch(() => {})
+}
+
+onMounted(() => {
+  off = window.yagura.onMenu(onMenu)
+  document.addEventListener('mousedown', pressed, true)
+  document.addEventListener('selectionchange', changed)
+  document.addEventListener('mouseup', released)
+})
+onUnmounted(() => {
+  off?.()
+  document.removeEventListener('mousedown', pressed, true)
+  document.removeEventListener('selectionchange', changed)
+  document.removeEventListener('mouseup', released)
+})
 
 const toast = computed(() => (state.flash && state.now - state.flash.at < 4500 ? state.flash : null))
 </script>

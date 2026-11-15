@@ -66,6 +66,17 @@ onMounted(async () => {
     api.onPtyExit((pid) => pid === id && closePane(id)),
   )
 
+  // Selecting copies, as in the system's terminal; a selection from before the press doesn't.
+  let selected = false
+  term.onSelectionChange(() => (selected = true))
+  host.addEventListener('mousedown', () => (selected = false))
+  const released = () => {
+    if (selected && term?.hasSelection()) navigator.clipboard.writeText(term.getSelection()).catch(() => {})
+    selected = false
+  }
+  window.addEventListener('mouseup', released)
+  offs.push(() => window.removeEventListener('mouseup', released))
+
   observer = new ResizeObserver(() => {
     // Hidden tabs have no size; fitting then would shrink the shell to nothing.
     if (host.offsetWidth > 0 && host.offsetHeight > 0) fit?.fit()
