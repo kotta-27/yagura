@@ -113,7 +113,12 @@ function applyScreen() {
 watch(frame, applyScreen, { deep: true })
 
 let sizes: ResizeObserver | undefined
-onUnmounted(() => sizes?.disconnect())
+// The window's zoom is part of the page's scale, so a change of it redraws the page to fit again.
+const offZoom = api.onZoom?.(() => applyScreen())
+onUnmounted(() => {
+  sizes?.disconnect()
+  offZoom?.()
+})
 
 onMounted(() => {
   const el = wv.value!

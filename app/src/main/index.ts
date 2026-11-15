@@ -358,14 +358,17 @@ ipcMain.handle('web:capture', async (_e, wcId: number, rect: { x: number; y: num
 })
 
 /** Lays a web pane's page out for another screen than the pane, drawn to scale; null goes back to the pane's own size. */
-ipcMain.on('web:emulate', (_e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
+ipcMain.on('web:emulate', (e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
   const wc = webContents.fromId(wcId)
   if (!wc || wc.isDestroyed()) return
   if (!view) return wc.disableDeviceEmulation()
   const size = { width: view.width, height: view.height }
+  // The pane measured its room in the window's CSS pixels; the page is drawn in screen points. With the
+  // window zoomed (⌘+ / ⌘-) those differ, and without this the page overflows the pane or falls short of it.
+  const scale = view.scale * e.sender.getZoomFactor()
   // Always as a window of that size: Electron's "mobile" screen ignores the page's viewport meta
   // here and lays it out 980px wide, which is no phone at all.
-  wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: size, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: size, scale: view.scale })
+  wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: size, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: size, scale })
 })
 
 const git = (cwd: string, args: string[]) =>
