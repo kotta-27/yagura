@@ -180,7 +180,7 @@ h1 {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* the first word retypes itself: watch, then operate */
+/* the first word retypes itself: watch, steer, review */
 /* (the cursor floats past the word, so the longest word never pushes the line over) */
 .word {
   position: relative;

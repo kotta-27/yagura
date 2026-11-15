@@ -8,9 +8,9 @@ const COMMAND = 'yagura-app .'
 if (reduced) typed.textContent = COMMAND
 else COMMAND.split('').forEach((ch, i) => setTimeout(() => (typed.textContent += ch), 500 + i * 85))
 
-// ── the headline's first word retypes itself: watch your agents, then operate them ──
+// ── the headline's first word retypes itself: watch your agents, steer them, review them ──
 const word = document.getElementById('word')
-const WORDS = ['watch', 'operate']
+const WORDS = ['watch', 'steer', 'review']
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let heroInView = true
 new IntersectionObserver(([e]) => (heroInView = e.isIntersecting)).observe(document.querySelector('.hero'))
@@ -26,7 +26,7 @@ async function retype() {
     for (let n = 1; n <= to.length; n++) (word.textContent = to.slice(0, n), await sleep(105 + Math.random() * 60))
     await sleep(500)
     word.classList.remove('typing')
-    await sleep(to === 'watch' ? 4200 : 3400)
+    await sleep(to === 'watch' ? 4200 : 3000)
   }
 }
 if (!reduced) retype()
