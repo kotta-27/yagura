@@ -254,7 +254,7 @@ function startAgent(id: string, cwd: string) {
   agent.commands = state.commands
   state.agents[id] = agent
   // The session opens right away, so Claude is up before the first message.
-  void api.agent({ cmd: 'spawn', id, cwd, mode: agent.permMode, model: agent.modelChoice, preview: true })
+  void api.agent({ cmd: 'spawn', id, cwd, mode: agent.permMode, model: agent.modelChoice, preview: true, browser: true })
 }
 
 /** Starts the session of a conversation shown from before the quit; what is sent next continues it. */
@@ -263,7 +263,7 @@ function wake(agent: Agent) {
   agent.resuming = !!agent.sessionId
   agent.phase = 'starting'
   if (!agent.sessionId) agent.entries.push({ kind: 'notice', text: "Can't pick up the previous conversation, so this continues as a new one", error: false })
-  void api.agent({ cmd: 'spawn', id: agent.id, cwd: agent.cwd, mode: agent.permMode, model: agent.modelChoice, preview: true, keep: true, resume: agent.sessionId ?? undefined })
+  void api.agent({ cmd: 'spawn', id: agent.id, cwd: agent.cwd, mode: agent.permMode, model: agent.modelChoice, preview: true, browser: true, keep: true, resume: agent.sessionId ?? undefined })
 }
 
 /** Opens a pane as a new tab, or beside the focused one. */
@@ -738,6 +738,27 @@ export function showPreview(agentId: string, url: string, width?: number | null)
   at.tab.zoom = false
 }
 
+/** The page of each web pane on screen, by pane: what an agent's browser tools act on. */
+const webviews = new Map<string, number>()
+export function registerWebview(paneId: string, wcId: number | null) {
+  if (wcId === null) webviews.delete(paneId)
+  else webviews.set(paneId, wcId)
+}
+
+/** Does what an agent asked in the preview of its tab (the one showPreview uses), and answers it. */
+async function actInPreview(ev: { id: string; reqId: string; [k: string]: unknown }) {
+  const answer = (r: { ok: boolean; text: string; image?: unknown; parts?: unknown }) => void api.agent({ cmd: 'browser_result', id: ev.id, reqId: ev.reqId, ...r })
+  const at = locate(ev.id)
+  const web = at && leaves(at.tab.layout).find((id) => state.panes[id]?.type === 'web')
+  // A preview the agent has just opened takes a moment before its page can be reached.
+  for (let i = 0; web && !webviews.has(web) && state.panes[web] && i < 50; i++) await new Promise((r) => setTimeout(r, 100))
+  const wcId = web ? webviews.get(web) : undefined
+  if (!web || wcId === undefined) return answer({ ok: false, text: 'No preview is open beside this conversation. Show a page with the preview tool first' })
+  if (!state.panes[web].url) return answer({ ok: false, text: 'The preview has no page yet. Show one with the preview tool first' })
+  const { ev: _ev, id: _id, reqId: _reqId, ...request } = ev
+  answer(await api.actWeb(wcId, request))
+}
+
 /** Moves a web pane on to the next of the usual screens. */
 export function nextScreen(pane: Pane) {
   const at = SCREENS.findIndex((x) => (x.view?.width ?? 0) === (pane.viewport?.width ?? 0))
@@ -847,6 +868,7 @@ function onBridge(ev: any) {
   }
   const agent = state.agents[ev.id]
   if (!agent) return
+  if (ev.ev === 'browser') return void actInPreview(ev)
   applyEvent(agent, ev)
   // Only as it happens: a replayed conversation must not open panes again.
   if (ev.ev === 'preview') showPreview(ev.id, String(ev.url ?? ''), ev.width)

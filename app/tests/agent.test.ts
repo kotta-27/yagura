@@ -121,6 +121,24 @@ test('a run of quiet tool calls is one block; edits and subagents stand alone', 
   const one = (name: string, input = {}) => ({ kind: 'tool', toolUseId: name, name, input, status: 'ok', result: '', images: [], sub: null, open: false, children: [], startedAt: null, endedAt: null, task: null }) as const
   assert.equal(groupSummary([one('Read', { file_path: '/a' }), one('Bash'), one('Bash')] as any), 'Read 1 file, ran 2 shell commands')
   assert.equal(groupSummary([one('WebSearch'), one('WebFetch'), one('WebFetch')] as any), 'Searched the web once, fetched 2 URLs')
+  const browser = [one('mcp__yagura__browser_snapshot'), one('mcp__yagura__browser_click'), one('mcp__yagura__browser_type')]
+  assert.equal(groupSummary([one('mcp__yagura__preview'), ...browser] as any), 'Showed a preview, used the preview 3 times')
+})
+
+test('browser tool calls name what they act on', async () => {
+  const { toolLabel, toolSummary } = await import('../src/renderer/src/agent.ts')
+  assert.equal(toolLabel('mcp__yagura__browser_click'), 'browser_click')
+  assert.equal(toolSummary('mcp__yagura__browser_click', { ref: 3 }, '/w', '/h'), '[3]')
+  assert.equal(toolSummary('mcp__yagura__browser_click', { selector: '#save' }, '/w', '/h'), '#save')
+  assert.equal(toolSummary('mcp__yagura__browser_type', { ref: 2, text: 'hello', submit: true }, '/w', '/h'), '[2] "hello"')
+  assert.equal(toolSummary('mcp__yagura__browser_scroll', { direction: 'down' }, '/w', '/h'), 'down')
+  assert.equal(toolSummary('mcp__yagura__browser_press', { key: 'Shift+Tab' }, '/w', '/h'), 'Shift+Tab')
+  assert.equal(toolSummary('mcp__yagura__browser_wait_for', { text: 'Done', timeout: 30 }, '/w', '/h'), '"Done"')
+  assert.equal(toolSummary('mcp__yagura__browser_visit', { pages: ['/', '/sign-in'] }, '/w', '/h'), '/ /sign-in')
+  assert.equal(toolSummary('mcp__yagura__browser_record_start', { selector: '.menu' }, '/w', '/h'), '.menu')
+  assert.equal(toolSummary('mcp__yagura__browser_record_start', {}, '/w', '/h'), 'whole page')
+  assert.equal(toolSummary('mcp__yagura__browser_record_stop', { text: 'Answered' }, '/w', '/h'), '"Answered"')
+  assert.equal(toolSummary('mcp__yagura__browser_wait_for', { gone: 'Loading', selector: '.answer' }, '/w', '/h'), 'gone "Loading" .answer')
 })
 
 test('a new request drops the last name at once; a late name for an earlier request is ignored', async () => {

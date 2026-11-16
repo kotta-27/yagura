@@ -22,7 +22,7 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 
 type Cmd =
-  | { cmd: "spawn"; id: string; cwd: string; prompt?: string; images?: string[]; mode?: PermissionMode; model?: string; resume?: string; preview?: boolean; baseline?: string }
+  | { cmd: "spawn"; id: string; cwd: string; prompt?: string; images?: string[]; mode?: PermissionMode; model?: string; resume?: string; preview?: boolean; browser?: boolean; baseline?: string }
   | { cmd: "send"; id: string; text: string; images?: string[] }
   | { cmd: "permission"; id: string; reqId: string; allow: boolean; always?: boolean; message?: string }
   | { cmd: "interrupt"; id: string }
@@ -38,6 +38,16 @@ type Cmd =
   | { cmd: "web_close"; id: string }
   | { cmd: "web_select"; id: string; rect: Rect | null }
   | { cmd: "web_capture"; id: string; rect: Rect }
+  | {
+      cmd: "browser_result";
+      id: string;
+      reqId: string;
+      ok: boolean;
+      text: string;
+      image?: { data: string; mediaType: string };
+      /** The whole answer in order, when it interleaves text and pictures. */
+      parts?: Array<{ text: string } | { image: { data: string; mediaType: string } }>;
+    }
   | { cmd: "close"; id: string };
 
 type ImageRef = { path: string; mediaType: string };
@@ -267,13 +277,149 @@ function forward(id: string, msg: SDKMessage) {
   }
 }
 
+// ── the agent's own browser: the page in the preview ──────────────────────
+// The host owns the page, so each call is handed to it as a "browser" event and waits for its
+// "browser_result". Hosts that do not ask for these tools never see such an event.
+
+type BrowserReply = Omit<Extract<Cmd, { cmd: "browser_result" }>, "cmd" | "id" | "reqId">;
+const browserCalls = new Map<string, (r: BrowserReply) => void>();
+/** How long a call waits for the host before giving up. */
+const BROWSER_TIMEOUT = 40_000;
+
+function askBrowser(id: string, request: Record<string, unknown>, timeout = BROWSER_TIMEOUT) {
+  const reqId = `b${++reqSeq}`;
+  type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+  return new Promise<{ content: Content[]; isError?: boolean }>((resolve) => {
+    const timer = setTimeout(() => browserCalls.get(reqId)?.({ ok: false, text: "The preview did not answer in time" }), timeout);
+    browserCalls.set(reqId, (r) => {
+      clearTimeout(timer);
+      browserCalls.delete(reqId);
+      const content: Content[] = r.parts
+        ? r.parts.map((p): Content => ("text" in p ? { type: "text", text: p.text } : { type: "image", data: p.image.data, mimeType: p.image.mediaType }))
+        : [{ type: "text", text: r.text }];
+      if (r.image && !r.parts) content.push({ type: "image", data: r.image.data, mimeType: r.image.mediaType });
+      resolve({ content, ...(r.ok ? {} : { isError: true }) });
+    });
+    emit({ ev: "browser", id, reqId, ...request });
+  });
+}
+
+const TARGET = {
+  ref: z.number().int().min(1).optional().describe("The element's number from browser_snapshot"),
+  selector: z.string().optional().describe("A CSS selector, instead of ref"),
+};
+
+function browserTools(id: string) {
+  return [
+    tool(
+      "browser_snapshot",
+      "Reads the page shown in the preview (yagura's web pane beside this conversation): its URL and title, the elements " +
+        "you can act on, each with a number [n], and the text on the page. Read it before clicking or typing, and use the numbers as `ref`. " +
+        "Open a page first with the preview tool.",
+      {},
+      async () => askBrowser(id, { action: "snapshot" }),
+    ),
+    tool(
+      "browser_screenshot",
+      "Takes a picture of what the preview shows now, to check how it looks.",
+      {},
+      async () => askBrowser(id, { action: "screenshot" }),
+    ),
+    tool(
+      "browser_click",
+      "Clicks an element in the preview's page (scrolled into view first) with a real mouse click, and returns the page as browser_snapshot reads it afterwards. " +
+        "If what it starts takes a while (an answer streaming in, a request), follow with browser_wait_for rather than reading or screenshotting again and again.",
+      TARGET,
+      async (a) => askBrowser(id, { action: "click", ...a }),
+    ),
+    tool(
+      "browser_type",
+      "Replaces the content of a text field in the preview's page with `text`, typed one key at a time as a person would " +
+        "(each character gets its keydown, input and keyup; for a <select>, chooses the option with that label or value). " +
+        "`submit: true` presses Enter afterwards. Returns the page as browser_snapshot reads it afterwards.",
+      { ...TARGET, text: z.string(), submit: z.boolean().optional() },
+      // Typed a key at a time, a long text takes a while.
+      async (a) => askBrowser(id, { action: "type", ...a }, BROWSER_TIMEOUT + [...a.text].length * 40),
+    ),
+    tool(
+      "browser_press",
+      "Presses a key in the preview's page, on whatever has focus: Enter, Tab, Escape, ArrowDown, Backspace, a single character, " +
+        "or a combination such as Shift+Tab or Meta+a. Returns the page as browser_snapshot reads it afterwards.",
+      { key: z.string() },
+      async (a) => askBrowser(id, { action: "press", ...a }),
+    ),
+    tool(
+      "browser_wait_for",
+      "Waits until the preview's page shows `text`, no longer shows `gone`, or has an element matching `selector` (any of them together), " +
+        "checking every 0.2s, then returns the page as browser_snapshot reads it. Use it for anything that takes time — " +
+        "an answer streaming in, a spinner going away, a page loading — instead of reading or screenshotting repeatedly. " +
+        "`timeout` is in seconds (default 10, at most 120); on timeout it says so and returns the page as it is.",
+      {
+        text: z.string().optional(),
+        gone: z.string().optional(),
+        selector: z.string().optional(),
+        timeout: z.number().min(1).max(120).optional(),
+      },
+      async (a) => askBrowser(id, { action: "wait", ...a }, ((a.timeout ?? 10) + 15) * 1000),
+    ),
+    tool(
+      "browser_visit",
+      "Goes through pages of the app in the preview one by one and reports each: the URL it landed on, its title, " +
+        "console errors and warnings logged while it loaded, the start of its text, and a picture (unless `screenshots: false`). " +
+        "Use it to check the pages a change reaches — for a Vue app, pass the pages vue-component-graph's `impact` lists as they are. " +
+        "`pages` takes route paths (/sign-in) or URLs, at most 10. A route path goes through the app's own Vue Router when it has one " +
+        "(so hash routing and a base path are taken care of, and an unknown route is pointed out); otherwise it is put on the URL shown " +
+        "(after #/ for an app routed in the fragment). Put real values in for :params (/products/1, not /products/:id). " +
+        "Open the app with the preview tool first. The preview is left on the last page.",
+      { pages: z.array(z.string()).min(1).max(10), screenshots: z.boolean().optional() },
+      async (a) => askBrowser(id, { action: "visit", ...a }, a.pages.length * 20_000 + 15_000),
+    ),
+    tool(
+      "browser_record_start",
+      "Starts recording how the preview's page moves, to judge whether something animated and ran smoothly: every frame's timing, " +
+        "the CSS animations and transitions that run, how the element matching `selector` changes frame by frame (place, size, opacity, transform; " +
+        "it may appear later), text arriving, long tasks and layout shifts, and pictures of the screen. " +
+        "Then do what should move (browser_click, browser_type, …) and call browser_record_stop. Omit `selector` to watch the whole page.",
+      { selector: z.string().optional() },
+      async (a) => askBrowser(id, { action: "record", ...a }),
+    ),
+    tool(
+      "browser_record_stop",
+      "Stops the recording browser_record_start began and reports: whether frames were smooth (and the hitches), which animations ran, " +
+        "whether the watched element ANIMATED (changed over many frames) or JUMPED (changed at once), how evenly text arrived (stalls), " +
+        "long tasks and layout shift, followed by a filmstrip of pictures (`filmstrip`: how many, 0–8, default 6). " +
+        "Every picture is also saved with a player (its path is in the report): open that path with the preview tool to watch the recording " +
+        "back, or let the user watch it, with the hitches, stalls and animations marked on its timeline. " +
+        "Give `text`, `gone` or `selector` to wait first until that happens (as browser_wait_for does; `timeout` in seconds, default 10).",
+      {
+        text: z.string().optional(),
+        gone: z.string().optional(),
+        selector: z.string().optional(),
+        timeout: z.number().min(1).max(120).optional(),
+        filmstrip: z.number().int().min(0).max(8).optional(),
+      },
+      async (a) => askBrowser(id, { action: "record_stop", ...a }, ((a.timeout ?? 10) + 20) * 1000),
+    ),
+    tool(
+      "browser_scroll",
+      "Scrolls the preview's page: to an element (ref or selector), or by most of a screen up or down.",
+      { ...TARGET, direction: z.enum(["up", "down"]).optional() },
+      async (a) => askBrowser(id, { action: "scroll", ...a }),
+    ),
+  ];
+}
+
+/** Tools that only look at or move around the page, and so need no approval. */
+const QUIET_BROWSER_TOOLS = ["browser_snapshot", "browser_screenshot", "browser_scroll", "browser_wait_for", "browser_visit", "browser_record_start", "browser_record_stop"].map((t) => `mcp__yagura__${t}`);
+
 // Lets an agent show a page in the web pane beside it. Only hosts that act on the
 // "preview" event ask for it, so the tool never claims what did not happen.
-function previewServer(id: string) {
+function previewServer(id: string, browser: boolean) {
   return createSdkMcpServer({
     name: "yagura",
     version: "1.0.0",
     tools: [
+      ...(browser ? browserTools(id) : []),
       tool(
         "preview",
         "Shows a page in yagura's web pane beside this conversation, which the user calls the preview (プレビュー). " +
@@ -341,7 +487,10 @@ function spawn(c: Extract<Cmd, { cmd: "spawn" }>) {
       systemPrompt: { type: "preset", preset: "claude_code" },
       // Questions come back as plain text; the TUI has no picker for them yet.
       disallowedTools: ["AskUserQuestion"],
-      ...(c.preview ? { mcpServers: { yagura: previewServer(c.id) }, allowedTools: ["mcp__yagura__preview"] } : {}),
+      // Clicking and typing go through approval like any other tool: the page may be signed in somewhere.
+      ...(c.preview
+        ? { mcpServers: { yagura: previewServer(c.id, !!c.browser) }, allowedTools: ["mcp__yagura__preview", ...(c.browser ? QUIET_BROWSER_TOOLS : [])] }
+        : {}),
       ...(c.baseline ? { hooks: baselineHooks(c.id, c.baseline) } : {}),
       canUseTool: (toolName, input, opts) =>
         new Promise<PermissionResult>((resolve) => {
@@ -735,6 +884,7 @@ async function handle(c: Cmd) {
   if (c.cmd === "spawn") return spawn(c);
   if (c.cmd === "usage") return refreshUsage();
   if (c.cmd === "summarize") return void summarize(c);
+  if (c.cmd === "browser_result") return browserCalls.get(c.reqId)?.(c);
   const s = sessions.get(c.id);
   if (!s) return emit({ ev: "error", id: c.id, message: "no such session" });
   switch (c.cmd) {

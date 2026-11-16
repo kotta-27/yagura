@@ -616,6 +616,26 @@ export function toolSummary(name: string, input: Record<string, any>, cwd: strin
     case 'mcp__yagura__preview':
       text = shortPath(s('url'), cwd, home)
       break
+    case 'mcp__yagura__browser_click':
+    case 'mcp__yagura__browser_type':
+    case 'mcp__yagura__browser_scroll': {
+      const target = input.ref !== undefined ? `[${input.ref}]` : s('selector')
+      text = [target, name.endsWith('type') ? JSON.stringify(s('text')) : s('direction')].filter(Boolean).join(' ')
+      break
+    }
+    case 'mcp__yagura__browser_press':
+      text = s('key')
+      break
+    case 'mcp__yagura__browser_visit':
+      text = (input.pages ?? []).join(' ')
+      break
+    case 'mcp__yagura__browser_record_start':
+      text = s('selector') || 'whole page'
+      break
+    case 'mcp__yagura__browser_record_stop':
+    case 'mcp__yagura__browser_wait_for':
+      text = [input.text && JSON.stringify(s('text')), input.gone && `gone ${JSON.stringify(s('gone'))}`, s('selector')].filter(Boolean).join(' ')
+      break
     case 'Agent':
     case 'Task':
       text = s('description')
@@ -838,6 +858,7 @@ export function groupSummary(tools: ToolEntry[]): string {
     else if (t.name === 'WebSearch') add('web')
     else if (t.name === 'TodoWrite') add('todo')
     else if (t.name === 'mcp__yagura__preview') add('preview')
+    else if (t.name.startsWith('mcp__yagura__browser_')) add('browser')
     else add(`other:${toolLabel(t.name)}`)
   }
   const n = (k: number, one: string, many = one + 's') => `${k} ${k === 1 ? one : many}`
@@ -851,6 +872,7 @@ export function groupSummary(tools: ToolEntry[]): string {
     else if (k === 'web') parts.push(`searched the web ${c === 1 ? 'once' : `${c} times`}`)
     else if (k === 'todo') parts.push('updated the to-do list')
     else if (k === 'preview') parts.push('showed a preview')
+    else if (k === 'browser') parts.push(`used the preview ${c === 1 ? 'once' : `${c} times`}`)
     else if (others.length <= 2) parts.push(`used ${k.slice(6)} ${c === 1 ? 'once' : `${c} times`}`)
     else if (k === others[0]) parts.push(`used ${n(others.reduce((m, o) => m + counts.get(o)!, 0), 'other tool')}`)
   }

@@ -3,7 +3,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { DESCRIBE_SELECTION, ELEMENT_BOX_AT, fileUrl } from '../agent'
-import { attachPick, flash, focusPane, mayTakeFocus, SCREENS, screenOf, state, untilde } from '../store'
+import { attachPick, flash, focusPane, mayTakeFocus, registerWebview, SCREENS, screenOf, state, untilde } from '../store'
 import type { Pane, Viewport } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -118,6 +118,7 @@ const offZoom = api.onZoom?.(() => applyScreen())
 onUnmounted(() => {
   sizes?.disconnect()
   offZoom?.()
+  registerWebview(props.pane.id, null)
 })
 
 onMounted(() => {
@@ -125,6 +126,7 @@ onMounted(() => {
   const on = (name: string, fn: (e: any) => void) => el.addEventListener(name, fn as EventListener)
   on('dom-ready', () => {
     ready = true
+    registerWebview(props.pane.id, el.getWebContentsId())
     applyScreen()
   })
   sizes = new ResizeObserver(([e]) => (room.value = { width: e.contentRect.width, height: e.contentRect.height }))

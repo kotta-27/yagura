@@ -40,6 +40,7 @@ If an agent pane says the bridge couldn't load a package, run `npm install` in `
 bridge/  Node + @anthropic-ai/claude-agent-sdk. Talks to the server in JSON lines
 tui/     Rust. yagura server (PTY, vt100, drawn with ratatui) and yagura (the client)
 app/     Electron + Vue. The desktop app, with the same structure (space › tab › split). Shares the bridge
+playground/  A small Vue app (Vite, vue-router) to try the agents' browser tools on: `npm install && npm run dev`, then preview localhost:5390
 ```
 
 ## Running
@@ -147,6 +148,32 @@ width and scaled down to fit the pane (the button shows the scale).
 Clicking and area selection keep working, and the screen width is included in what the agent receives. The size is remembered per pane.
 Asking the agent to "preview it at desktop size" opens it at that width.
 Phone and tablet sizes are just windows of that width: touch input and mobile user agents are not emulated.
+
+### Agents using the preview
+
+An agent can use the page in the preview of its tab: read it (the elements it can act on, numbered, and the text),
+take a screenshot, click, type into fields (one key at a time, so pages that check each key see it typed; or choose in a `<select>`),
+press keys, scroll, and wait until some text shows or goes away (an answer streaming in, a spinner) instead of looking again and again. Ask it to "click Sign up
+in the preview and check the form", say. Clicks and keys are made inside the page, so they never touch the window's own focus:
+what you are typing in the agent's input stays yours, even while the agent types into the page. (The page sees them as
+script-made events with a user gesture; a page that only accepts trusted events won't react.)
+It can also go through several pages at once (`browser_visit`, given route paths such as `/sign-in` or URLs) and report,
+for each, where it landed, the console errors and warnings it logged, the start of its text and a picture. In a Vue app the
+paths go through the app's own router, so hash routing and a base path need no thought and an unknown route is pointed out;
+elsewhere a path is put on the shown URL (after `#/` when the app routes in the fragment). Together with
+[vue-component-graph](https://github.com/kotta-27/vue-component-graph)'s `impact`, which lists the pages a change reaches,
+an agent can check exactly those pages after a change.
+To judge whether something moved smoothly, an agent records it (`browser_record_start`, then what should move, then
+`browser_record_stop`). The report says whether frames came evenly (and when they hitched), which CSS animations and
+transitions ran, whether the watched element animated (changed frame after frame) or jumped (changed at once), how evenly
+text arrived (stalls in a streamed reply), long tasks and layout shift, with a filmstrip of the screen. Every picture is
+also saved with a player (`~/.yagura/recordings/<time>/player.html`; the newest 20 are kept): play it back at 0.25× to 2×,
+step picture by picture, and click a mark on the timeline (a hitch, a stall, an animation, a jump) to go to that moment.
+The agent can open it in the preview, or open it in any browser yourself. If no frames were
+drawn while recording (a page held back in the background, say), the report says so rather than calling it smooth.
+Reading, screenshots, scrolling, waiting, visiting and recording need no approval; clicking, typing and keys are asked about like any other tool
+(the page may be signed in somewhere), unless the permission mode or "always allow" says otherwise.
+With no preview in its tab the agent is told to open one first. Pages inside iframes can't be acted on yet. App only (not the TUI).
 
 ### Previewing claude.ai pages (Claude Design and others)
 

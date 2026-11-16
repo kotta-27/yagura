@@ -27,6 +27,7 @@ const api = {
 
   saveImage: (bytes: Uint8Array, ext: string): Promise<string> => ipcRenderer.invoke('image:save', bytes, ext),
   captureWeb: (wcId: number, rect: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke('web:capture', wcId, rect),
+  actWeb: (wcId: number, req: Record<string, unknown>): Promise<{ ok: boolean; text: string; image?: unknown; parts?: unknown }> => ipcRenderer.invoke('web:act', wcId, req),
   emulateWeb: (wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => ipcRenderer.send('web:emulate', wcId, view),
   /** The path of a file dropped onto the page. */
   pathOf: (file: File) => webUtils.getPathForFile(file),

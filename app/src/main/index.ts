@@ -11,7 +11,9 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import * as pty from 'node-pty'
 import { themeById } from '../shared/themes'
+import { actInPage, setRecordingsDir } from './browser'
 import { bridgeLaunch, bridgeStopped } from './bundle'
+import type { BrowserRequest } from './browser'
 
 // Tests point this elsewhere, so they never touch the real layout and settings.
 const STATE_DIR = process.env.YAGURA_STATE_DIR ?? join(homedir(), '.yagura')
@@ -22,6 +24,8 @@ const BASELINE_DIR = join(STATE_DIR, 'baselines')
 const TRANSCRIPT_DIR = join(STATE_DIR, 'transcripts')
 mkdirSync(STATE_DIR, { recursive: true })
 mkdirSync(TRANSCRIPT_DIR, { recursive: true })
+/** Agents' recordings of a preview (pictures and a player), the newest few kept. */
+setRecordingsDir(join(STATE_DIR, 'recordings'))
 mkdirSync(IMAGE_DIR, { recursive: true })
 // A separate state directory is a separate app as far as Electron is concerned
 // (its own lock, so a test never collides with the real one).
@@ -194,6 +198,13 @@ function startBridge() {
     // Lists with an empty id come from the bridge's own session and serve every agent.
     if (ev.ev === 'models' && !ev.id) shared.models = ev.list as unknown[]
     if (ev.ev === 'commands' && !ev.id) shared.commands = ev.list as unknown[]
+    // An agent wants something done in its preview: the page knows which pane that is. Not kept,
+    // so a reopened window never does it again.
+    if (ev.ev === 'browser') {
+      if (!win || win.isDestroyed()) toBridge({ cmd: 'browser_result', id: ev.id, reqId: ev.reqId, ok: false, text: 'The yagura window is closed, so there is no preview to use' })
+      else toWindow('bridge:event', ev)
+      return
+    }
     record(ev)
     toWindow('bridge:event', ev)
   })
@@ -207,6 +218,10 @@ function toBridge(cmd: Record<string, unknown>) {
     toWindow('bridge:event', { ev: 'error', id: cmd.id, message: bridgeError ?? 'The bridge is not running. Restart yagura' })
   }
 }
+
+/** What tests read of the answers given to an agent's browser tools (the bridge's side is out of their reach). */
+const testBrowserReplies: Record<string, unknown>[] = []
+if (process.env.YAGURA_HIDDEN) (globalThis as { yaguraBrowserReplies?: unknown }).yaguraBrowserReplies = testBrowserReplies
 
 ipcMain.handle('agent', (_e, cmd: Record<string, unknown> & { cmd: string; id: string }) => {
   if (cmd.cmd === 'spawn') {
@@ -233,6 +248,7 @@ ipcMain.handle('agent', (_e, cmd: Record<string, unknown> & { cmd: string; id: s
     record(ev)
     toWindow('bridge:event', ev)
   }
+  if (cmd.cmd === 'browser_result' && process.env.YAGURA_HIDDEN) testBrowserReplies.push(cmd)
   if (cmd.cmd === 'close') {
     agentLogs.delete(cmd.id)
     forgetKept(cmd.id)
@@ -356,6 +372,9 @@ ipcMain.handle('web:capture', async (_e, wcId: number, rect: { x: number; y: num
   const size = image.getSize()
   return { path, width: size.width, height: size.height }
 })
+
+/** Does what an agent asked in a web pane's page (see browser.ts). */
+ipcMain.handle('web:act', (_e, wcId: number, req: BrowserRequest) => actInPage(webContents.fromId(wcId), req))
 
 /** Lays a web pane's page out for another screen than the pane, drawn to scale; null goes back to the pane's own size. */
 ipcMain.on('web:emulate', (e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
