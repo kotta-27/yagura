@@ -2,7 +2,7 @@
 // so a window can close (or reload) and find everything still running.
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, protocol, shell, webContents } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
-import { execFile, execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -15,7 +15,8 @@ import { actInPage, setRecordingsDir } from './browser'
 import { bridgeLaunch, bridgeStopped } from './bundle'
 import { RefLookup } from './github'
 import { LOGIN_PROBE, parseLogin, timeZoneFor } from './login'
-import type { BrowserRequest } from './browser'
+import { childEnvOf, run } from './proc'
+import type { AppCommand, BrowserRequest, Command } from '../../../bridge/src/protocol.ts'
 
 // Tests point this elsewhere, so they never touch the real layout and settings.
 const STATE_DIR = process.env.YAGURA_STATE_DIR ?? join(homedir(), '.yagura')
@@ -68,16 +69,8 @@ const zone = timeZoneFor(process.env, login.tz)
 if (zone === null) delete process.env.TZ
 else if (zone !== undefined) process.env.TZ = zone
 
-/** The environment children see: the real PATH, and nothing that describes another host program. */
-function childEnv(extra: Record<string, string> = {}): Record<string, string> {
-  const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v === undefined) continue
-    if (/^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|ELECTRON_|HERDR_|TMUX|TERM_PROGRAM)/.test(k)) continue
-    env[k] = v
-  }
-  return { ...env, PATH, ...extra }
-}
+/** The environment children see: the real PATH, and nothing that describes another host program (proc.ts). */
+const childEnv = (extra: Record<string, string | undefined> = {}) => childEnvOf(process.env, PATH, extra)
 
 let win: BrowserWindow | null = null
 const toWindow = (channel: string, ...args: unknown[]) => {
@@ -213,7 +206,7 @@ function startBridge() {
     // An agent wants something done in its preview: the page knows which pane that is. Not kept,
     // so a reopened window never does it again.
     if (ev.ev === 'browser') {
-      if (!win || win.isDestroyed()) toBridge({ cmd: 'browser_result', id: ev.id, reqId: ev.reqId, ok: false, text: 'The yagura window is closed, so there is no preview to use' })
+      if (!win || win.isDestroyed()) toBridge({ cmd: 'browser_result', id: String(ev.id), reqId: String(ev.reqId), ok: false, text: 'The yagura window is closed, so there is no preview to use' })
       else toWindow('bridge:event', ev)
       return
     }
@@ -223,7 +216,7 @@ function startBridge() {
   child.on('exit', (code, signal) => down(bridgeStopped(said, code, signal)))
 }
 
-function toBridge(cmd: Record<string, unknown>) {
+function toBridge(cmd: Command) {
   if (bridge) return void bridge.stdin.write(JSON.stringify(cmd) + '\n')
   // Nobody to hear it: an agent being started or written to learns why at once.
   if ((cmd.cmd === 'spawn' || cmd.cmd === 'send') && cmd.id) {
@@ -235,7 +228,7 @@ function toBridge(cmd: Record<string, unknown>) {
 const testBrowserReplies: Record<string, unknown>[] = []
 if (process.env.YAGURA_HIDDEN) (globalThis as { yaguraBrowserReplies?: unknown }).yaguraBrowserReplies = testBrowserReplies
 
-ipcMain.handle('agent', (_e, cmd: Record<string, unknown> & { cmd: string; id: string }) => {
+ipcMain.handle('agent', (_e, cmd: AppCommand) => {
   if (cmd.cmd === 'spawn') {
     if (cmd.keep) {
       // A conversation from before the quit goes on: its events stay, and a mark says where the app stopped.
@@ -470,21 +463,14 @@ ipcMain.on('web:emulate', (e, wcId: number, view: { width: number; height: numbe
   wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: size, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: size, scale })
 })
 
-const git = (cwd: string, args: string[]) =>
-  new Promise<string | null>((done) => {
-    execFile('git', ['-C', cwd, ...args], { env: childEnv() }, (err, stdout) => done(err ? null : stdout.trim()))
-  })
+/** A git command's output, trimmed; null if it failed. */
+const git = (cwd: string, args: string[]) => run('git', ['-C', cwd, ...args], { env: childEnv() }).then((r) => (r.ok ? r.out.trim() : null))
 
 ipcMain.handle('git:branch', (_e, cwd: string) => git(cwd, ['branch', '--show-current']))
 
 // #123 in a conversation: the issue or pull request of the folder's GitHub repository (gh CLI).
-const refs = new RefLookup(
-  (cmd, args, cwd, change) =>
-    new Promise((done) => {
-      const env: Record<string, string | undefined> = { ...childEnv(), ...change }
-      for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k]
-      execFile(cmd, args, { cwd, env, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => done({ ok: !err, out: String(stdout ?? '').trim() }))
-    }),
+const refs = new RefLookup((cmd, args, cwd, change) =>
+  run(cmd, args, { cwd, env: childEnv(change), timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }).then((r) => ({ ok: r.ok, out: r.out.trim() })),
 )
 ipcMain.handle('gh:ref', (_e, cwd: string, n: number) => (typeof cwd === 'string' && cwd ? refs.get(cwd, Number(n)) : { error: 'No folder' }))
 
@@ -599,14 +585,9 @@ ipcMain.handle('files:list', async (_e, cwd: string) => {
 
 // ── changes ─────────────────────────────────────────────────
 
-/** Runs git and gives its output; `git diff --no-index` exits 1 when the two sides differ. */
+/** A git command's whole output (paths as they are, not quoted), for diffs; null unless it exits with one of `ok` (`git diff --no-index` exits 1 when the two sides differ). */
 const gitOut = (cwd: string, args: string[], ok: number[] = [0]) =>
-  new Promise<string | null>((done) => {
-    execFile('git', ['-C', cwd, '-c', 'core.quotepath=off', ...args], { env: childEnv(), maxBuffer: 48 * 1024 * 1024 }, (err, stdout) => {
-      const code = err ? ((err as { code?: number | string }).code ?? -1) : 0
-      done(typeof code === 'number' && ok.includes(code) ? stdout : null)
-    })
-  })
+  run('git', ['-C', cwd, '-c', 'core.quotepath=off', ...args], { env: childEnv(), maxBuffer: 48 * 1024 * 1024, okCodes: ok }).then((r) => (r.ok ? r.out : null))
 
 /** Maps over a list a few at a time, so a folder full of new files does not start hundreds of processes at once. */
 async function pooled<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {

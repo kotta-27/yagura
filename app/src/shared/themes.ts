@@ -79,9 +79,15 @@ export function termTheme(theme: Theme) {
   const c = theme.colors
   const toward = theme.light ? '#000000' : '#ffffff'
   const hues = { red: c.red, green: c.green, yellow: c.warn, blue: c.blue, magenta: c.magenta, cyan: c.cyan }
-  const bright = Object.fromEntries(
-    Object.entries(hues).map(([k, v]) => ['bright' + k[0].toUpperCase() + k.slice(1), mix(v, toward, 0.3)]),
-  )
+  const lift = (v: string) => mix(v, toward, 0.3)
+  const bright = {
+    brightRed: lift(hues.red),
+    brightGreen: lift(hues.green),
+    brightYellow: lift(hues.yellow),
+    brightBlue: lift(hues.blue),
+    brightMagenta: lift(hues.magenta),
+    brightCyan: lift(hues.cyan),
+  }
   return {
     background: c.ground,
     foreground: c.text,

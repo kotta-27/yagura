@@ -5,11 +5,16 @@ import { cssVars, themeById } from '../../shared/themes'
 import { playDone } from './sound'
 import type { Agent, Attachment, ModelInfo, SlashCommand } from './agent'
 import type { WebPage } from './pages'
+import { limitText, rateLimitOf } from './usage'
+import type { RateLimit, UsageItem } from './usage'
+import { arrange, besideOf, equalize, leaves, neighbor, resizeToward, splitAt, swapped, toEdge, without } from './layout'
+import type { Dir, Layout, Side } from './layout'
+import type { BrowserReply, BrowserRequest, PermissionMode } from '../../../../bridge/src/protocol.ts'
 import { fontStacks } from './fonts'
 
 export type PaneType = 'agent' | 'term' | 'web' | 'diff'
-export type Dir = 'row' | 'col'
-export type Layout = { pane: string } | { dir: Dir; ratio: number; a: Layout; b: Layout }
+export type { Dir, Layout, Rect, Side } from './layout'
+export { arrange, leaves } from './layout'
 
 export interface Tab {
   id: string
@@ -90,20 +95,7 @@ export interface ReviewComment {
   text: string
 }
 
-/** The latest word from Claude on a usage limit: close to it, or over it, and when it resets. */
-export interface RateLimit {
-  status: 'allowed' | 'allowed_warning' | 'rejected'
-  /** five_hour, seven_day, seven_day_opus, ... */
-  kind: string | null
-  /** When the window resets (ms), if known. */
-  resetsAt: number | null
-}
-
-export interface UsageItem {
-  label: string
-  pct: number
-  resets: string | null
-}
+export type { RateLimit, UsageItem } from './usage'
 
 export type Place = 'tab' | Dir
 
@@ -188,43 +180,6 @@ export function flash(text: string, error = false) {
 }
 
 // ── layout ──────────────────────────────────────────────────
-
-export const leaves = (l: Layout): string[] => ('pane' in l ? [l.pane] : [...leaves(l.a), ...leaves(l.b)])
-
-export interface Rect {
-  x: number
-  y: number
-  w: number
-  h: number
-}
-
-/** Where each pane and each divider sits, as fractions of the tab's area. */
-export function arrange(l: Layout, r: Rect = { x: 0, y: 0, w: 1, h: 1 }, panes: (Rect & { id: string })[] = [], dividers: (Rect & { node: Layout & { dir: Dir }; area: Rect })[] = []) {
-  if ('pane' in l) {
-    panes.push({ id: l.pane, ...r })
-  } else {
-    const [ra, rb] =
-      l.dir === 'row'
-        ? [{ ...r, w: r.w * l.ratio }, { ...r, x: r.x + r.w * l.ratio, w: r.w * (1 - l.ratio) }]
-        : [{ ...r, h: r.h * l.ratio }, { ...r, y: r.y + r.h * l.ratio, h: r.h * (1 - l.ratio) }]
-    arrange(l.a, ra, panes, dividers)
-    arrange(l.b, rb, panes, dividers)
-    dividers.push({ node: l, area: r, ...(l.dir === 'row' ? { x: rb.x, y: r.y, w: 0, h: r.h } : { x: r.x, y: rb.y, w: r.w, h: 0 }) })
-  }
-  return { panes, dividers }
-}
-
-function splitAt(l: Layout, target: string, added: string, dir: Dir): Layout {
-  if ('pane' in l) return l.pane === target ? { dir, ratio: 0.5, a: l, b: { pane: added } } : l
-  return { ...l, a: splitAt(l.a, target, added, dir), b: splitAt(l.b, target, added, dir) }
-}
-
-function without(l: Layout, target: string): Layout | null {
-  if ('pane' in l) return l.pane === target ? null : l
-  const a = without(l.a, target)
-  const b = without(l.b, target)
-  return a && b ? { ...l, a, b } : (a ?? b)
-}
 
 const locate = (id: string) => {
   for (const [si, s] of state.spaces.entries()) {
@@ -327,25 +282,6 @@ export function closePane(id: string) {
   }
 }
 
-const LIMIT_NAMES: Record<string, string> = {
-  five_hour: '5-hour limit',
-  seven_day: 'weekly limit',
-  seven_day_opus: 'weekly Opus limit',
-  seven_day_sonnet: 'weekly Sonnet limit',
-  overage: 'extra usage limit',
-}
-
-/** A usage limit in a line: "Close to the 5-hour limit · resets 6:30 PM". */
-export function limitText(r: RateLimit): string {
-  const name = LIMIT_NAMES[r.kind ?? ''] ?? 'usage limit'
-  const head = r.status === 'rejected' ? `${name[0].toUpperCase()}${name.slice(1)} reached` : `Close to the ${name}`
-  if (!r.resetsAt) return head
-  const d = new Date(r.resetsAt)
-  const sameDay = d.toDateString() === new Date().toDateString()
-  const when = d.toLocaleString('en-US', sameDay ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' })
-  return `${head} · resets ${when}`
-}
-
 /** What closing these panes would end, in sentences; empty when nothing would be lost. */
 async function wouldEnd(ids: string[]): Promise<string[]> {
   const talks = ids.filter((id) => state.panes[id]?.type === 'agent' && state.agents[id]?.asked).length
@@ -392,54 +328,13 @@ export function focusPane(id: string) {
   at.tab.focus = id
 }
 
-export type Side = 'left' | 'right' | 'up' | 'down'
-
 export function focusToward(dir: Side) {
   const t = tab()
   const next = t && neighbor(t.layout, t.focus, dir)
   if (next) t.focus = next
 }
 
-/** The pane next to one, on a side: the nearest, and of those the one sharing the longest edge. */
-function neighbor(layout: Layout, id: string, dir: Side): string | null {
-  const { panes } = arrange(layout)
-  const from = panes.find((p) => p.id === id)
-  if (!from) return null
-  const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0)
-  const eps = 1e-6
-  let best: { gap: number; shared: number; id: string } | null = null
-  for (const p of panes) {
-    if (p.id === from.id) continue
-    let gap: number, shared: number
-    if (dir === 'left' && p.x + p.w <= from.x + eps) [gap, shared] = [from.x - (p.x + p.w), overlap(from.y, from.y + from.h, p.y, p.y + p.h)]
-    else if (dir === 'right' && p.x >= from.x + from.w - eps) [gap, shared] = [p.x - (from.x + from.w), overlap(from.y, from.y + from.h, p.y, p.y + p.h)]
-    else if (dir === 'up' && p.y + p.h <= from.y + eps) [gap, shared] = [from.y - (p.y + p.h), overlap(from.x, from.x + from.w, p.x, p.x + p.w)]
-    else if (dir === 'down' && p.y >= from.y + from.h - eps) [gap, shared] = [p.y - (from.y + from.h), overlap(from.x, from.x + from.w, p.x, p.x + p.w)]
-    else continue
-    if (shared <= eps) continue
-    if (!best || gap < best.gap - eps || (Math.abs(gap - best.gap) < eps && shared > best.shared)) best = { gap, shared, id: p.id }
-  }
-  return best?.id ?? null
-}
-
 // ── rearranging panes ───────────────────────────────────────
-
-/** A layout with one pane put on a side of another. */
-function besideOf(l: Layout, target: string, added: string, side: Side): Layout {
-  if ('pane' in l) {
-    if (l.pane !== target) return l
-    const dir: Dir = side === 'left' || side === 'right' ? 'row' : 'col'
-    const first = side === 'left' || side === 'up'
-    return { dir, ratio: 0.5, a: first ? { pane: added } : l, b: first ? l : { pane: added } }
-  }
-  return { ...l, a: besideOf(l.a, target, added, side), b: besideOf(l.b, target, added, side) }
-}
-
-/** A layout with two panes' places exchanged. */
-function swapped(l: Layout, x: string, y: string): Layout {
-  if ('pane' in l) return l.pane === x ? { pane: y } : l.pane === y ? { pane: x } : l
-  return { ...l, a: swapped(l.a, x, y), b: swapped(l.b, x, y) }
-}
 
 /**
  * Moves a pane within its tab: onto a side of another pane (splitting that one's place),
@@ -468,13 +363,9 @@ export function moveToward(dir: Side) {
   const id = t.focus
   const next = neighbor(t.layout, id, dir)
   if (next) return movePane(id, next, 'swap')
-  const rest = without(t.layout, id)
-  if (!rest) return
-  const row = dir === 'left' || dir === 'right'
-  const first = dir === 'left' || dir === 'up'
-  // Already spanning that edge on its own: nothing to do.
-  if ('dir' in t.layout && t.layout.dir === (row ? 'row' : 'col') && 'pane' in (first ? t.layout.a : t.layout.b) && (first ? t.layout.a : t.layout.b).pane === id) return
-  t.layout = { dir: row ? 'row' : 'col', ratio: 0.5, a: first ? { pane: id } : rest, b: first ? rest : { pane: id } }
+  const moved = toEdge(t.layout, id, dir)
+  if (!moved) return
+  t.layout = moved
   t.zoom = false
 }
 
@@ -696,7 +587,7 @@ export function interrupt(agent: Agent) {
   void api.agent({ cmd: 'interrupt', id: agent.id })
 }
 
-export function setMode(agent: Agent, mode?: string) {
+export function setMode(agent: Agent, mode?: PermissionMode) {
   const next = mode ?? PERMISSION_MODES[(PERMISSION_MODES.indexOf(agent.permMode) + 1) % PERMISSION_MODES.length]
   agent.permMode = next
   // Before its session is started again, a choice is only remembered; starting applies it.
@@ -772,7 +663,7 @@ export function registerWebview(paneId: string, wcId: number | null) {
 
 /** Does what an agent asked in the preview of its tab (the one showPreview uses), and answers it. */
 async function actInPreview(ev: { id: string; reqId: string; [k: string]: unknown }) {
-  const answer = (r: { ok: boolean; text: string; image?: unknown; parts?: unknown }) => void api.agent({ cmd: 'browser_result', id: ev.id, reqId: ev.reqId, ...r })
+  const answer = (r: BrowserReply) => void api.agent({ cmd: 'browser_result', id: ev.id, reqId: ev.reqId, ...r })
   const at = locate(ev.id)
   const web = at && leaves(at.tab.layout).find((id) => state.panes[id]?.type === 'web')
   // A preview the agent has just opened takes a moment before its page can be reached.
@@ -781,7 +672,8 @@ async function actInPreview(ev: { id: string; reqId: string; [k: string]: unknow
   if (!web || wcId === undefined) return answer({ ok: false, text: 'No preview is open beside this conversation. Show a page with the preview tool first' })
   if (!state.panes[web].url) return answer({ ok: false, text: 'The preview has no page yet. Show one with the preview tool first' })
   const { ev: _ev, id: _id, reqId: _reqId, ...request } = ev
-  answer(await api.actWeb(wcId, request))
+  // The bridge's events are not typed yet; what it sends with a browser event is a BrowserRequest (bridge/src/main.ts askBrowser).
+  answer(await api.actWeb(wcId, request as BrowserRequest))
 }
 
 /** Moves a web pane on to the next of the usual screens. */
@@ -869,9 +761,8 @@ function onBridge(ev: any) {
   if (ev.ev === 'error' && !ev.id) return flash(ev.message, true)
   if (ev.ev === 'rate_limit') {
     const before = state.rateLimit?.status
-    const at = Number(ev.resetsAt) || null
-    state.rateLimit = { status: ev.status ?? 'allowed', kind: ev.kind ?? null, resetsAt: at && at < 1e12 ? at * 1000 : at }
-    if (ev.status !== before && ev.status !== 'allowed') flash(limitText(state.rateLimit), ev.status === 'rejected')
+    state.rateLimit = rateLimitOf(ev)
+    if (ev.status !== before && ev.status !== 'allowed') flash(limitText(state.rateLimit, state.now), ev.status === 'rejected')
     return
   }
   if (ev.ev === 'bridge_down') {
@@ -1066,34 +957,6 @@ function previewHere(): Pane | undefined {
   return t ? leaves(t.layout).map((id) => state.panes[id]).find((p) => p?.type === 'web') : undefined
 }
 
-/** Moves the nearest divider beside the focused pane, along that side's axis, a step that way. */
-function resizeToward(dir: Side) {
-  const t = tab()
-  if (!t || t.zoom) return
-  const axis: Dir = dir === 'left' || dir === 'right' ? 'row' : 'col'
-  const step = dir === 'right' || dir === 'down' ? 0.05 : -0.05
-  const path: Layout[] = []
-  const find = (l: Layout): boolean => {
-    if ('pane' in l) return l.pane === t.focus
-    path.push(l)
-    if (find(l.a) || find(l.b)) return true
-    path.pop()
-    return false
-  }
-  find(t.layout)
-  const node = [...path].reverse().find((n) => !('pane' in n) && n.dir === axis) as (Layout & { dir: Dir }) | undefined
-  if (node) node.ratio = Math.min(0.88, Math.max(0.12, node.ratio + step))
-}
-
-/** Every split in the tab shares its room by how many panes each side holds. */
-function equalize(l: Layout): number {
-  if ('pane' in l) return 1
-  const a = equalize(l.a)
-  const b = equalize(l.b)
-  l.ratio = a / (a + b)
-  return a + b
-}
-
 /** Actions from the menu and ⌘K that the window has no other home for. True when handled. */
 export function menuAction(action: string, arg?: unknown): boolean {
   const s = space()
@@ -1118,7 +981,8 @@ export function menuAction(action: string, arg?: unknown): boolean {
       return true
     }
     case 'resize':
-      resizeToward(arg as Side)
+      // The nearest divider beside the focused pane, along that side's axis, a step that way.
+      if (t && !t.zoom) resizeToward(t.layout, t.focus, arg as Side)
       return true
     case 'equalize':
       if (t) equalize(t.layout)

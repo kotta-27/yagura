@@ -10,7 +10,9 @@ import TermPane from './TermPane.vue'
 import WebPane from './WebPane.vue'
 import { isBusy } from '../agent'
 import { arrange, focusPane, KIND_NAMES, leaves, movePane, paneToNewTab, requestClose, requestReplace, state } from '../store'
-import type { Dir, Layout, PaneType, Rect, Side, Tab } from '../store'
+import { clampRatio, dropAt, landingOf } from '../layout'
+import type { Dir, Drop, Layout, Split } from '../layout'
+import type { PaneType, Rect, Tab } from '../store'
 
 const layer = ref<HTMLElement>()
 const dragging = ref<Dir | null>(null)
@@ -26,7 +28,7 @@ function shown(t: Tab) {
 // The divider being dragged: the shield over it takes its :hover away, so it is marked by hand.
 const dragNode = ref<Layout | null>(null)
 
-function startDrag(e: MouseEvent, d: { node: Layout & { dir: Dir }; area: Rect }) {
+function startDrag(e: MouseEvent, d: { node: Split; area: Rect }) {
   const el = layer.value
   if (!el) return
   // The second press of a double-click evens the split out (the drag shield would eat a dblclick).
@@ -42,7 +44,7 @@ function startDrag(e: MouseEvent, d: { node: Layout & { dir: Dir }; area: Rect }
     if (ev.buttons === 0) return up()
     const at = d.node.dir === 'row' ? (ev.clientX - bounds.left) / bounds.width : (ev.clientY - bounds.top) / bounds.height
     const [start, size] = d.node.dir === 'row' ? [d.area.x, d.area.w] : [d.area.y, d.area.h]
-    d.node.ratio = Math.min(0.88, Math.max(0.12, (at - start) / size))
+    d.node.ratio = clampRatio((at - start) / size)
   }
   const up = () => {
     dragging.value = null
@@ -63,40 +65,13 @@ function startDrag(e: MouseEvent, d: { node: Layout & { dir: Dir }; area: Rect }
 
 const KINDS: PaneType[] = ['agent', 'term', 'web', 'diff']
 
-interface Drop {
-  target: string
-  side: Side | 'swap'
-}
 const moving = ref<{ id: string; tab: Tab; area: DOMRect; x: number; y: number; drop: Drop | null } | null>(null)
 
-/** Where a drop at a point would land, as a fraction of the tab: a pane, or the half of one. */
-function dropAt(t: Tab, id: string, area: DOMRect, x: number, y: number): Drop | null {
-  const fx = (x - area.left) / area.width
-  const fy = (y - area.top) / area.height
-  const r = arrange(t.layout).panes.find((p) => fx >= p.x && fx <= p.x + p.w && fy >= p.y && fy <= p.y + p.h)
-  if (!r || r.id === id) return null
-  // Distance to each edge, as a share of the pane's size; the middle third swaps.
-  const u = (fx - r.x) / r.w
-  const v = (fy - r.y) / r.h
-  const edges: [Side, number][] = [
-    ['left', u],
-    ['right', 1 - u],
-    ['up', v],
-    ['down', 1 - v],
-  ]
-  const [side, d] = edges.reduce((m, e) => (e[1] < m[1] ? e : m))
-  return { target: r.id, side: d < 0.3 ? side : 'swap' }
-}
-
 /** The part of the tab a drop would take, to show before it happens. */
-const landing = computed(() => {
-  const m = moving.value
-  if (!m?.drop) return null
-  const r = arrange(m.tab.layout).panes.find((p) => p.id === m.drop!.target)
-  if (!r) return null
-  const half = { left: { w: r.w / 2 }, right: { x: r.x + r.w / 2, w: r.w / 2 }, up: { h: r.h / 2 }, down: { y: r.y + r.h / 2, h: r.h / 2 }, swap: {} }
-  return { ...r, ...half[m.drop.side] }
-})
+const landing = computed(() => (moving.value?.drop ? landingOf(moving.value.tab.layout, moving.value.drop) : null))
+
+/** Where a drop at a point of the tab's area would land (layout.ts works in fractions of the tab). */
+const dropFor = (t: Tab, id: string, area: DOMRect, x: number, y: number): Drop | null => dropAt(t.layout, id, (x - area.left) / area.width, (y - area.top) / area.height)
 
 function startMove(e: MouseEvent, t: Tab, id: string) {
   // Not while maximized: the other panes are out of sight, and so would be where this one lands.
@@ -109,7 +84,7 @@ function startMove(e: MouseEvent, t: Tab, id: string) {
     if (ev.buttons === 0) return end(new Event('cancel'))
     // A press that stays put is a click (it focuses the pane); a move of a few pixels starts the drag.
     if (!moving.value && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return
-    moving.value = { id, tab: t, area, x: ev.clientX, y: ev.clientY, drop: dropAt(t, id, area, ev.clientX, ev.clientY) }
+    moving.value = { id, tab: t, area, x: ev.clientX, y: ev.clientY, drop: dropFor(t, id, area, ev.clientX, ev.clientY) }
   }
   const end = (ev: Event) => {
     window.removeEventListener('mousemove', move)

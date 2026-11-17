@@ -1,5 +1,6 @@
 // An agent pane's state, built from the bridge's events (and replayed from the main
 // process's log when the window reopens).
+import type { PermissionMode } from '../../../../bridge/src/protocol.ts'
 
 export type AgentPhase = 'starting' | 'running' | 'responding' | 'waiting' | 'idle' | 'error' | 'closed'
 
@@ -134,7 +135,7 @@ export interface Agent {
   asked: boolean
   model: string | null
   modelChoice: string | null
-  permMode: string
+  permMode: PermissionMode
   cost: number
   turns: number
   /** The user asked to stop this turn: its end is an interruption, not a failure. */
@@ -182,7 +183,9 @@ export interface Todo {
   status: 'pending' | 'in_progress' | 'completed'
 }
 
-export const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto']
+export const PERMISSION_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto']
+/** One of the modes offered (what a user typed after /mode, say). */
+export const isPermissionMode = (s: string): s is PermissionMode => (PERMISSION_MODES as string[]).includes(s)
 /** How each permission mode reads on screen: a short name and what it lets Claude do. */
 export const PERMISSION_INFO: Record<string, { name: string; desc: string }> = {
   default: { name: 'Ask first', desc: 'Asks before editing files or running commands' },
@@ -201,7 +204,8 @@ export function newAgent(id: string, cwd: string, model: string, mode: string): 
     asked: false,
     model: choice,
     modelChoice: choice,
-    permMode: mode || 'default',
+    // From the settings file, as written there.
+    permMode: (mode || 'default') as PermissionMode,
     cost: 0,
     turns: 0,
     entries: [],
@@ -888,7 +892,7 @@ export function agentDoing(a: Agent, home: string): string {
 const OWN_ROW = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 /** A tool call that goes into a run with its neighbours. */
-export const isQuietTool = (e: Entry): e is ToolEntry => e.kind === 'tool' && !isSubagent(e) && !OWN_ROW.has(e.name)
+export const isQuietTool = (e: Entry): e is ToolEntry => e.kind === 'tool' && !OWN_ROW.has(e.name) && !isSubagent(e)
 
 export type Block = { kind: 'entry'; entry: Entry; index: number } | { kind: 'group'; key: string; items: Entry[]; tools: ToolEntry[] }
 

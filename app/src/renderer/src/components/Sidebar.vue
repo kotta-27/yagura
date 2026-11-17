@@ -5,6 +5,7 @@ import { agentDoing, awaitingSubagents, distinctTitles, fmtElapsed, isBusy, isSu
 import type { Entry, ToolEntry } from '../agent'
 import { focusPane, leaves, renameSpace, requestCloseSpace, startRenameSpace, state } from '../store'
 import type { Space, UsageItem } from '../store'
+import { level, resetLabel, timeLeft as leftUntilReset, updatedText, usageName } from '../usage'
 
 /** How many agents of a space are waiting for approval, at work, and done. */
 function counts(s: Space) {
@@ -82,25 +83,6 @@ const rows = computed(() =>
 const elapsed = (since: number | null) => (since ? fmtElapsed((state.now - since) / 1000) : '')
 const kindOf = subagentKind
 
-function usageName(u: UsageItem) {
-  if (u.label === 'Current session') return '5-hour'
-  if (u.label === 'Current week (all models)') return 'Weekly'
-  const m = u.label.match(/^Current week \((.+)\)$/)
-  return m ? `Weekly ${m[1]}` : u.label
-}
-
-/** "Nov 15 at 4:30am (Asia/Tokyo)" → "4:30am" today, else "Nov 20 2pm". */
-function resetAt(u: UsageItem) {
-  if (!u.resets) return ''
-  const s = u.resets.split(' (')[0]
-  const [day, time] = s.split(' at ')
-  if (!time) return s
-  const today = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric' })
-  return day === today ? time : `${day} ${time}`
-}
-
-const level = (pct: number) => (pct >= 85 ? 'high' : pct >= 60 ? 'mid' : 'low')
-
 // ── the 5-hour window, first ────────────────────────────────
 // It is the limit met in a day's work: shown large, with the time left until it resets.
 // The weekly ones follow, small.
@@ -108,50 +90,17 @@ const level = (pct: number) => (pct >= 85 ? 'high' : pct >= 60 ? 'mid' : 'low')
 const session = computed(() => state.usage.find((u) => u.label === 'Current session'))
 const weekly = computed(() => state.usage.filter((u) => u.label !== 'Current session'))
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+// The usage figures (usage.ts), on the window's clock.
+const resetAt = (u: UsageItem) => resetLabel(u, state.now)
+const timeLeft = (u: UsageItem, short = false) => leftUntilReset(u, state.now, short)
+const updated = computed(() => updatedText(state.usageAt, state.now))
 
-/** When a window resets, from "Nov 15 at 4:30am (Asia/Tokyo)" or "4:30am (…)" (today); read as local time. */
-function resetDate(u: UsageItem): Date | null {
-  if (!u.resets) return null
-  const s = u.resets.split(' (')[0].trim()
-  const m = /^(?:([A-Z][a-z]{2}) (\d{1,2})(?:,? (\d{4}))? at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(s)
-  if (!m) return null
-  const now = new Date(state.now)
-  let hour = Number(m[4]) % 12
-  if (m[6].toLowerCase() === 'pm') hour += 12
-  const d = new Date(now)
-  if (m[1]) d.setMonth(MONTHS.indexOf(m[1]), Number(m[2]))
-  if (m[3]) d.setFullYear(Number(m[3]))
-  d.setHours(hour, Number(m[5] ?? 0), 0, 0)
-  // A date without a year that has passed long ago is next year's (Dec → Jan).
-  if (!m[3] && d.getTime() < now.getTime() - 86_400_000 * 30) d.setFullYear(d.getFullYear() + 1)
-  return d
-}
-
-/** The time until a window resets: "1h 12m" (long) or "1:12" (short); '' when unknown or past. */
-function timeLeft(u: UsageItem, short = false): string {
-  const d = resetDate(u)
-  if (!d) return ''
-  const mins = Math.ceil((d.getTime() - state.now) / 60_000)
-  if (mins <= 0) return ''
-  const h = Math.floor(mins / 60)
-  const mm = mins % 60
-  if (short) return `${h}:${String(mm).padStart(2, '0')}`
-  return h ? `${h}h${mm ? ` ${mm}m` : ''}` : `${mm}m`
-}
 const sessionTip = computed(() => {
   const u = session.value
   if (!u) return ''
   const left = timeLeft(u)
   return `5-hour limit ${Math.round(u.pct)}%${left ? `\nResets in ${left} (${resetAt(u)})` : ''}${updated.value ? `\n${updated.value}` : ''}`
 })
-/** How old the figures are: they are read once a minute, and the server moves them in steps. */
-const updated = computed(() => {
-  if (!state.usageAt) return ''
-  const secs = Math.max(0, Math.round((state.now - state.usageAt) / 1000))
-  return secs < 10 ? 'Updated just now' : `Updated ${fmtElapsed(secs)} ago`
-})
-
 /** What a space shows on the rail: its first letter, and the most pressing state of its agents. */
 const initial = (s: Space) => [...s.name.trim()][0]?.toUpperCase() ?? '·'
 function mark(s: Space) {

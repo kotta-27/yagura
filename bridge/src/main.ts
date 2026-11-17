@@ -22,38 +22,10 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 import { boardHtml, boardSlug } from "./board.ts";
 import { BOARD_GUIDE, partsBoard, partsReference } from "./board-parts.ts";
-
-type Cmd =
-  | { cmd: "spawn"; id: string; cwd: string; prompt?: string; images?: string[]; mode?: PermissionMode; model?: string; resume?: string; preview?: boolean; browser?: boolean; baseline?: string }
-  | { cmd: "send"; id: string; text: string; images?: string[] }
-  | { cmd: "permission"; id: string; reqId: string; allow: boolean; always?: boolean; message?: string }
-  | { cmd: "interrupt"; id: string }
-  | { cmd: "mode"; id: string; mode: PermissionMode }
-  | { cmd: "model"; id: string; model: string | null }
-  | { cmd: "usage"; id?: string }
-  | { cmd: "summarize"; id: string; text: string; images?: string[]; plan?: string; context?: string; turn?: number }
-  | { cmd: "web_open"; id: string; url: string; width: number; height: number; scale: number }
-  | { cmd: "web_resize"; id: string; width: number; height: number }
-  | { cmd: "web_nav"; id: string; url?: string; action?: "reload" | "back" | "forward" }
-  | { cmd: "web_mouse"; id: string; kind: "click" | "down" | "up" | "move" | "wheel"; x: number; y: number; dy?: number }
-  | { cmd: "web_key"; id: string; key?: string; text?: string }
-  | { cmd: "web_close"; id: string }
-  | { cmd: "web_select"; id: string; rect: Rect | null }
-  | { cmd: "web_capture"; id: string; rect: Rect }
-  | {
-      cmd: "browser_result";
-      id: string;
-      reqId: string;
-      ok: boolean;
-      text: string;
-      image?: { data: string; mediaType: string };
-      /** The whole answer in order, when it interleaves text and pictures. */
-      parts?: Array<{ text: string } | { image: { data: string; mediaType: string } }>;
-    }
-  | { cmd: "close"; id: string };
+import { MAX_VISITS, MAX_WAIT } from "./protocol.ts";
+import type { BrowserReply, BrowserRequest, Command, WebRect } from "./protocol.ts";
 
 type ImageRef = { path: string; mediaType: string };
-type Rect = { x: number; y: number; w: number; h: number };
 
 // A packaged app runs this script with its own binary as Node (ELECTRON_RUN_AS_NODE). That is for this
 // process only: left in the environment, every command an agent runs would inherit it, and any Electron
@@ -288,12 +260,11 @@ function forward(id: string, msg: SDKMessage) {
 // The host owns the page, so each call is handed to it as a "browser" event and waits for its
 // "browser_result". Hosts that do not ask for these tools never see such an event.
 
-type BrowserReply = Omit<Extract<Cmd, { cmd: "browser_result" }>, "cmd" | "id" | "reqId">;
 const browserCalls = new Map<string, (r: BrowserReply) => void>();
 /** How long a call waits for the host before giving up. */
 const BROWSER_TIMEOUT = 40_000;
 
-function askBrowser(id: string, request: Record<string, unknown>, timeout = BROWSER_TIMEOUT) {
+function askBrowser(id: string, request: BrowserRequest, timeout = BROWSER_TIMEOUT) {
   const reqId = `b${++reqSeq}`;
   type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
   return new Promise<{ content: Content[]; isError?: boolean }>((resolve) => {
@@ -365,7 +336,7 @@ function browserTools(id: string) {
         text: z.string().optional(),
         gone: z.string().optional(),
         selector: z.string().optional(),
-        timeout: z.number().min(1).max(120).optional(),
+        timeout: z.number().min(1).max(MAX_WAIT).optional(),
       },
       async (a) => askBrowser(id, { action: "wait", ...a }, ((a.timeout ?? 10) + 15) * 1000),
     ),
@@ -378,7 +349,7 @@ function browserTools(id: string) {
         "(so hash routing and a base path are taken care of, and an unknown route is pointed out); otherwise it is put on the URL shown " +
         "(after #/ for an app routed in the fragment). Put real values in for :params (/products/1, not /products/:id). " +
         "Open the app with the preview tool first. The preview is left on the last page.",
-      { pages: z.array(z.string()).min(1).max(10), screenshots: z.boolean().optional() },
+      { pages: z.array(z.string()).min(1).max(MAX_VISITS), screenshots: z.boolean().optional() },
       async (a) => askBrowser(id, { action: "visit", ...a }, a.pages.length * 20_000 + 15_000),
     ),
     tool(
@@ -402,7 +373,7 @@ function browserTools(id: string) {
         text: z.string().optional(),
         gone: z.string().optional(),
         selector: z.string().optional(),
-        timeout: z.number().min(1).max(120).optional(),
+        timeout: z.number().min(1).max(MAX_WAIT).optional(),
         filmstrip: z.number().int().min(0).max(8).optional(),
       },
       async (a) => askBrowser(id, { action: "record_stop", ...a }, ((a.timeout ?? 10) + 20) * 1000),
@@ -563,7 +534,7 @@ function baselineHooks(id: string, dir: string): Partial<Record<HookEvent, HookC
 const REVIEW_IN_SUBAGENT = `# Code review
 When asked to review code (a pull request, a diff, a branch or files, including through the code-review skill or /code-review), don't review it in this conversation. Start a subagent with the Agent tool instead: give it the target (the PR's URL or number, the branch, or the files), the goal and anything the user asked to focus on, have it use the code-review skill if it is available, and tell it to report findings rather than edit files or post comments. When it reports, relay its findings, saying which you would act on. Review in this conversation only when the user asks for that.`;
 
-function spawn(c: Extract<Cmd, { cmd: "spawn" }>) {
+function spawn(c: Extract<Command, { cmd: "spawn" }>) {
   const inbox = new Inbox();
   const pending = new Map<string, Pending>();
   const q = query({
@@ -732,7 +703,7 @@ const SUMMARY_PROMPT =
   "then the request and any picture attached to it (a screenshot often carries the meaning of a short request); " +
   "the earlier context only to resolve what a request refers back to (対応して, つづき, yes) — it is about earlier work, so never label that work otherwise.";
 
-async function summarize(c: Extract<Cmd, { cmd: "summarize" }>) {
+async function summarize(c: Extract<Command, { cmd: "summarize" }>) {
   const parts = [`Request:\n${c.text}`];
   if (c.plan) parts.push(`The agent's reply to it (what it will do):\n${c.plan}`);
   if (c.context) parts.push(`Earlier context (the agent's previous reply, shortened; only for what the request refers back to):\n${c.context}`);
@@ -785,7 +756,7 @@ async function startScreencast(w: WebPage) {
   });
 }
 
-async function webOpen(c: Extract<Cmd, { cmd: "web_open" }>) {
+async function webOpen(c: Extract<Command, { cmd: "web_open" }>) {
   const b = await browser(c.scale);
   const size = { width: Math.max(200, c.width), height: Math.max(150, c.height) };
   const ctx = await b.newContext({ viewport: size, deviceScaleFactor: c.scale });
@@ -820,7 +791,7 @@ async function webOpen(c: Extract<Cmd, { cmd: "web_open" }>) {
 }
 
 // Drawn into the page itself, so it shows on top of the picture in any terminal.
-function drawSelection(r: Rect | null) {
+function drawSelection(r: WebRect | null) {
   const id = "__yagura_selection";
   let box = document.getElementById(id);
   if (!r) return box?.remove();
@@ -842,7 +813,7 @@ function drawSelection(r: Rect | null) {
 
 // The elements a selection is about: the outermost ones mostly inside it, or else the
 // smallest one that holds it. Runs in the page.
-function describeSelection(r: Rect) {
+function describeSelection(r: WebRect) {
   const pathOf = (el: Element): string => {
     const parts: string[] = [];
     for (let e: Element | null = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
@@ -899,7 +870,7 @@ function describeSelection(r: Rect) {
   });
 }
 
-async function webHandle(c: Cmd): Promise<boolean> {
+async function webHandle(c: Command): Promise<boolean> {
   if (c.cmd === "web_open") {
     await webOpen(c);
     return true;
@@ -970,7 +941,7 @@ async function webHandle(c: Cmd): Promise<boolean> {
   return true;
 }
 
-async function handle(c: Cmd) {
+async function handle(c: Command) {
   if (await webHandle(c)) return;
   if (c.cmd === "spawn") return spawn(c);
   if (c.cmd === "usage") return refreshUsage();
@@ -1016,7 +987,7 @@ async function handle(c: Cmd) {
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   if (!line.trim()) return;
-  let c: Cmd;
+  let c: Command;
   try {
     c = JSON.parse(line);
   } catch {

@@ -1,6 +1,8 @@
 // What the page may ask of the main process.
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { RefResult } from '../main/github'
+import type { AppCommand, BrowserReply, BrowserRequest } from '../../../bridge/src/protocol.ts'
+import type { PageMark } from '../main/browser'
 
 const on = (channel: string, fn: (...args: any[]) => void) => {
   const handler = (_e: unknown, ...args: unknown[]) => fn(...args)
@@ -13,7 +15,7 @@ const api = {
   saveWorkspace: (value: unknown) => ipcRenderer.send('workspace:save', value),
   saveConfig: (value: unknown) => ipcRenderer.send('config:save', value),
 
-  agent: (cmd: Record<string, unknown>) => ipcRenderer.invoke('agent', cmd),
+  agent: (cmd: AppCommand) => ipcRenderer.invoke('agent', cmd),
   onBridge: (fn: (ev: any) => void) => on('bridge:event', fn),
 
   /** Runs a command typed as `!command` in an agent's input; its output comes as shell_* events. */
@@ -32,7 +34,7 @@ const api = {
 
   saveImage: (bytes: Uint8Array, ext: string): Promise<string> => ipcRenderer.invoke('image:save', bytes, ext),
   captureWeb: (wcId: number, rect: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke('web:capture', wcId, rect),
-  actWeb: (wcId: number, req: Record<string, unknown>): Promise<{ ok: boolean; text: string; image?: unknown; parts?: unknown }> => ipcRenderer.invoke('web:act', wcId, req),
+  actWeb: (wcId: number, req: BrowserRequest): Promise<BrowserReply> => ipcRenderer.invoke('web:act', wcId, req),
   emulateWeb: (wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => ipcRenderer.send('web:emulate', wcId, view),
   /** The path of a file dropped onto the page. */
   pathOf: (file: File) => webUtils.getPathForFile(file),
@@ -62,7 +64,7 @@ const api = {
   onFullscreen: (fn: (full: boolean) => void) => on('fullscreen', fn),
   onZoom: (fn: (factor: number) => void) => on('zoom', fn),
   /** Where an agent clicks, types or presses a key in a web pane's page, as it does (see PageMark in browser.ts). */
-  onWebMark: (fn: (wcId: number, mark: Record<string, any>) => void) => on('web:mark', fn),
+  onWebMark: (fn: (wcId: number, mark: PageMark) => void) => on('web:mark', fn),
 }
 
 contextBridge.exposeInMainWorld('yagura', api)

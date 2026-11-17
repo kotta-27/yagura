@@ -9,25 +9,10 @@ import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+// The request and reply are the bridge's protocol; the limits too, so the tools' descriptions and the work agree.
+import { MAX_VISITS, MAX_WAIT } from '../../../bridge/src/protocol.ts'
+import type { BrowserReply, BrowserRequest } from '../../../bridge/src/protocol.ts'
 
-export type BrowserRequest = {
-  action: 'snapshot' | 'screenshot' | 'click' | 'type' | 'press' | 'scroll' | 'wait' | 'visit' | 'record' | 'record_stop'
-  ref?: number
-  selector?: string
-  text?: string
-  submit?: boolean
-  key?: string
-  direction?: 'up' | 'down'
-  /** For wait: text that has to go away, and how many seconds to wait at most. */
-  gone?: string
-  timeout?: number
-  /** For visit: route paths (/sign-in) or URLs, and whether to take a picture of each. */
-  pages?: string[]
-  screenshots?: boolean
-  /** For record_stop: how many pictures of the recording to hand back. */
-  filmstrip?: number
-}
-type Image = { data: string; mediaType: string }
 /**
  * Where an action happens in the page, for the window to show over the preview as it happens (the
  * page itself is never drawn on, so screenshots and recordings stay as the page is). In the page's
@@ -43,8 +28,6 @@ export type PageMark =
 export const CURSOR_TRAVEL_MS = 320
 type Rect = { x: number; y: number; width: number; height: number }
 type Mark = (m: PageMark) => void
-/** `parts`, when given, is the whole answer in order: text and pictures interleaved. */
-export type BrowserReply = { ok: boolean; text: string; image?: Image; parts?: ({ text: string } | { image: Image })[] }
 
 /** The isolated world the lookups run in (any number the page itself does not use). */
 const WORLD = 4721
@@ -514,8 +497,6 @@ export function routeUrl(current: string, page: string): string {
   return `${here.origin}${path}`
 }
 
-/** Most pages one visit call goes through. */
-export const MAX_VISITS = 10
 /** Widest picture of a page in a visit: several come back at once. */
 const VISIT_SHOT_WIDTH = 800
 
@@ -1032,9 +1013,6 @@ function onWhite(bgra: Buffer) {
   }
   return bgra
 }
-
-/** Longest a wait may be asked to last, in seconds. */
-export const MAX_WAIT = 120
 
 /** Waits until the page shows text, loses text, or has an element; says whether it came and how long it took. */
 async function waitUntil(wc: WebContents, r: BrowserRequest) {

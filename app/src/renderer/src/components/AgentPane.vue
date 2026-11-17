@@ -5,11 +5,12 @@ import Icon from './Icon.vue'
 import SubagentCard from './SubagentCard.vue'
 import ToolGroup from './ToolGroup.vue'
 import ToolRow from './ToolRow.vue'
-import { awaitingSubagents, eachTool, fileSrc, groupEntries, plainText, fmtDuration, fmtElapsed, isBusy, isSubagent, modelLabel as modelName, plural, opensInPane, PERMISSION_INFO, PERMISSION_MODES, permissionName, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary, turnChanges } from '../agent'
+import { awaitingSubagents, eachTool, fileSrc, groupEntries, plainText, fmtDuration, fmtElapsed, isBusy, isSubagent, modelLabel as modelName, plural, opensInPane, PERMISSION_INFO, PERMISSION_MODES, isPermissionMode, permissionName, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary, turnChanges } from '../agent'
 import type { ModelInfo } from '../agent'
 import { ranked } from '../fuzzy'
 import { render } from '../markdown'
-import { answer, interrupt, limitText, mayTakeFocus, openDiff, runShell, sendMessage, setMode, setModel, showPreview, state, stopShell, tilde } from '../store'
+import { limitText } from '../usage'
+import { answer, interrupt, mayTakeFocus, openDiff, runShell, sendMessage, setMode, setModel, showPreview, state, stopShell, tilde } from '../store'
 import type { Pane } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -141,6 +142,8 @@ function showImage(path: string, label?: string) {
 }
 
 /** A usage limit near or reached, until its window resets. */
+/** The limit in a line; computed, so the pane is drawn again only when the words change, not every second. */
+const limitLine = computed(() => (state.rateLimit ? limitText(state.rateLimit, state.now) : ''))
 const limitShown = computed(() => {
   const r = state.rateLimit
   return !!r && r.status !== 'allowed' && (!r.resetsAt || r.resetsAt > state.now)
@@ -331,7 +334,7 @@ function submit() {
     a.input = ''
     const arg = (m[2] ?? '').trim()
     if (m[1] === 'model') arg ? setModel(a, arg) : openModels()
-    else if (!arg || PERMISSION_MODES.includes(arg)) setMode(a, arg || undefined)
+    else if (!arg || isPermissionMode(arg)) setMode(a, arg || undefined)
     return
   }
   stick = true
@@ -608,7 +611,7 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
     </section>
 
     <!-- Close to a usage limit, or over it: said where the next message is typed. -->
-    <div v-if="limitShown" class="limit" :class="state.rateLimit!.status">{{ limitText(state.rateLimit!) }}</div>
+    <div v-if="limitShown" class="limit" :class="state.rateLimit!.status">{{ limitLine }}</div>
 
     <!-- The plan in hand: where the work is in its to-do list, kept in sight while scrolling. -->
     <section v-if="showTodos" class="todos" :class="{ open: todosOpen }">
