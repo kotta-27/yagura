@@ -182,8 +182,13 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   svg.chart.line .wash { fill: var(--c); opacity: 0.1; }
   svg.chart.line .end { fill: var(--c); stroke: var(--bg); stroke-width: 2; }
   svg.chart.column .bar, svg.chart.share .bar { fill: var(--c); }
-  svg.chart.share text.in { fill: #fff; font-weight: 700; }
-  svg.chart.share text.in.s4 { fill: #0b0b0b; }
+  svg.chart.share text.in, svg.chart.pie text.in { fill: #fff; font-weight: 700; }
+  svg.chart.share text.in.s4, svg.chart.pie text.in.s4 { fill: #0b0b0b; }
+  /* A ring: the slices apart by a line of the card's own colour, the total in the middle, the names beside it. */
+  svg.chart.pie .slice { fill: var(--c); stroke: var(--bg); stroke-width: 2; stroke-linejoin: round; }
+  svg.chart.pie .key { fill: var(--c); }
+  svg.chart.pie text.total { fill: var(--ink); font-size: 15px; font-weight: 700; }
+  svg.chart.pie text.name { fill: var(--ink); font-size: 12.5px; }
   .legend { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 6px; font-size: 12px; color: var(--dim); }
   .legend > *::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--c); vertical-align: -1px; }
   .spark { display: block; margin-top: 3px; }
@@ -218,7 +223,7 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   .card ol.stepper > li.on { color: var(--ink); font-weight: 700; }
   .card ol.stepper > li.on::before { background: var(--ink); border-color: var(--ink); color: var(--surface); }
   /* A schedule, drawn from ol.gantt by the script below: a row a task, a column a period of data-scale. */
-  div.gantt { display: grid; grid-template-columns: max-content repeat(var(--n), minmax(44px, 1fr)); min-width: 300px; margin: 0 0 10px; font-size: 12.5px; }
+  div.gantt { display: grid; grid-template-columns: max-content repeat(var(--n), minmax(56px, 1fr)); min-width: 300px; margin: 0 0 10px; font-size: 12.5px; }
   div.gantt > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 26px; }
   div.gantt > div > * { grid-row: 1; }
   div.gantt > div > span { padding-right: 12px; white-space: nowrap; }
@@ -320,7 +325,7 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   [data-theme=ink] body { font-size: 13px; }
   /* The same hues, stepped for the dark surface; a heat map's darkest cell stays light enough to read on. */
   [data-theme=ink] { --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #0ca30c; }
-  [data-theme=ink] svg.chart.share text.in.s4 { fill: #fff; }
+  [data-theme=ink] svg.chart.share text.in.s4, [data-theme=ink] svg.chart.pie text.in.s4 { fill: #fff; }
   [data-theme=ink] .card table.heat td:not(:first-child) { background: color-mix(in oklab, var(--s1) calc(var(--p, 0) * 0.7%), var(--surface)); }
   [data-theme=ink] .card table.heat td.hot { color: inherit; }
 
@@ -465,6 +470,8 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   function putChart(table, svg, legend) {
     const fig = document.createElement('figure')
     fig.className = 'chart'
+    // As wide as the drawing: a long legend wraps under it rather than widening the card past it.
+    fig.style.maxWidth = svg.getAttribute('width') + 'px'
     fig.append(svg)
     if (legend) {
       const div = document.createElement('div')
@@ -497,9 +504,9 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
     const X = (i) => (n === 1 ? (left + right) / 2 : left + 6 + (i * (right - left - 12)) / (n - 1)), Y = (v) => top + (H - top - bottom) * (1 - (v - sc.from) / (sc.to - sc.from))
     const svg = chartSvg('line', W, H, d.series.map((s) => s.name).join(', '))
     valueAxis(svg, sc, d.unit, left, right, Y)
-    // Names along the bottom, as many as fit side by side.
+    // Names along the bottom, as many as fit side by side; the last always, so one too close before it is left out.
     const every = Math.max(1, Math.ceil((Math.max(...d.cats.map(wide)) + 10) / ((right - left) / Math.max(1, n - 1))))
-    d.cats.forEach((c, i) => { if (i % every === 0 || i === n - 1) make('text', { x: X(i), y: H - 6, 'text-anchor': 'middle' }, svg, c) })
+    d.cats.forEach((c, i) => { if (i === n - 1 || (i % every === 0 && n - 1 - i >= every)) make('text', { x: X(i), y: H - 6, 'text-anchor': 'middle' }, svg, c) })
     d.series.forEach((s, k) => {
       const pts = s.values.map((v, i) => (v == null ? null : [X(i), Y(v)]))
       let path = '', pen = false
@@ -571,10 +578,48 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
     putChart(table, svg, names)
   }
 
+  /** One whole as a ring of slices, from the top clockwise in the order given; names, shares and amounts beside it. */
+  function drawPie(table, d) {
+    const parts = d.cats.map((name, i) => ({ name, v: d.series[0].values[i] })).filter((p) => p.v > 0)
+    if (!parts.length || parts.length > 6) return
+    const total = parts.reduce((a, p) => a + p.v, 0), R = 66, r = 30, cx = R + 2, cy = R + 2, H = 2 * R + 4
+    const rows = parts.map((p) => ({ ...p, pct: p.v / total < 0.01 ? '<1%' : Math.round((p.v / total) * 100) + '%', amount: fmt(p.v, d.unit) }))
+    const nameW = Math.max(...rows.map((p) => wide(p.name))), pctW = Math.max(...rows.map((p) => wide(p.pct))), amountW = Math.max(...rows.map((p) => wide(p.amount)))
+    const keyX = H + 18, W = Math.ceil(keyX + 16 + nameW + 14 + pctW + 12 + amountW + 8)
+    const svg = chartSvg('pie', W, H, d.series[0].name)
+    const at = (radius, a) => (cx + radius * Math.cos(a)).toFixed(2) + ' ' + (cy + radius * Math.sin(a)).toFixed(2)
+    let a = -Math.PI / 2
+    rows.forEach((p, i) => {
+      const sweep = (p.v / total) * 2 * Math.PI, b = a + sweep, big = sweep > Math.PI ? 1 : 0
+      // A part that is the whole is a full ring (an arc cannot end where it starts).
+      const path = rows.length === 1
+        ? 'M' + at(R, 0) + 'A' + R + ' ' + R + ' 0 1 1 ' + at(R, Math.PI) + 'A' + R + ' ' + R + ' 0 1 1 ' + at(R, 0) + 'ZM' + at(r, 0) + 'A' + r + ' ' + r + ' 0 1 0 ' + at(r, Math.PI) + 'A' + r + ' ' + r + ' 0 1 0 ' + at(r, 0) + 'Z'
+        : 'M' + at(R, a) + 'A' + R + ' ' + R + ' 0 ' + big + ' 1 ' + at(R, b) + 'L' + at(r, b) + 'A' + r + ' ' + r + ' 0 ' + big + ' 0 ' + at(r, a) + 'Z'
+      tip(make('path', { class: 'slice s' + (i + 1), d: path, 'fill-rule': 'evenodd' }, svg), p.name + ': ' + p.amount + ' (' + p.pct + ')')
+      // Its share on the slice where the slice is wide enough to hold it.
+      const mid = a + sweep / 2, where = (R + r) / 2
+      if (sweep * where >= wide(p.pct) + 6 && R - r >= wide(p.pct) + 6) make('text', { class: 'in s' + (i + 1), x: cx + where * Math.cos(mid), y: cy + where * Math.sin(mid), 'text-anchor': 'middle', 'dominant-baseline': 'central' }, svg, p.pct)
+      a = b
+    })
+    make('text', { class: 'total', x: cx, y: cy - 5, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, svg, fmt(total, d.unit))
+    make('text', { x: cx, y: cy + 13, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, svg, d.series[0].name)
+    // Beside the ring: each part's colour, name, share and amount, in the ring's order.
+    const top = cy - (rows.length * 22) / 2 + 11
+    rows.forEach((p, i) => {
+      const y = top + i * 22
+      make('rect', { class: 'key s' + (i + 1), x: keyX, y: y - 5, width: 10, height: 10, rx: 3 }, svg)
+      make('text', { class: 'name', x: keyX + 16, y, 'dominant-baseline': 'central' }, svg, p.name)
+      make('text', { class: 'value', x: keyX + 16 + nameW + 14 + pctW, y, 'text-anchor': 'end', 'dominant-baseline': 'central' }, svg, p.pct)
+      make('text', { x: W - 8, y, 'text-anchor': 'end', 'dominant-baseline': 'central' }, svg, p.amount)
+    })
+    putChart(table, svg, false)
+  }
+
   function drawChart(table) {
     const d = readTable(table)
     if (!d) return
     if (table.classList.contains('share')) return drawShare(table, d)
+    if (table.classList.contains('pie')) return drawPie(table, d)
     // Past four series the colours stop being told apart: the table stays a table.
     if (d.series.length > 4) return
     if (table.classList.contains('column')) drawColumns(table, d)
