@@ -6,6 +6,7 @@ import Sidebar from './components/Sidebar.vue'
 import StatusBar from './components/StatusBar.vue'
 import TabBar from './components/TabBar.vue'
 import Tooltip from './components/Tooltip.vue'
+import GhCard from './components/GhCard.vue'
 import { flash, focusToward, focusedPane, moveToward, focusPane, leaves, menuAction, nextAttention, nextScreen, openDiff, openPreview, place, requestClose, space, state, tab } from './store'
 import type { Dir, PaneType, Side } from './store'
 
@@ -126,6 +127,7 @@ const toast = computed(() => (state.flash && state.now - state.flash.at < (state
     </main>
     <Overlays />
     <Tooltip />
+    <GhCard />
     <Transition name="toast">
       <div v-if="toast" class="toast" :class="{ error: toast.error }" :role="toast.error ? 'alert' : 'status'" @click="state.flash = null">{{ toast.text }}</div>
     </Transition>

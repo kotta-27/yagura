@@ -4,6 +4,8 @@ import { applyEvent, requestCount, fileUrl, isBusy, newAgent, PERMISSION_MODES, 
 import { cssVars, themeById } from '../../shared/themes'
 import { playDone } from './sound'
 import type { Agent, Attachment, ModelInfo, SlashCommand } from './agent'
+import type { WebPage } from './pages'
+import { fontStacks } from './fonts'
 
 export type PaneType = 'agent' | 'term' | 'web' | 'diff'
 export type Dir = 'row' | 'col'
@@ -45,6 +47,10 @@ export interface Pane {
   nav?: { what: 'back' | 'forward' | 'address'; at: number }
   /** web: the screen the page is laid out for; null or absent: the pane itself. */
   viewport?: Viewport | null
+  /** web: the pages open, as tabs (`url` and `title` are the shown one's; see pages.ts). */
+  pages?: WebPage[]
+  /** web: which of `pages` is shown. */
+  page?: number
   /** diff: which changes are shown, how, and the comments written on them so far. */
   scope?: DiffScope
   split?: boolean | null
@@ -122,6 +128,9 @@ export interface Config {
   chime?: string
   /** A theme's id (src/shared/themes.ts); missing or unknown: the default. */
   theme?: string
+  /** Font families for the interface and for code and terminals (fonts.ts); missing: yagura's own. */
+  font_ui?: string
+  font_mono?: string
   agent: { kind: string; model: string; mode: string }
   [k: string]: unknown
 }
@@ -632,7 +641,8 @@ export function sendMessage(agent: Agent) {
   const reviews = agent.attachments.filter((a) => a.kind === 'review').map((a) => a.note ?? '')
   const pictures = agent.attachments.filter((a) => a.kind !== 'review')
   const notes = pictures.filter((a) => a.note).map((a, i) => `Selection ${i + 1}: ${a.note}`)
-  const text = [typed, ...reviews, ...notes].filter(Boolean).join('\n\n')
+  // Commands run with `!` since the last message go along, as Claude Code does, so Claude knows what was seen.
+  const text = [...agent.shellNotes, typed, ...reviews, ...notes].filter(Boolean).join('\n\n')
   const images = pictures.map((a) => a.path)
   agent.input = ''
   agent.attachments = []
@@ -657,6 +667,21 @@ function renameFromReply(agent: Agent, text: string) {
   if (!n || text.trim().length < 20) return
   agent.naming = null
   void api.agent({ cmd: 'summarize', id: agent.id, ...n, plan: text.slice(0, 1200) })
+}
+
+/** Runs `!command` from an agent's input in its folder; nothing goes to Claude until the next message. */
+export function runShell(agent: Agent, command: string) {
+  if (!command.trim()) return
+  agent.input = ''
+  void api.shellRun(agent.id, command.trim(), agent.cwd)
+}
+
+/** Stops the agent's command that is still running, if there is one; says whether there was. */
+export function stopShell(agent: Agent): boolean {
+  const run = [...agent.entries].reverse().find((e) => e.kind === 'shell' && e.running)
+  if (run?.kind !== 'shell') return false
+  api.shellStop(run.runId)
+  return true
 }
 
 export function answer(agent: Agent, allow: boolean, always = false, message?: string) {
@@ -924,6 +949,7 @@ export async function init() {
   state.config = { ...state.config, ...s.config, agent: { ...state.config.agent, ...(s.config.agent ?? {}) } }
   if (state.config.show_cost) state.showCost = true
   applyTheme()
+  applyFonts()
   state.usage = s.shared.usage ?? []
   state.usageAt = s.shared.usageAt ?? (state.usage.length ? Date.now() : null)
   state.models = s.shared.models ?? []
@@ -1014,6 +1040,16 @@ export function applyTheme() {
   const root = document.documentElement
   for (const [k, v] of Object.entries(cssVars(theme))) root.style.setProperty(k, v)
   root.style.colorScheme = theme.light ? 'light' : 'dark'
+}
+
+/** Draws the window in the configured fonts (terminals follow on their own: TermPane). */
+export function applyFonts() {
+  const root = document.documentElement.style
+  const { ui, mono } = fontStacks(state.config)
+  if (ui) root.setProperty('--ui', ui)
+  else root.removeProperty('--ui')
+  if (mono) root.setProperty('--mono', mono)
+  else root.removeProperty('--mono')
 }
 
 export function saveConfig() {

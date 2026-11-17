@@ -13,6 +13,8 @@ import * as pty from 'node-pty'
 import { themeById } from '../shared/themes'
 import { actInPage, setRecordingsDir } from './browser'
 import { bridgeLaunch, bridgeStopped } from './bundle'
+import { RefLookup } from './github'
+import { LOGIN_PROBE, parseLogin, timeZoneFor } from './login'
 import type { BrowserRequest } from './browser'
 
 // Tests point this elsewhere, so they never touch the real layout and settings.
@@ -40,22 +42,31 @@ if (!app.requestSingleInstanceLock({ cwd: LAUNCH_DIR })) {
   process.exit(0)
 }
 
-/** Launched from Finder, the app has a bare PATH; the login shell knows the real one. */
-function loginPath(): string {
+/**
+ * The login shell's PATH (launched from Finder, the app has a bare one) and TZ. Asked without the
+ * TZ we were given, so that what comes back is the profile's, not ours echoed.
+ */
+function askLoginShell(): { path?: string; tz?: string | null } {
   try {
-    const out = execFileSync(process.env.SHELL ?? '/bin/zsh', ['-ilc', 'printf "__PATH__%s" "$PATH"'], {
+    const { TZ: _given, ...env } = process.env
+    const out = execFileSync(process.env.SHELL ?? '/bin/zsh', ['-ilc', LOGIN_PROBE], {
       encoding: 'utf8',
       timeout: 5000,
       stdio: ['ignore', 'pipe', 'ignore'],
+      env,
     })
-    const at = out.lastIndexOf('__PATH__')
-    if (at >= 0) return out.slice(at + 8).trim()
+    return parseLogin(out)
   } catch {
-    // fall through to the inherited PATH
+    return {}
   }
-  return process.env.PATH ?? ''
 }
-const PATH = loginPath()
+const login = askLoginShell()
+const PATH = login.path || process.env.PATH || ''
+// Started by an agent (Claude Code's shell sets TZ=UTC), times would all be shown in UTC: the
+// login shell's zone instead. Before any window or child process starts, so all of them get it.
+const zone = timeZoneFor(process.env, login.tz)
+if (zone === null) delete process.env.TZ
+else if (zone !== undefined) process.env.TZ = zone
 
 /** The environment children see: the real PATH, and nothing that describes another host program. */
 function childEnv(extra: Record<string, string> = {}): Record<string, string> {
@@ -103,7 +114,8 @@ const transcriptOf = (id: string) => join(TRANSCRIPT_DIR, `${id.replace(/[^\w-]/
 
 function record(ev: BridgeEvent) {
   if (!ev.id || ev.ev === 'delta') return
-  const log = agentLogs.get(ev.id)
+  // A conversation from before the quit, not started again, still keeps what is done in its pane (a shell command).
+  const log = agentLogs.get(ev.id) ?? dormantLogs.get(ev.id)
   if (!log) return
   log.push(ev)
   // On disk a long output is cut: the conversation should come back, not every byte a command printed.
@@ -256,6 +268,69 @@ ipcMain.handle('agent', (_e, cmd: Record<string, unknown> & { cmd: string; id: s
   toBridge(cmd)
 })
 
+// ── shell commands typed in an agent's input (`!ls`) ────────
+
+/** Most of a command's output kept in the conversation (its end, where the result usually is). */
+const MAX_SHELL_OUTPUT = 20000
+const shellRuns = new Map<string, ChildProcessWithoutNullStreams>()
+let shellSeq = 0
+
+/** Says what happened to the agent's conversation, as the bridge's events do: kept, and shown. */
+function tell(ev: BridgeEvent) {
+  record(ev)
+  toWindow('bridge:event', ev)
+}
+
+/**
+ * Runs a command in the agent's folder, in the user's shell. Output is shown as it comes, and the
+ * whole of it (its end, if long) is kept with the conversation once it exits.
+ */
+ipcMain.handle('shell:run', (_e, id: string, command: string, cwd: string) => {
+  const runId = `s${Date.now()}-${shellSeq++}`
+  const started = Date.now()
+  tell({ ev: 'shell_start', id, runId, command, at: started })
+  let output = ''
+  let child: ChildProcessWithoutNullStreams
+  try {
+    // Its own process group, so stopping it stops what it started too (a dev server under npm).
+    child = spawn(process.env.SHELL ?? '/bin/zsh', ['-c', command], {
+      cwd: existsSync(cwd) ? cwd : homedir(),
+      env: childEnv({ TERM: 'dumb', NO_COLOR: '1', YAGURA: '1' }),
+      detached: true,
+    })
+  } catch (err) {
+    tell({ ev: 'shell_done', id, runId, output: String(err), code: null, ms: 0 })
+    return runId
+  }
+  shellRuns.set(runId, child)
+  child.stdin.end()
+  const take = (chunk: Buffer) => {
+    const text = chunk.toString('utf8')
+    output = (output + text).slice(-MAX_SHELL_OUTPUT * 5)
+    toWindow('bridge:event', { ev: 'shell_output', id, runId, text })
+  }
+  child.stdout.on('data', take)
+  child.stderr.on('data', take)
+  const end = (code: number | null, signal?: string | null, error?: string) => {
+    if (!shellRuns.delete(runId)) return
+    const kept = output.length > MAX_SHELL_OUTPUT ? `… (${output.length - MAX_SHELL_OUTPUT} characters before this left out)\n${output.slice(-MAX_SHELL_OUTPUT)}` : output
+    tell({ ev: 'shell_done', id, runId, output: kept + (error ? `\n${error}` : ''), code, signal: signal ?? null, ms: Date.now() - started })
+  }
+  child.on('error', (err) => end(null, null, err.message))
+  child.on('close', (code, signal) => end(code, signal))
+  return runId
+})
+
+ipcMain.on('shell:stop', (_e, runId: string) => {
+  const child = shellRuns.get(runId)
+  if (!child?.pid) return
+  try {
+    process.kill(-child.pid, 'SIGTERM')
+  } catch {
+    child.kill('SIGTERM')
+  }
+})
+
 // ── terminals ───────────────────────────────────────────────
 
 type Term = { proc: pty.IPty; buffer: string; cwd: string; title: string }
@@ -361,6 +436,9 @@ ipcMain.handle('image:save', (_e, bytes: Uint8Array, ext: string) => {
 ipcMain.handle('web:capture', async (_e, wcId: number, rect: { x: number; y: number; width: number; height: number }) => {
   const wc = webContents.fromId(wcId)
   if (!wc) return null
+  // The area comes in the window's CSS pixels; the page's view counts in screen ones, which the window's zoom stretches.
+  const z = win?.webContents.getZoomFactor() ?? 1
+  rect = { x: rect.x * z, y: rect.y * z, width: rect.width * z, height: rect.height * z }
   const image = await wc.capturePage({
     x: Math.round(rect.x),
     y: Math.round(rect.y),
@@ -374,7 +452,9 @@ ipcMain.handle('web:capture', async (_e, wcId: number, rect: { x: number; y: num
 })
 
 /** Does what an agent asked in a web pane's page (see browser.ts). */
-ipcMain.handle('web:act', (_e, wcId: number, req: BrowserRequest) => actInPage(webContents.fromId(wcId), req))
+ipcMain.handle('web:act', (e, wcId: number, req: BrowserRequest) =>
+  actInPage(webContents.fromId(wcId), req, (mark) => !e.sender.isDestroyed() && e.sender.send('web:mark', wcId, mark)),
+)
 
 /** Lays a web pane's page out for another screen than the pane, drawn to scale; null goes back to the pane's own size. */
 ipcMain.on('web:emulate', (e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
@@ -396,6 +476,17 @@ const git = (cwd: string, args: string[]) =>
   })
 
 ipcMain.handle('git:branch', (_e, cwd: string) => git(cwd, ['branch', '--show-current']))
+
+// #123 in a conversation: the issue or pull request of the folder's GitHub repository (gh CLI).
+const refs = new RefLookup(
+  (cmd, args, cwd, change) =>
+    new Promise((done) => {
+      const env: Record<string, string | undefined> = { ...childEnv(), ...change }
+      for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k]
+      execFile(cmd, args, { cwd, env, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => done({ ok: !err, out: String(stdout ?? '').trim() }))
+    }),
+)
+ipcMain.handle('gh:ref', (_e, cwd: string, n: number) => (typeof cwd === 'string' && cwd ? refs.get(cwd, Number(n)) : { error: 'No folder' }))
 
 /** Creates ~/.yagura/worktrees/<repo>/<name> on branch yagura/<name>. */
 ipcMain.handle('git:worktree', async (_e, dir: string, name: string) => {
@@ -801,5 +892,12 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   for (const t of terms.values()) t.proc.kill()
+  for (const c of shellRuns.values()) {
+    try {
+      if (c.pid) process.kill(-c.pid, 'SIGTERM')
+    } catch {
+      // already gone
+    }
+  }
   bridge?.stdin.end()
 })

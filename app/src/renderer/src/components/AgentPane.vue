@@ -5,11 +5,11 @@ import Icon from './Icon.vue'
 import SubagentCard from './SubagentCard.vue'
 import ToolGroup from './ToolGroup.vue'
 import ToolRow from './ToolRow.vue'
-import { awaitingSubagents, eachTool, fileSrc, groupEntries, fmtDuration, fmtElapsed, isBusy, isSubagent, plural, opensInPane, PERMISSION_INFO, PERMISSION_MODES, permissionName, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary, turnChanges } from '../agent'
+import { awaitingSubagents, eachTool, fileSrc, groupEntries, plainText, fmtDuration, fmtElapsed, isBusy, isSubagent, modelLabel as modelName, plural, opensInPane, PERMISSION_INFO, PERMISSION_MODES, permissionName, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary, turnChanges } from '../agent'
 import type { ModelInfo } from '../agent'
 import { ranked } from '../fuzzy'
 import { render } from '../markdown'
-import { answer, interrupt, limitText, mayTakeFocus, openDiff, sendMessage, setMode, setModel, showPreview, state, tilde } from '../store'
+import { answer, interrupt, limitText, mayTakeFocus, openDiff, runShell, sendMessage, setMode, setModel, showPreview, state, stopShell, tilde } from '../store'
 import type { Pane } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -52,8 +52,13 @@ function onScroll() {
 function onWheel(e: WheelEvent) {
   if (e.deltaY < 0) stick = false
 }
+/** A `!` command's output grows (and its row settles) without a new entry: followed like streamed text. */
+const shellTail = computed(() => {
+  const last = agent.value?.entries.at(-1)
+  return last?.kind === 'shell' ? `${last.output.length}:${last.running}` : ''
+})
 watch(
-  () => [agent.value?.entries.length, agent.value?.streaming, agent.value?.pending.length, agent.value?.phase],
+  () => [agent.value?.entries.length, agent.value?.streaming, agent.value?.pending.length, agent.value?.phase, shellTail.value],
   () => {
     if (stick) nextTick(toBottom)
     else unseen.value = true
@@ -142,9 +147,24 @@ const limitShown = computed(() => {
 })
 
 /** The guess at the next message, offered while nothing is typed, asked or under way. */
+/**
+ * `!` typed (or pasted) at the start of the input turns it into a shell command, run in the agent's
+ * folder instead of sent to Claude. The `!` becomes the input's mark; Backspace in an empty input
+ * turns it back, and so does running the command.
+ */
+const shellMode = ref(false)
+watch(
+  () => agent.value?.input,
+  (text) => {
+    if (shellMode.value || !text || !/^[!！]/.test(text)) return
+    shellMode.value = true
+    agent.value.input = text.slice(1)
+  },
+)
+
 const suggested = computed(() => {
   const a = agent.value
-  return a && !a.input && !a.attachments.length && !a.pending.length && a.phase === 'idle' ? (a.suggestion ?? '') : ''
+  return a && !shellMode.value && !a.input && !a.attachments.length && !a.pending.length && a.phase === 'idle' ? (a.suggestion ?? '') : ''
 })
 
 // ── to-dos ──────────────────────────────────────────────────
@@ -211,7 +231,8 @@ const LOCAL = [
 ]
 
 const completions = computed(() => {
-  const m = agent.value?.input.match(/^\/(\S*)$/)
+  // A shell command's /usr/bin is a path, not a slash command.
+  const m = shellMode.value ? null : agent.value?.input.match(/^\/(\S*)$/)
   if (!m) return []
   const session = (agent.value.commands.length ? agent.value.commands : state.commands).filter((c) => !LOCAL.some((l) => l.name === c.name))
   return [...LOCAL, ...session].filter((c) => c.name.startsWith(m[1])).slice(0, 60)
@@ -287,10 +308,7 @@ function pickModel(i: number) {
   const m = models.value[i]
   if (m) setModel(agent.value, m.value)
 }
-const modelLabel = computed(() => {
-  const i = currentModel.value
-  return i >= 0 ? models.value[i].displayName.replace(' (recommended)', '') : (agent.value.model ?? 'default')
-})
+const modelLabel = computed(() => modelName(models.value, currentModel.value, agent.value.model))
 
 function grow() {
   const el = input.value
@@ -302,6 +320,12 @@ watch(() => agent.value?.input, () => nextTick(grow))
 
 function submit() {
   const a = agent.value
+  if (shellMode.value) {
+    if (!a.input.trim()) return
+    stick = true
+    shellMode.value = false
+    return runShell(a, a.input)
+  }
   const m = a.input.trim().match(/^\/(model|mode)(?:\s+(.*))?$/)
   if (m) {
     a.input = ''
@@ -363,7 +387,7 @@ function onKey(e: KeyboardEvent) {
   // With nothing typed, the approval keys answer the open prompt.
   const now = Date.now()
   const settled = now - shownAt >= SETTLE_MS && now - typedAt >= SETTLE_MS
-  if (!a.input && !a.attachments.length && pending.value && plain && settled) {
+  if (!a.input && !a.attachments.length && !shellMode.value && pending.value && plain && settled) {
     const always = () => (armedAlways.value ? answer(a, true, true) : armAlways())
     const plan = pending.value.tool === 'ExitPlanMode'
     const act = {
@@ -390,10 +414,15 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault()
     submit()
   } else if (e.key === 'Escape' || (e.key === 'c' && e.ctrlKey && !a.input)) {
-    interrupt(a)
+    // A command run with `!` is stopped first; Claude after.
+    if (!stopShell(a)) interrupt(a)
   } else if (e.key === 'Tab' && e.shiftKey) {
     e.preventDefault()
     setMode(a)
+  } else if (e.key === 'Backspace' && !a.input && shellMode.value) {
+    // Out of the shell command, back to a message.
+    e.preventDefault()
+    shellMode.value = false
   } else if (e.key === 'Backspace' && !a.input && a.attachments.length) {
     a.attachments.pop()
   }
@@ -491,6 +520,15 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
             <SubagentCard v-else-if="isSubagent(e)" :tool="e" :cwd="agent.cwd" />
             <ToolRow v-else-if="e.kind === 'tool'" :tool="e" :cwd="agent.cwd" />
             <div v-else-if="e.kind === 'notice'" class="notice" :class="{ err: e.error }">{{ e.text }}</div>
+            <div v-else-if="e.kind === 'shell'" class="shell" :class="{ err: !e.running && e.code !== 0 }">
+              <div class="cmd">
+                <span class="mark">!</span>
+                <span class="selectable">{{ e.command }}</span>
+                <span v-if="e.running" class="how"><i class="spinner" /> Running · Esc stops it</span>
+                <span v-else class="how">{{ e.code === 0 ? 'Done' : e.code !== null ? `Exit ${e.code}` : e.signal ? 'Stopped' : "Couldn't run" }}{{ e.ms !== null ? ` · ${fmtDuration(e.ms / 1000)}` : '' }}</span>
+              </div>
+              <pre v-if="e.output" class="out selectable">{{ plainText(e.output).trimEnd() }}</pre>
+            </div>
             <div v-else-if="e.kind === 'done'" class="done" :class="{ err: !e.ok && !e.stopped, stopped: e.stopped }">
               <span>{{ e.ok ? 'Done' : e.stopped ? 'Interrupted' : 'Failed' }}</span>
               <span>{{ plural(e.turns, 'turn') }}</span>
@@ -590,7 +628,7 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
       <Icon name="down" :size="12" /><span v-if="unseen">New</span>
     </button>
 
-    <div ref="composer" class="composer" :class="{ focus: focused, ended }">
+    <div ref="composer" class="composer" :class="{ focus: focused, ended, shellmode: shellMode }">
       <div v-if="completions.length" class="menu" @mousedown.prevent>
         <button v-for="(c, i) in completions" :key="c.name" class="item" :class="{ on: i === slashSel }" @mousemove="slashSel = i" @click="useCompletion(true)">
           <span class="cmd-name">/{{ c.name }} <i>{{ c.argumentHint }}</i></span>
@@ -621,14 +659,14 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
         </figure>
       </div>
 
-      <div class="row">
-        <span class="mark">›</span>
+      <div class="row" :class="{ shellmode: shellMode }">
+        <span class="mark" :title="shellMode ? 'Runs as a shell command in this folder (Enter)' : undefined">{{ shellMode ? '!' : '›' }}</span>
         <textarea
           ref="input"
           v-model="agent.input"
           rows="1"
           class="selectable"
-          :placeholder="ended ? 'Session ended. Open a new tab to continue' : suggested ? `${suggested}   → to use` : agent.dormant ? 'Send a message to resume where you left off' : 'Message (paste or drop images)'"
+          :placeholder="shellMode ? 'Shell command, run in this folder (Enter runs it; Backspace goes back to a message)' : ended ? 'Session ended. Open a new tab to continue' : suggested ? `${suggested}   → to use` : agent.dormant ? 'Send a message to resume where you left off' : 'Message (paste or drop images, ! for a shell command)'"
           spellcheck="false"
           @keydown="onKey"
           @keyup="track"
@@ -636,8 +674,10 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
           @paste="onPaste"
           @input="grow"
         />
-        <button v-if="busy" class="btn icon stop" title="Interrupt (Esc)" :disabled="agent.stopping" @click="interrupt(agent)"><Icon name="stop" :size="12" /></button>
-        <button v-else class="btn icon primary" title="Send (Enter)" :disabled="ended || (!agent.input.trim() && !agent.attachments.length)" @click="submit"><Icon name="send" :size="13" /></button>
+        <button v-if="busy" class="btn icon stop" :title="agent.stopping ? 'Stopping…' : 'Interrupt (Esc)'" :disabled="agent.stopping" @click="interrupt(agent)">
+          <i v-if="agent.stopping" class="spinner" /><i v-else class="stop-glyph" />
+        </button>
+        <button v-else class="btn icon primary" :title="shellMode ? 'Run (Enter)' : 'Send (Enter)'" :disabled="shellMode ? !agent.input.trim() : ended || (!agent.input.trim() && !agent.attachments.length)" @click="submit"><Icon name="send" :size="13" /></button>
       </div>
 
       <div class="foot" @mousedown.prevent>
@@ -647,7 +687,7 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
         <span v-if="agent.turns" class="count">{{ plural(agent.turns, 'turn') }}</span>
         <span v-if="state.showCost && agent.cost" class="count">${{ agent.cost.toFixed(2) }} API cost</span>
         <span class="grow" />
-        <span class="hint"><kbd>Enter</kbd> send&emsp;<kbd>⇧Enter</kbd> new line</span>
+        <span class="hint"><kbd>Enter</kbd> {{ shellMode ? 'run' : 'send' }}&emsp;<kbd>⇧Enter</kbd> new line</span>
       </div>
     </div>
   </div>
@@ -886,6 +926,49 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
 }
 .thinking::before {
   content: '✻ ';
+}
+.shell {
+  margin: 10px 0 2px 16px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.shell .cmd {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.shell .how {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.shell.err .how {
+  color: var(--red);
+}
+.shell .out {
+  margin: 4px 0 0;
+  padding: 6px 10px;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dim);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+/* A shell command, not a message: the whole box says so. */
+.composer.shellmode {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 9%, var(--ink));
+}
+.composer.shellmode.focus:focus-within {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 16%, transparent);
+}
+.row.shellmode .mark {
+  color: var(--warn);
 }
 .notice {
   margin-left: 16px;
@@ -1213,9 +1296,28 @@ textarea {
 textarea::placeholder {
   color: var(--faint);
 }
+/* The send button's counterpart while the agent works: as solid, in the text's colour rather than the
+   accent (stopping is not sending, and not an error either), with a filled square. */
 .stop {
-  border-color: var(--red);
-  color: var(--red);
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--ink);
+}
+.stop:hover:not(:disabled) {
+  border-color: var(--bright);
+  background: var(--bright);
+  color: var(--ink);
+}
+.stop:disabled {
+  border-color: var(--line-strong);
+  background: var(--lift);
+  color: var(--dim);
+}
+.stop-glyph {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
 }
 .foot {
   display: flex;

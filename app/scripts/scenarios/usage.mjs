@@ -1,14 +1,20 @@
 // The usage limits: the 5-hour window large, with the time left; the weekly ones small.
+import { readlinkSync } from 'node:fs'
 import { workspace as ws } from '../check.mjs'
 
 export const workspace = (cwd) => ws([{ name: 'yagura', tabs: [['web']] }], {}, cwd)
 
+/** The Mac's own zone: /usage writes times in it, and the app runs in it (not in a TZ this script was started with). */
+const ZONE = readlinkSync('/etc/localtime').split('/zoneinfo/')[1]
+
 /** "Nov 15 at 6:01pm (Asia/Tokyo)" for a time some minutes from now, as /usage words it. */
 function resets(minutes) {
-  const d = new Date(Date.now() + minutes * 60_000)
-  const mon = d.toLocaleString('en-US', { month: 'short' })
-  const h = d.getHours() % 12 || 12
-  return `${mon} ${d.getDate()} at ${h}:${String(d.getMinutes()).padStart(2, '0')}${d.getHours() < 12 ? 'am' : 'pm'} (Asia/Tokyo)`
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone: ZONE, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })
+      .formatToParts(new Date(Date.now() + minutes * 60_000))
+      .map((p) => [p.type, p.value]),
+  )
+  return `${parts.month} ${parts.day} at ${parts.hour}:${parts.minute}${parts.dayPeriod.toLowerCase()} (${ZONE})`
 }
 
 export default async ({ page, assert, shot, send, menu, wait }) => {

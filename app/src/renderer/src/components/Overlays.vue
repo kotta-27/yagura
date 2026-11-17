@@ -5,8 +5,10 @@ import Icon from './Icon.vue'
 import Toggle from './Toggle.vue'
 import Switcher from './Switcher.vue'
 import ThemePicker from './ThemePicker.vue'
+import FontPicker from './FontPicker.vue'
 import { PERMISSION_INFO, PERMISSION_MODES, permissionName } from '../agent'
-import { createSpace, place, saveConfig, space, state, tilde, untilde } from '../store'
+import { applyFonts, createSpace, place, saveConfig, space, state, tilde, untilde } from '../store'
+import { installedFonts } from '../fonts'
 import { MAC, playDone, TONES } from '../sound'
 import type { PaneType } from '../store'
 
@@ -196,6 +198,27 @@ watch(
   async (open) => open && (macSounds.value = await api.systemSounds()),
   { immediate: true },
 )
+// The fonts: the interface's, and the one for code and terminals, from those installed. Picking one applies it.
+const fonts = ref<{ all: string[]; mono: string[] } | null>(null)
+watch(
+  () => shown.value?.type === 'settings',
+  async (open) => open && !fonts.value && (fonts.value = await installedFonts()),
+  { immediate: true },
+)
+function fontChoice(key: 'font_ui' | 'font_mono') {
+  return computed({
+    get: () => state.config[key] ?? '',
+    set: (v: string) => {
+      if (v) state.config[key] = v
+      else delete state.config[key]
+      applyFonts()
+      saveConfig()
+    },
+  })
+}
+const fontUi = fontChoice('font_ui')
+const fontMono = fontChoice('font_mono')
+
 const sound = computed({
   get: () => (state.config.sound === false ? 'off' : (state.config.chime ?? TONES[0].id)),
   set: (v: string) => {
@@ -299,6 +322,11 @@ const sound = computed({
             <label class="check"><Toggle :model-value="state.showCost" @change="(on) => ((state.showCost = state.config.show_cost = on), saveConfig())" /> Show cost at API rates</label>
             <label class="check"><Toggle :model-value="state.config.notify !== false" @change="(on) => ((state.config.notify = on), saveConfig())" /> Notify when an agent is done or waiting for approval while you're in another app</label>
             <ThemePicker />
+            <div class="fonts">
+              <FontPicker v-model="fontUi" label="Interface font" kind="ui" :fonts="fonts?.all ?? []" />
+              <FontPicker v-model="fontMono" label="Code and terminal font" kind="mono" :fonts="fonts?.mono ?? []" />
+            </div>
+            <p v-if="fonts && !fonts.all.length" class="foot">Couldn't read the installed fonts</p>
           </div>
           <p class="foot">Changes are saved right away and apply to newly opened agents</p>
           <div class="actions"><button class="btn primary" @click="close">Close</button></div>
@@ -429,6 +457,11 @@ h3 {
 .kind .desc {
   color: var(--dim);
   font-size: 12px;
+}
+.fonts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
 }
 .foot {
   margin: 12px 0 0;

@@ -9,7 +9,35 @@ export type Entry =
   | { kind: 'thinking'; text: string }
   | ToolEntry
   | { kind: 'notice'; text: string; error: boolean }
+  | ShellEntry
   | { kind: 'done'; ok: boolean; cost: number; turns: number; secs: number; stopped?: boolean }
+
+/** A command the user ran with `!` in the input: its output, and how it ended (code null while running, or when stopped by a signal). */
+export interface ShellEntry {
+  kind: 'shell'
+  runId: string
+  command: string
+  output: string
+  running: boolean
+  code: number | null
+  signal: string | null
+  ms: number | null
+}
+
+/** Most of a command's output that goes along with the next message. */
+export const SHELL_NOTE_MAX = 4000
+
+/** Terminal colours and cursor moves, which a command may print even when told not to. */
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+export const plainText = (s: string) => s.replace(ANSI, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+
+/** How a finished command reads to Claude, sent along with the next message. */
+export function shellNote(e: ShellEntry): string {
+  const out = plainText(e.output).trimEnd()
+  const cut = out.length > SHELL_NOTE_MAX ? `… (earlier output left out)\n${out.slice(-SHELL_NOTE_MAX)}` : out
+  const how = e.code === 0 ? 'exit code 0' : e.code !== null ? `exit code ${e.code}` : e.signal ? `stopped (${e.signal})` : 'did not start'
+  return `The user ran a shell command in the working directory: \`${e.command}\` (${how})\n${cut ? '```\n' + cut + '\n```' : '(no output)'}`
+}
 
 /** A subagent's run as the session reports it: where it runs, how it ended, what it used. */
 export interface TaskInfo {
@@ -82,6 +110,22 @@ export interface ModelInfo {
   description: string
 }
 
+/**
+ * The name the model chip shows for models[i]. Default also says which model it is: the one the
+ * session reported running (once it has started), else the one Default stands for now.
+ */
+export function modelLabel(models: ModelInfo[], i: number, running: string | null): string {
+  const m = models[i]
+  if (!m) return running ?? 'default'
+  const name = m.displayName.replace(' (recommended)', '')
+  if (m.value !== 'default') return name
+  const actual = running && running !== 'default' ? running : m.resolvedModel
+  if (!actual) return name
+  const others = models.filter((o) => o !== m)
+  const real = others.find((o) => o.value === actual) ?? others.find((o) => o.resolvedModel === actual)
+  return `${name} (${real?.displayName ?? actual})`
+}
+
 export interface Agent {
   id: string
   cwd: string
@@ -110,6 +154,8 @@ export interface Agent {
   commands: SlashCommand[]
   input: string
   attachments: Attachment[]
+  /** Commands run with `!` since the last message, as they go along with the next one. */
+  shellNotes: string[]
   apiBilled: boolean
   /** The Claude Code session behind the conversation, by which it can be taken up again. */
   sessionId: string | null
@@ -170,6 +216,7 @@ export function newAgent(id: string, cwd: string, model: string, mode: string): 
     commands: [],
     input: '',
     attachments: [],
+    shellNotes: [],
     apiBilled: false,
     sessionId: null,
     dormant: false,
@@ -341,6 +388,8 @@ function endTask(task: TaskInfo, state: TaskInfo['state'], at: number | null) {
 
 const RESTORED = 'Previous conversation above (before the app quit)'
 
+const shellRun = (a: Agent, runId: string) => a.entries.find((e): e is ShellEntry => e.kind === 'shell' && e.runId === runId)
+
 export function applyEvent(a: Agent, ev: any) {
   switch (ev.ev) {
     case 'session_ready':
@@ -358,6 +407,8 @@ export function applyEvent(a: Agent, ev: any) {
       break
     case 'user':
       a.entries.push({ kind: 'user', text: ev.text, notes: ev.notes ?? [], images: ev.images ?? [], reviews: ev.reviews ?? [] })
+      // The commands run before it went along with it.
+      a.shellNotes = []
       // A new request: the name and the to-dos of the last one no longer say what it is doing.
       a.summary = null
       a.suggestion = null
@@ -369,6 +420,26 @@ export function applyEvent(a: Agent, ev: any) {
     case 'status':
       if (a.phase !== 'waiting') a.phase = 'running'
       break
+    case 'shell_start':
+      a.entries.push({ kind: 'shell', runId: ev.runId, command: String(ev.command ?? ''), output: '', running: true, code: null, signal: null, ms: null })
+      break
+    case 'shell_output': {
+      const run = shellRun(a, ev.runId)
+      // Only the end is shown while it runs; the whole (kept part) comes when it exits.
+      if (run?.running) run.output = (run.output + String(ev.text ?? '')).slice(-200_000)
+      break
+    }
+    case 'shell_done': {
+      const run = shellRun(a, ev.runId)
+      if (!run) break
+      run.output = String(ev.output ?? '')
+      run.running = false
+      run.code = typeof ev.code === 'number' ? ev.code : null
+      run.signal = ev.signal ?? null
+      run.ms = ev.ms ?? null
+      a.shellNotes.push(shellNote(run))
+      break
+    }
     case 'delta':
       a.streaming += ev.text
       if (a.phase !== 'waiting') a.phase = 'responding'
@@ -858,6 +929,8 @@ export function groupSummary(tools: ToolEntry[]): string {
     else if (t.name === 'WebSearch') add('web')
     else if (t.name === 'TodoWrite') add('todo')
     else if (t.name === 'mcp__yagura__preview') add('preview')
+    else if (t.name === 'mcp__yagura__whiteboard') add('board')
+    else if (t.name === 'mcp__yagura__whiteboard_parts') add('parts')
     else if (t.name.startsWith('mcp__yagura__browser_')) add('browser')
     else add(`other:${toolLabel(t.name)}`)
   }
@@ -872,6 +945,8 @@ export function groupSummary(tools: ToolEntry[]): string {
     else if (k === 'web') parts.push(`searched the web ${c === 1 ? 'once' : `${c} times`}`)
     else if (k === 'todo') parts.push('updated the to-do list')
     else if (k === 'preview') parts.push('showed a preview')
+    else if (k === 'parts') parts.push('looked up the whiteboard parts')
+    else if (k === 'board') parts.push(c === 1 ? 'drew a whiteboard' : `drew a whiteboard ${c} times`)
     else if (k === 'browser') parts.push(`used the preview ${c === 1 ? 'once' : `${c} times`}`)
     else if (others.length <= 2) parts.push(`used ${k.slice(6)} ${c === 1 ? 'once' : `${c} times`}`)
     else if (k === others[0]) parts.push(`used ${n(others.reduce((m, o) => m + counts.get(o)!, 0), 'other tool')}`)

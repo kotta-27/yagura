@@ -1,5 +1,6 @@
 // What the page may ask of the main process.
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { RefResult } from '../main/github'
 
 const on = (channel: string, fn: (...args: any[]) => void) => {
   const handler = (_e: unknown, ...args: unknown[]) => fn(...args)
@@ -14,6 +15,10 @@ const api = {
 
   agent: (cmd: Record<string, unknown>) => ipcRenderer.invoke('agent', cmd),
   onBridge: (fn: (ev: any) => void) => on('bridge:event', fn),
+
+  /** Runs a command typed as `!command` in an agent's input; its output comes as shell_* events. */
+  shellRun: (id: string, command: string, cwd: string): Promise<string> => ipcRenderer.invoke('shell:run', id, command, cwd),
+  shellStop: (runId: string) => ipcRenderer.send('shell:stop', runId),
 
   ptyCreate: (o: { id: string; cwd: string; cols: number; rows: number }) => ipcRenderer.invoke('pty:create', o),
   ptyWrite: (id: string, data: string) => ipcRenderer.send('pty:write', id, data),
@@ -33,6 +38,8 @@ const api = {
   pathOf: (file: File) => webUtils.getPathForFile(file),
 
   gitBranch: (cwd: string): Promise<string | null> => ipcRenderer.invoke('git:branch', cwd),
+  /** Issue or pull request #n of the folder's GitHub repository (title, state, URL), or why not. */
+  ghRef: (cwd: string, n: number): Promise<RefResult> => ipcRenderer.invoke('gh:ref', cwd, n),
   gitWorktree: (dir: string, name: string) => ipcRenderer.invoke('git:worktree', dir, name),
   diffGit: (cwd: string, scope: 'work' | 'last'): Promise<{ repo: boolean; root: string; patch: string; note: string }> => ipcRenderer.invoke('diff:git', cwd, scope),
   diffFiles: (cwd: string, pairs: { path: string; snapshot: string | null }[]): Promise<{ repo: boolean; root: string; patch: string; note: string }> =>
@@ -54,6 +61,8 @@ const api = {
   onOpenSpace: (fn: (cwd: string) => void) => on('open-space', fn),
   onFullscreen: (fn: (full: boolean) => void) => on('fullscreen', fn),
   onZoom: (fn: (factor: number) => void) => on('zoom', fn),
+  /** Where an agent clicks, types or presses a key in a web pane's page, as it does (see PageMark in browser.ts). */
+  onWebMark: (fn: (wcId: number, mark: Record<string, any>) => void) => on('web:mark', fn),
 }
 
 contextBridge.exposeInMainWorld('yagura', api)

@@ -1,0 +1,904 @@
+// A whiteboard an agent draws to explain something: cards of HTML (notes, diagrams, mock-ups)
+// on a canvas that pans and zooms, with arrows between them. One file, nothing loaded from
+// elsewhere, so it opens in yagura's preview (or any browser) as it is.
+
+export type Card = {
+  /** Keeps the card's place (as the user arranged it) when the board is drawn again. */
+  id: string
+  title?: string
+  /** HTML: text, lists, tables, inline SVG for diagrams, a mock-up of a screen with inline styles. */
+  html?: string
+  /** Plain text, shown as written (used when there is no html). */
+  text?: string
+  x?: number
+  y?: number
+  /** Width in px. Left out, the card is as wide as its content needs (text wraps at about 360px). */
+  w?: number
+  color?: "yellow" | "blue" | "green" | "pink" | "purple" | "gray" | "white"
+}
+export type Link = { from: string; to: string; label?: string }
+/** How a board looks; the user's own choice (the button on the board) comes before the one it was drawn with. */
+export type Theme = "note" | "ink" | "draft"
+export type Board = { title: string; cards: Card[]; links?: Link[] }
+
+// What agents are told about making a board (its rules, and the parts styled below) is in board-parts.ts.
+export { BOARD_GUIDE } from "./board-parts.ts"
+
+/** A board's file name: its name in lower case, letters and digits joined by hyphens. */
+export function boardSlug(name: string): string {
+  const s = name
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+  return s || "board"
+}
+
+/** JSON that can sit inside a <script> element whatever its text holds. */
+const scriptJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!)
+
+/** The board as a page. `key` names where the user's arrangement is kept (the same board drawn again finds it). */
+export function boardHtml(board: Board, key: string, theme: Theme = "note"): string {
+  return `<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
+<title>${escapeHtml(board.title)}</title>
+<style>
+  /* Tokens. A theme changes these and little else (see the end of this sheet). */
+  :root { --ink: #1f2430; --dim: #667085; --line: #dfe2e8; --paper: #f6f5f1; --dot: #d9d6cc; --arrow: #7d8494;
+    --surface: #ffffff; --rule: rgba(20, 24, 40, 0.09); --wash: rgba(20, 24, 40, 0.055); --radius: 12px; --small: 8px;
+    --shadow: 0 1px 2px rgba(20, 24, 40, 0.05), 0 8px 22px rgba(20, 24, 40, 0.07);
+    --font: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    --ok: #1f8f5a; --warn: #b7791f; --bad: #c8372d; --info: #2f6fd0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink);
+    font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; }
+  #view { position: fixed; inset: 0; cursor: grab; touch-action: none;
+    background-image: radial-gradient(var(--dot) 1px, transparent 1px); background-size: 22px 22px; }
+  #view.panning { cursor: grabbing; }
+  #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  /* Arrows are drawn under the cards and led round them, never through; their labels sit on top, clear of every card. */
+  #links, #labels { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  #labels { z-index: 5; }
+  #links g path { fill: none; stroke: var(--arrow); stroke-width: 1.6; }
+  #links marker path { fill: var(--arrow); stroke: none; }
+  #labels rect { fill: var(--paper); stroke: var(--line); }
+  #labels text { font-size: 12px; font-weight: 600; fill: var(--dim); }
+
+  /* Cards: a tint and an edge of the same hue. */
+  /* A card's colour is one hue; a theme decides how it shows (a tint, a bar, a tab). */
+  .card { --hue: #8a909c; --bg: var(--surface); --edge: var(--line); position: absolute; width: max-content; min-width: 200px; max-width: 680px;
+    background: var(--bg); border: 1px solid var(--edge); border-radius: var(--radius); box-shadow: var(--shadow); cursor: default; }
+  .card[data-color=yellow] { --hue: #c9a11a; }
+  .card[data-color=blue] { --hue: #3d7fdc; }
+  .card[data-color=green] { --hue: #2f9e63; }
+  .card[data-color=pink] { --hue: #d9527a; }
+  .card[data-color=purple] { --hue: #8a63d6; }
+  .card[data-color=gray] { --hue: #8a909c; }
+  .card:not([data-color=white]) { --bg: color-mix(in srgb, var(--hue) 13%, var(--surface)); --edge: color-mix(in srgb, var(--hue) 38%, var(--surface)); }
+  .card > h2 { margin: 0; padding: 12px 16px 4px; font-size: 14.5px; line-height: 1.35; font-weight: 700; letter-spacing: 0.01em; cursor: move; user-select: none; }
+  .card > .body { padding: 8px 16px 16px; overflow-wrap: break-word; word-break: auto-phrase; }
+  .card > .body.text { white-space: pre-wrap; max-width: 392px; }
+  .card > .body > :first-child { margin-top: 0; }
+  .card > .body > :last-child { margin-bottom: 0; }
+  .card.dragging { box-shadow: 0 12px 34px rgba(20, 24, 40, 0.18); z-index: 10; }
+  .card:not(:has(> h2)) { cursor: move; }
+  .card:not(:has(> h2)) > .body { padding-top: 14px; }
+  /* Running text keeps a readable measure; tables, diagrams and mock-ups take the room they need. */
+  .card p, .card ul, .card ol, .card dl, .card .callout { max-width: 360px; margin: 0 0 10px; }
+  .card ul, .card ol { padding-left: 1.4em; }
+  .card li + li { margin-top: 3px; }
+  .card h3 { font-size: 13px; margin: 12px 0 4px; }
+  .card pre, .card code { font: 12px/1.5 var(--mono); }
+  .card code { background: var(--wash); padding: 1px 5px; border-radius: 4px; }
+  .card pre { background: var(--wash); padding: 10px 12px; border-radius: var(--small); overflow: auto; max-width: 520px; margin: 0 0 10px; }
+  .card pre code { background: none; padding: 0; }
+  .card img, .card svg { max-width: 100%; height: auto; display: block; }
+  .card .muted { color: var(--dim); font-size: 12.5px; }
+
+  /* Tables: rules between rows only; headings and short cells stay on one line. */
+  .card table { border-collapse: collapse; margin: 0 0 10px; background: color-mix(in srgb, var(--surface) 55%, transparent); border-radius: var(--small); overflow: hidden; }
+  .card th, .card td { padding: 7px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); max-width: 300px; }
+  .card tr:last-child > td { border-bottom: 0; }
+  .card th { font-size: 12px; font-weight: 700; color: var(--dim); white-space: nowrap; background: var(--wash); }
+  .card td.short, .card td:first-child { white-space: nowrap; }
+  .card td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* The parts a card is built from (listed for agents in board-parts.ts; a test holds the two together). */
+  .chip { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.6; white-space: nowrap;
+    color: var(--c, var(--dim)); background: color-mix(in srgb, var(--c, var(--dim)) 13%, var(--surface)); border: 1px solid color-mix(in srgb, var(--c, var(--dim)) 30%, var(--surface)); }
+  .ok { --c: var(--ok); } .warn { --c: var(--warn); } .bad { --c: var(--bad); } .info { --c: var(--info); }
+  .callout { padding: 9px 12px; border-radius: var(--small); border-left: 3px solid var(--c, var(--info)); background: color-mix(in srgb, var(--c, var(--info)) 9%, var(--surface)); }
+  ol.steps { list-style: none; padding: 0; counter-reset: step; }
+  ol.steps > li { counter-increment: step; position: relative; padding-left: 34px; min-height: 24px; }
+  ol.steps > li + li { margin-top: 9px; }
+  ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: -1px; width: 23px; height: 23px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--surface); background: var(--dim); }
+  .flow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 0; margin: 0 0 10px; }
+  .flow > * { padding: 6px 12px; border-radius: var(--small); background: var(--surface); border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); font-weight: 600; font-size: 13px; white-space: nowrap; }
+  .flow > * + *::before { content: '→'; display: inline-block; width: 26px; margin-left: -39px; margin-right: 13px; text-align: center; color: var(--arrow); font-weight: 400; }
+  .flow > * + * { margin-left: 26px; }
+  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; }
+  dl.kv dt { color: var(--dim); font-size: 12.5px; white-space: nowrap; }
+  dl.kv dd { margin: 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  /* Notes and diagrams. */
+  .card .lead { font-size: 16px; line-height: 1.55; font-weight: 600; max-width: 400px; }
+  .card figure { margin: 0 0 10px; }
+  .card figcaption { margin-top: 6px; color: var(--dim); font-size: 12.5px; max-width: 420px; }
+  .parts { display: flex; margin: 0 0 10px; border-radius: var(--small); overflow: hidden; border: 1px solid var(--rule); }
+  .parts > * { flex: 1 1 0; padding: 8px 12px; font-weight: 700; font-size: 13px; white-space: nowrap; background: color-mix(in srgb, var(--p, var(--info)) 16%, var(--surface)); border-left: 1px solid var(--rule); }
+  .parts > :first-child { border-left: 0; }
+  .parts > :nth-child(4n + 2) { --p: var(--ok); } .parts > :nth-child(4n + 3) { --p: var(--warn); } .parts > :nth-child(4n + 4) { --p: var(--bad); }
+  .parts small { display: block; font-weight: 400; font-size: 12px; color: var(--dim); white-space: normal; }
+  /* A sequence diagram, drawn from ol.seq by the script below (as a plain list until then). */
+  svg.seq { margin: 0 0 10px; overflow: visible; }
+  svg.seq .actor rect { fill: var(--surface); stroke: color-mix(in srgb, var(--ink) 35%, transparent); }
+  svg.seq .actor text { font-weight: 700; font-size: 13px; fill: var(--ink); }
+  svg.seq .life { stroke: color-mix(in srgb, var(--ink) 22%, transparent); stroke-dasharray: 4 4; }
+  svg.seq .msg line { stroke: var(--ink); stroke-width: 1.4; }
+  svg.seq .msg.back line { stroke-dasharray: 5 4; stroke: var(--dim); }
+  svg.seq .msg text, svg.seq .self text { font-size: 12.5px; fill: var(--ink); }
+  svg.seq .msg.back text { fill: var(--dim); }
+  svg.seq .msg text.n, svg.seq .self text.n { font-size: 11px; font-weight: 700; fill: var(--surface); }
+  svg.seq .dot { fill: var(--dim); }
+  svg.seq .self rect { fill: color-mix(in srgb, var(--warn) 14%, var(--surface)); stroke: color-mix(in srgb, var(--warn) 40%, var(--surface)); }
+  svg.seq marker path { fill: var(--ink); }
+
+  .card blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--rule); color: var(--dim); max-width: 360px; }
+  .card kbd { font: 11.5px var(--mono); padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--surface); }
+  pre.diff span { display: block; padding: 0 4px; margin: 0 -4px; border-radius: 3px; }
+  pre.diff .add { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+  pre.diff .del { background: color-mix(in srgb, var(--bad) 16%, transparent); }
+  .cols.three { grid-template-columns: repeat(3, 1fr); }
+  .card .cols p { max-width: none; }
+
+  /* Data. */
+  .stats { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 10px; }
+  .stats > * { display: flex; flex-direction: column; font-size: 12.5px; color: var(--dim); }
+  .stats b { font-size: 26px; line-height: 1.25; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .bars { display: grid; gap: 7px; min-width: 280px; margin: 0 0 10px; }
+  .bars > * { display: grid; grid-template-columns: minmax(64px, max-content) 1fr max-content; gap: 10px; align-items: center; font-size: 12.5px; }
+  .bars i { height: 10px; border-radius: 5px; background: linear-gradient(to right, var(--c, var(--info)) calc(var(--v, 0) * 1%), var(--wash) 0); }
+  .bars b { font-variant-numeric: tabular-nums; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 10px; }
+  .swatches > * { display: grid; gap: 4px; font-size: 12px; line-height: 1.35; color: var(--dim); }
+  .swatches > *::before { content: ''; width: 56px; height: 34px; border-radius: 6px; background: var(--c); border: 1px solid var(--rule); }
+
+  /* More diagrams. */
+  .layers { display: grid; gap: 5px; width: max-content; min-width: 240px; max-width: 100%; margin: 0 0 10px; }
+  .layers > * { padding: 8px 14px; text-align: center; font-weight: 600; font-size: 13px; border-radius: var(--small); background: var(--surface); border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); }
+  .layers small { display: block; font-weight: 400; font-size: 12px; color: var(--dim); }
+  .card ul.tree, .card ul.tree ul { list-style: none; margin: 0; padding: 0; max-width: none; }
+  .card ul.tree { font: 12.5px/1.9 var(--mono); margin-bottom: 10px; }
+  .card ul.tree ul { padding-left: 8px; }
+  .card ul.tree li { margin: 0; }
+  .card ul.tree ul > li { position: relative; padding-left: 18px; }
+  .card ul.tree ul > li::before { content: ''; position: absolute; left: 0; top: 0; height: 0.95em; width: 12px; border-left: 1px solid var(--arrow); border-bottom: 1px solid var(--arrow); }
+  .card ul.tree ul > li:not(:last-child)::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--arrow); }
+  .card ol.timeline { list-style: none; margin: 0 0 10px 6px; padding: 0 0 0 20px; border-left: 2px solid var(--rule); }
+  .card ol.timeline > li { position: relative; margin: 0; padding: 0 0 12px; }
+  .card ol.timeline > li:last-child { padding-bottom: 0; }
+  .card ol.timeline > li::before { content: ''; position: absolute; left: -27px; top: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--surface); border: 2px solid var(--dim); }
+  .card ol.timeline > li > b:first-child { display: block; font-size: 12.5px; color: var(--dim); }
+  .card ol.stepper { list-style: none; display: flex; flex-wrap: wrap; row-gap: 6px; margin: 0 0 10px; padding: 0; max-width: none; counter-reset: stepper; }
+  .card ol.stepper > li { counter-increment: stepper; display: flex; align-items: center; gap: 7px; margin: 0; font-size: 12.5px; color: var(--dim); white-space: nowrap; }
+  .card ol.stepper > li::before { content: counter(stepper); width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; border: 1.5px solid var(--dim); }
+  .card ol.stepper > li:not(:last-child)::after { content: ''; width: 28px; height: 1.5px; margin: 0 8px 0 2px; background: color-mix(in srgb, var(--ink) 25%, transparent); }
+  .card ol.stepper > li.done::before { content: '✓'; background: var(--ok); border-color: var(--ok); color: var(--surface); }
+  .card ol.stepper > li.on { color: var(--ink); font-weight: 700; }
+  .card ol.stepper > li.on::before { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+
+  /* Decisions. */
+  .options { display: flex; gap: 10px; align-items: stretch; margin: 0 0 10px; }
+  .options > * { flex: 1 1 0; min-width: 150px; max-width: 240px; padding: 10px 12px; border-radius: var(--small); border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); background: color-mix(in srgb, var(--surface) 70%, transparent); }
+  .options h4 { margin: 0 0 6px; font-size: 13.5px; }
+  .options p { margin: 0; max-width: none; }
+  .options > .pick { border: 2px solid var(--ok); background: var(--surface); }
+  .options > .pick h4::after { content: '✓'; margin-left: 6px; color: var(--ok); }
+  .card ul.pros, .card ul.cons { list-style: none; padding: 0; }
+  .card ul.pros > li, .card ul.cons > li { position: relative; padding-left: 22px; }
+  .card ul.pros > li::before, .card ul.cons > li::before { position: absolute; left: 2px; font-weight: 700; }
+  .card ul.pros > li::before { content: '+'; color: var(--ok); }
+  .card ul.cons > li::before { content: '−'; color: var(--bad); }
+
+  /* A numbered mark on a mock-up, and the list that explains the marks. */
+  .pin, .card ol.pins > li::before { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
+  .pin { vertical-align: 1px; }
+  .card ol.pins { list-style: none; padding: 0; counter-reset: pin; }
+  .card ol.pins > li { counter-increment: pin; position: relative; padding-left: 28px; }
+  .card ol.pins > li::before { content: counter(pin); position: absolute; left: 0; top: 1px; }
+
+  /* A mock-up is a picture of a screen: it keeps its own light colours in every theme. */
+  .mock { width: 300px; border: 1px solid #c9cedb; border-radius: 10px; background: #fff; color: #1f2430; overflow: hidden; box-shadow: 0 2px 8px rgba(20, 24, 40, 0.08); }
+  .mock > .bar { padding: 6px 12px 6px 52px; font-size: 12px; color: var(--dim); background: #f1f2f5; border-bottom: 1px solid #dfe2e8; position: relative; }
+  .mock > .bar::before { content: ''; position: absolute; left: 12px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #ee6a5f; box-shadow: 13px 0 #f5bd4f, 26px 0 #61c454; }
+  .mock > :not(.bar) { margin: 12px; }
+  .mock .field { border: 1px solid #c9cedb; border-radius: 6px; padding: 6px 10px; color: #8a90a0; }
+  .mock .btn { display: inline-block; border: 1px solid #c9cedb; border-radius: 6px; padding: 6px 14px; font-weight: 600; text-align: center; }
+  .mock .btn.primary { background: #3a63d8; border-color: #3a63d8; color: #fff; }
+  .mock.phone { width: 236px; border: 6px solid #2a2f3a; border-radius: 26px; }
+  .mock.phone > .bar { padding: 7px 12px; text-align: center; font-weight: 600; color: #1f2430; }
+  .mock.phone > .bar::before { display: none; }
+  .mock .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; margin-top: 0; margin-bottom: 0; border-bottom: 1px solid #eceef2; }
+  .mock .row:last-child { border-bottom: 0; }
+  .mock .toggle { display: inline-block; flex: none; position: relative; width: 34px; height: 20px; border-radius: 10px; background: #c9cedb; vertical-align: -4px; }
+  .mock .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); }
+  .mock .toggle.on { background: #3a63d8; }
+  .mock .toggle.on::after { left: 16px; }
+  .mock .check, .mock .radio { display: inline-block; position: relative; width: 16px; height: 16px; margin: 0 6px 0 2px; border: 1.5px solid #9aa2b5; border-radius: 4px; vertical-align: -3px; }
+  .mock .radio { border-radius: 50%; }
+  .mock .check.on { background: #3a63d8; border-color: #3a63d8; }
+  .mock .check.on::after { content: '✓'; position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 11px; line-height: 1; }
+  .mock .radio.on { border-color: #3a63d8; }
+  .mock .radio.on::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: #3a63d8; }
+  .mock .select { display: inline-block; position: relative; padding: 6px 28px 6px 10px; border: 1px solid #c9cedb; border-radius: 6px; }
+  .mock .select::after { content: '▾'; position: absolute; right: 9px; color: #667085; }
+  .mock .tabs { display: flex; gap: 2px; margin-top: 0; border-bottom: 1px solid #dfe2e8; }
+  .mock .tabs > * { padding: 7px 12px; font-size: 13px; color: #667085; }
+  .mock .tabs > .on { margin-bottom: -1px; color: #1f2430; font-weight: 600; border-bottom: 2px solid #3a63d8; }
+  .mock .img { display: grid; place-items: center; min-height: 72px; border-radius: 6px; color: #667085; font-size: 12px;
+    background: repeating-linear-gradient(45deg, #eef0f4, #eef0f4 8px, #e4e7ed 8px, #e4e7ed 16px); }
+
+  /* The title comes first: it keeps its line whole, and the buttons go to the right of it, or under it when there is no room. */
+  header { position: fixed; left: 0; right: 0; top: 0; padding: 9px 12px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; z-index: 20;
+    /* A bar of its own, so cards scrolled up under it do not show through the title. */
+    background: color-mix(in srgb, var(--paper) 86%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 15px; line-height: 1.4; max-width: 100%; overflow-wrap: anywhere; }
+  header .tools { display: flex; gap: 6px; align-items: center; margin-left: auto; white-space: nowrap; }
+  header button { font: 12px var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: min(6px, var(--radius)); padding: 3px 9px; cursor: pointer; }
+  header .zoom { color: var(--dim); font: 12px var(--mono); min-width: 4ch; text-align: center; }
+
+  /* ── Themes ──
+     note  (the default) sticky notes on paper: a card is tinted with its colour.
+     ink   yagura's own look, for a board beside a dark workspace: panels with hairlines, square corners,
+           one typeface; a card's colour is a bar along its top, so the board stays calm and colour means something.
+     draft a drafting sheet: ruled grid, no shadows, blue-black ink; a card's colour is the tab its title sits on. */
+  [data-theme=ink] { --ink: #dfe3ea; --dim: #8d95a6; --line: #2b303b; --paper: #0d0f13; --dot: #232732; --arrow: #6f7890;
+    --surface: #161920; --rule: rgba(255, 255, 255, 0.08); --wash: rgba(255, 255, 255, 0.06); --radius: 3px; --small: 2px; --shadow: none;
+    --font: "JetBrains Mono Variable", "JetBrains Mono", "Zen Kaku Gothic New", "Hiragino Sans", ui-monospace, sans-serif;
+    --ok: #5fd39a; --warn: #e6b450; --bad: #ff7b72; --info: #79b8ff; }
+  [data-theme=ink] .card { --bg: var(--surface); --edge: var(--line); border-top: 2px solid var(--hue); }
+  [data-theme=ink] .card[data-color=white] { --hue: #4a5162; }
+  [data-theme=ink] .card > h2 { font-size: 13px; letter-spacing: 0.02em; }
+  [data-theme=ink] .card[data-color=yellow] { --hue: #e6b450; } [data-theme=ink] .card[data-color=blue] { --hue: #79b8ff; }
+  [data-theme=ink] .card[data-color=green] { --hue: #5fd39a; } [data-theme=ink] .card[data-color=pink] { --hue: #ff8fa3; }
+  [data-theme=ink] .card[data-color=purple] { --hue: #b392f0; }
+  [data-theme=ink] body { font-size: 13px; }
+
+  [data-theme=draft] { --ink: #16233b; --dim: #5b6a85; --line: #b9c6dc; --paper: #f3f6fb; --dot: #dbe3f0; --arrow: #3b5b93;
+    --surface: #ffffff; --rule: rgba(22, 35, 59, 0.12); --wash: rgba(22, 35, 59, 0.05); --radius: 2px; --small: 2px; --shadow: none; }
+  [data-theme=draft] #view { background-image: linear-gradient(var(--dot) 1px, transparent 1px), linear-gradient(90deg, var(--dot) 1px, transparent 1px); }
+  [data-theme=draft] .card { --bg: var(--surface); --edge: #8fa3c4; border-width: 1.5px; }
+  [data-theme=draft] .card > h2 { display: inline-block; margin: -1.5px 0 0 -1.5px; padding: 5px 14px; font-size: 13px;
+    color: #fff; background: var(--hue); border-radius: 2px 0 6px 0; }
+  [data-theme=draft] .card[data-color=white] > h2 { background: #16233b; }
+  [data-theme=draft] .card > .body { padding-top: 12px; }
+  [data-theme=draft] #links g path { stroke-width: 1.4; }
+</style>
+<header>
+  <h1 id="title"></h1>
+  <div class="tools">
+  <button id="fit" type="button" title="Show the whole board (F). Drag the background to move around, ⌘+scroll to zoom, drag a card by its title">Fit</button>
+  <button id="out" type="button" title="Zoom out (−)">−</button>
+  <span class="zoom" id="zoom"></span>
+  <button id="in" type="button" title="Zoom in (+)">+</button>
+  <button id="reset" type="button" title="Put the cards back where the agent placed them">Rearrange</button>
+  <button id="theme" type="button" title="Change how boards look (kept for every board)"></button>
+  </div>
+</header>
+<div id="view"><div id="world"><svg id="links"><defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs></svg><svg id="labels"></svg></div></div>
+<script type="application/json" id="data">${scriptJson({ ...board, key, theme })}</script>
+<script>
+  const data = JSON.parse(document.getElementById('data').textContent)
+  const $ = (id) => document.getElementById(id)
+  const view = $('view'), world = $('world'), svg = $('links')
+  const KEEP = 'yagura-board:' + data.key
+  const kept = (() => { try { return JSON.parse(localStorage.getItem(KEEP) || '{}') } catch { return {} } })()
+  const keep = () => { try { localStorage.setItem(KEEP, JSON.stringify(kept)) } catch {} }
+  $('title').textContent = data.title
+  document.title = data.title
+  // ── theme: the user's choice, kept for every board, else the one the board was drawn with ──
+  const THEMES = { note: 'Note', ink: 'Ink', draft: 'Draft' }
+  const chosen = (() => { try { return localStorage.getItem('yagura-board-theme') } catch { return null } })()
+  let theme = THEMES[chosen] ? chosen : THEMES[data.theme] ? data.theme : 'note'
+  const applyTheme = () => { document.documentElement.dataset.theme = theme; $('theme').textContent = 'Theme: ' + THEMES[theme] }
+  applyTheme()
+  // Japanese breaks between phrases, not in the middle of a word (word-break: auto-phrase needs the language).
+  if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(JSON.stringify(data))) document.documentElement.lang = 'ja'
+
+  // ── sequence diagrams: ol.seq (actors, and who tells whom what, in order) becomes a drawing ──
+  function drawSequence(list) {
+    const SVG = 'http://www.w3.org/2000/svg'
+    const make = (name, attrs, parent, text) => {
+      const el = document.createElementNS(SVG, name)
+      for (const k in attrs) el.setAttribute(k, attrs[k])
+      if (text != null) el.textContent = text
+      parent.append(el)
+      return el
+    }
+    const steps = [...list.children].map((li) => ({ from: li.dataset.from, to: li.dataset.to, at: li.dataset.at, back: li.classList.contains('back'), text: li.textContent.trim() }))
+    const actors = (list.dataset.actors || '').split('|').map((a) => a.trim()).filter(Boolean)
+    for (const st of steps) for (const a of [st.from, st.to, st.at]) if (a && !actors.includes(a)) actors.push(a)
+    if (!actors.length || !steps.length) return
+    // Lifelines far enough apart for the longest message between neighbours (about 13px a full-width character).
+    const wide = (t) => [...t].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 13 : 7.2), 0)
+    const longest = Math.max(120, ...steps.filter((st) => st.from && st.to).map((st) => (wide(st.text) + 50) / Math.max(1, Math.abs(actors.indexOf(st.from) - actors.indexOf(st.to)))))
+    const gap = Math.min(300, longest), pad = Math.max(60, ...actors.map((a) => wide(a) / 2 + 16)), row = 46, top = 46
+    const x = (a) => pad + actors.indexOf(a) * gap
+    const noteW = (st) => wide(st.text) + 50
+    const width = Math.max(pad * 2 + (actors.length - 1) * gap, ...steps.filter((st) => st.at).map((st) => noteW(st) + 8))
+    const height = top + steps.length * row + 14
+    const svg = document.createElementNS(SVG, 'svg')
+    svg.setAttribute('class', 'seq')
+    svg.setAttribute('width', width)
+    svg.setAttribute('height', height)
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height)
+    const id = 'seq-' + Math.random().toString(36).slice(2, 8)
+    const marker = make('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto' }, make('defs', {}, svg))
+    make('path', { d: 'M0 0L10 5L0 10z' }, marker)
+    for (const a of actors) {
+      make('line', { class: 'life', x1: x(a), y1: 30, x2: x(a), y2: height - 4 }, svg)
+      const g = make('g', { class: 'actor' }, svg)
+      const w = wide(a) + 26
+      make('rect', { x: x(a) - w / 2, y: 2, width: w, height: 28, rx: 6 }, g)
+      make('text', { x: x(a), y: 16, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g, a)
+    }
+    steps.forEach((st, i) => {
+      const y = top + i * row + 26
+      if (st.at) {
+        const g = make('g', { class: 'self' }, svg)
+        // On its actor's line, but never outside the drawing.
+        const w = noteW(st), left = Math.min(width - w - 4, Math.max(4, x(st.at) - w / 2))
+        make('rect', { x: left, y: y - 22, width: w, height: 28, rx: 6 }, g)
+        make('circle', { class: 'dot', cx: left + 16, cy: y - 8, r: 9 }, g)
+        make('text', { class: 'n', x: left + 16, y: y - 8, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g, i + 1)
+        make('text', { x: left + 30, y: y - 8, 'dominant-baseline': 'central' }, g, st.text)
+        return
+      }
+      if (!st.from || !st.to) return
+      const a = x(st.from), b = x(st.to), dir = b >= a ? 1 : -1
+      const g = make('g', { class: 'msg' + (st.back ? ' back' : '') }, svg)
+      make('line', { x1: a + dir * 12, y1: y, x2: b - dir * 2, y2: y, 'marker-end': 'url(#' + id + ')' }, g)
+      make('circle', { class: 'dot', cx: a, cy: y, r: 9 }, g)
+      make('text', { class: 'n', x: a, y: y, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g, i + 1)
+      make('text', { x: (a + b) / 2 + dir * 6, y: y - 9, 'text-anchor': 'middle' }, g, st.text)
+    })
+    list.replaceWith(svg)
+  }
+
+  // ── cards ──
+  const cards = new Map()
+  for (const c of data.cards) {
+    const el = document.createElement('section')
+    el.className = 'card'
+    el.dataset.id = c.id
+    if (c.w) { el.style.width = c.w + 'px'; el.style.maxWidth = 'none' }
+    el.dataset.color = c.color || 'white'
+    if (c.title) { const h = document.createElement('h2'); h.textContent = c.title; el.append(h) }
+    const body = document.createElement('div')
+    body.className = 'body'
+    if (c.html) body.innerHTML = c.html
+    else { body.classList.add('text'); body.textContent = c.text || '' }
+    for (const list of body.querySelectorAll('ol.seq')) drawSequence(list)
+    // A diff: lines that start with + or - are marked as added or removed.
+    for (const pre of body.querySelectorAll('pre.diff')) {
+      const lines = pre.textContent.split('\\n')
+      pre.textContent = ''
+      for (const line of lines) {
+        const span = document.createElement('span')
+        span.textContent = line || ' '
+        if (line[0] === '+') span.className = 'add'
+        else if (line[0] === '-') span.className = 'del'
+        pre.append(span)
+      }
+    }
+    // A cell of a few characters is a value, not prose: it stays on one line.
+    for (const td of body.querySelectorAll('td')) if (!td.children.length && td.textContent.trim().length <= 12) td.classList.add('short')
+    el.append(body)
+    world.append(el)
+    cards.set(c.id, { card: c, el, x: 0, y: 0 })
+  }
+  // ── layout ──
+  // Room between cards: enough for an arrow and its label.
+  const GAP = 72, LINK_GAP = 136
+  const fits = (width, height) => Math.min(1, (innerWidth - 40) / width, (innerHeight - 90) / height)
+  /** Cards with no arrows among them: in columns, each to the shortest so far, in order. */
+  function columns(free, n) {
+    const tops = Array(n).fill(0), widths = Array(n).fill(0), at = []
+    for (const v of free) {
+      const i = tops.indexOf(Math.min(...tops))
+      at.push({ v, i, y: tops[i] })
+      tops[i] += v.el.offsetHeight + GAP
+      widths[i] = Math.max(widths[i], v.el.offsetWidth)
+    }
+    const lefts = widths.reduce((xs, w, i) => [...xs, i ? xs[i - 1] + widths[i - 1] + GAP : 0], [])
+    return { width: lefts[n - 1] + widths[n - 1], height: Math.max(...tops) - GAP, at: at.map(({ v, i, y }) => ({ v, x: lefts[i], y })) }
+  }
+  /**
+   * Linked cards go in ranks along their arrows (a card comes after everything that points to it);
+   * cards nobody links to or from make a last rank. Null when no arrows join these cards.
+   */
+  function ranksOf(free) {
+    const ids = new Set(free.map((v) => v.card.id))
+    const links = (data.links || []).filter((l) => ids.has(l.from) && ids.has(l.to) && l.from !== l.to)
+    if (!links.length) return null
+    const rank = new Map(free.map((v) => [v.card.id, 0]))
+    for (let i = 0; i < free.length; i++) {
+      let moved = false
+      for (const l of links) {
+        const r = rank.get(l.from) + 1
+        // (the bound keeps a loop of arrows from pushing cards on for ever)
+        if (rank.get(l.to) < r && r < free.length) { rank.set(l.to, r); moved = true }
+      }
+      if (!moved) break
+    }
+    const linked = new Set(links.flatMap((l) => [l.from, l.to]))
+    const groups = []
+    for (const v of free) if (linked.has(v.card.id)) (groups[rank.get(v.card.id)] ||= []).push(v)
+    const loose = free.filter((v) => !linked.has(v.card.id))
+    return [...groups.filter(Boolean), ...(loose.length ? [loose] : [])]
+  }
+  /** Ranks side by side: arrows run left to right. Each rank is a column, centred on the tallest. */
+  function rankedAcross(groups) {
+    const spans = groups.map((g) => g.reduce((n, v) => n + v.el.offsetHeight, 0) + GAP * (g.length - 1))
+    const tallest = Math.max(...spans)
+    const at = []
+    let x = 0
+    groups.forEach((g, i) => {
+      let y = (tallest - spans[i]) / 2
+      for (const v of g) { at.push({ v, x, y }); y += v.el.offsetHeight + GAP }
+      x += Math.max(...g.map((v) => v.el.offsetWidth)) + LINK_GAP
+    })
+    return { width: x - LINK_GAP, height: tallest, at }
+  }
+  /**
+   * Rows that keep cards next to what they are linked to: once a row is placed, the cards its arrows lead
+   * to come in the row right under it (in the order of the cards they come from), before the rest of the
+   * cards beside it. So most arrows reach only to the next row. A row with more cards than fit in maxWidth
+   * wraps, and the board grows downwards; every row is centred.
+   */
+  function clustered(free, maxWidth) {
+    const byId = new Map(free.map((v) => [v.card.id, v]))
+    const links = (data.links || []).filter((l) => byId.has(l.from) && byId.has(l.to) && l.from !== l.to)
+    const parents = new Map(free.map((v) => [v, []]))
+    for (const l of links) parents.get(byId.get(l.to)).push(byId.get(l.from))
+    // A card no arrow touches belongs with the card before it in the list: it is placed as if that card led to it
+    // (no arrow is drawn), so nearness says what an arrow would have.
+    const linked = new Set(links.flatMap((l) => [byId.get(l.from), byId.get(l.to)]))
+    free.forEach((v, i) => { if (i && !linked.has(v)) parents.get(v).push(free[i - 1]) })
+    const placed = new Map(), queued = new Set(), rows = []
+    const emit = (list, loose) => {
+      const split = []
+      let row = [], w = 0
+      for (const v of list) {
+        if (row.length && w + GAP + v.el.offsetWidth > maxWidth) { split.push(row); row = []; w = 0 }
+        w += (row.length ? GAP : 0) + v.el.offsetWidth
+        row.push(v)
+      }
+      if (row.length) split.push(row)
+      for (const r of split) {
+        r.forEach((v, i) => placed.set(v, i))
+        rows.push({ row: r, loose })
+        // What this row's arrows lead to, once everything else that leads there is placed too.
+        const next = free.filter((v) => !placed.has(v) && !queued.has(v) && parents.get(v).length && parents.get(v).every((p) => placed.has(p)) && parents.get(v).some((p) => r.includes(p)))
+        const from = (v) => { const here = parents.get(v).filter((p) => r.includes(p)); return here.reduce((n, p) => n + placed.get(p), 0) / here.length }
+        next.sort((x, y) => from(x) - from(y))
+        for (const v of next) queued.add(v)
+        if (next.length) emit(next, false)
+      }
+    }
+    emit(free.filter((v) => !parents.get(v).length), false)
+    // (cards in a loop of arrows have no first one: each is started in turn)
+    for (let rest; (rest = free.filter((v) => !placed.has(v))).length; ) emit([rest[0]], false)
+    const widths = rows.map((r) => r.row.reduce((n, v) => n + v.el.offsetWidth, 0) + GAP * (r.row.length - 1))
+    const width = Math.max(...widths)
+    const at = []
+    let y = 0
+    rows.forEach((r, i) => {
+      let x = (width - widths[i]) / 2
+      for (const v of r.row) { at.push({ v, x, y }); x += v.el.offsetWidth + GAP }
+      // Room for arrows and their labels between rows.
+      y += Math.max(...r.row.map((v) => v.el.offsetHeight)) + LINK_GAP
+    })
+    return { width, height: y - LINK_GAP, at }
+  }
+  /** Smallest size at which a board still reads; an arrangement is never chosen for fitting the pane below it. */
+  const READABLE = 0.75
+  // Where each card goes: where the user left it, else where the agent put it, else arranged.
+  // A board that fits the pane whole at a readable size is shown whole. A bigger one keeps to the
+  // pane's width at that size and runs downwards, to be scrolled one way rather than shrunk.
+  function place(useKept) {
+    const free = [...cards.values()].filter((v) => !(useKept && kept[v.card.id]) && (v.card.x == null || v.card.y == null))
+    for (const v of cards.values()) {
+      const k = useKept && kept[v.card.id]
+      if (k) { v.x = k.x; v.y = k.y }
+      else if (v.card.x != null && v.card.y != null) { v.x = v.card.x; v.y = v.card.y }
+    }
+    if (free.length) {
+      const groups = ranksOf(free)
+      const maxWidth = Math.max(640, (innerWidth - 40) / READABLE)
+      const tries = groups ? [rankedAcross(groups), clustered(free, maxWidth)] : Array.from({ length: Math.min(4, free.length) }, (_, i) => columns(free, i + 1))
+      for (const t of tries) t.scale = fits(t.width, t.height)
+      const whole = tries.filter((t) => t.scale >= READABLE)
+      const narrow = tries.filter((t) => t.width <= maxWidth)
+      const best = whole.length
+        ? whole.reduce((a, b) => (b.scale > a.scale + 0.01 ? b : a))
+        : narrow.length
+          ? narrow.reduce((a, b) => (b.height < a.height ? b : a))
+          : tries.reduce((a, b) => (b.width < a.width ? b : a))
+      for (const { v, x, y } of best.at) { v.x = Math.round(x) + 40; v.y = Math.round(y) + 70 }
+    }
+    for (const v of cards.values()) {
+      v.el.style.left = v.x + 'px'
+      v.el.style.top = v.y + 'px'
+    }
+    drawLinks()
+  }
+
+  // ── arrows: out of the side of one card that faces the other, in a gentle curve, the label on a pill at its middle ──
+  const NS = 'http://www.w3.org/2000/svg'
+  const boxOf = (v) => ({ l: v.x, t: v.y, r: v.x + v.el.offsetWidth, b: v.y + v.el.offsetHeight, cx: v.x + v.el.offsetWidth / 2, cy: v.y + v.el.offsetHeight / 2 })
+  /**
+   * Which side of each card an arrow leaves and arrives by: the sides that face each other, across the
+   * wider of the gaps between the two cards. Null when the cards overlap (one dragged onto the other).
+   */
+  function sidesOf(A, B) {
+    const gapX = Math.max(B.l - A.r, A.l - B.r), gapY = Math.max(B.t - A.b, A.t - B.b)
+    if (gapX > 0 && gapX >= gapY) return B.l >= A.r ? ['r', 'l'] : ['l', 'r']
+    if (gapY > 0) return B.t >= A.b ? ['b', 't'] : ['t', 'b']
+    return null
+  }
+  /**
+   * Where every arrow leaves and arrives, and its curve when it goes straight across. Arrows that share a
+   * side of a card are spread along it, in the order of where they lead, so they neither start from one
+   * point nor cross each other on the way out. forced names the sides of arrows that are led round other
+   * cards instead (they get no curve here).
+   */
+  function routes(links, forced) {
+    const ends = new Map()
+    const plan = links.map(({ a, b }, i) => {
+      const A = boxOf(a), B = boxOf(b), sides = forced.get(i) || sidesOf(A, B)
+      const out = { A, B, sides, led: forced.has(i), from: null, to: null, curve: null }
+      if (!sides) return out
+      const join = (card, side, other, which) => {
+        const key = card.card.id + ' ' + side
+        if (!ends.has(key)) ends.set(key, [])
+        // Ordered by where the other card is, along this side.
+        ends.get(key).push({ out, which, order: side === 'l' || side === 'r' ? other.cy : other.cx })
+      }
+      join(a, sides[0], B, 'from')
+      join(b, sides[1], A, 'to')
+      return out
+    })
+    for (const [key, list] of ends) {
+      const side = key.slice(-1)
+      list.sort((x, y) => x.order - y.order)
+      list.forEach((e, i) => {
+        const box = e.which === 'from' ? e.out.A : e.out.B
+        const share = (i + 1) / (list.length + 1)
+        // Kept off the corners; a lone arrow sits at the middle.
+        e.out[e.which] = side === 'l' || side === 'r' ? box.t + 14 + (box.b - box.t - 28) * share : box.l + 14 + (box.r - box.l - 28) * share
+      })
+    }
+    for (const r of plan) {
+      const { A, B, sides, from, to } = r
+      if (r.led) continue
+      if (!sides) {
+        const p = { x: A.cx, y: A.cy }, q = { x: B.cx, y: B.cy }
+        r.curve = [p, p, q, q]
+      } else if (sides[0] === 'r' || sides[0] === 'l') {
+        const fwd = sides[0] === 'r'
+        const p = { x: fwd ? A.r + 3 : A.l - 3, y: from }, q = { x: fwd ? B.l - 5 : B.r + 5, y: to }
+        const k = (q.x - p.x) / 2
+        r.curve = [p, { x: p.x + k, y: p.y }, { x: q.x - k, y: q.y }, q]
+      } else {
+        const down = sides[0] === 'b'
+        const p = { x: from, y: down ? A.b + 3 : A.t - 3 }, q = { x: to, y: down ? B.t - 5 : B.b + 5 }
+        const k = (q.y - p.y) / 2
+        r.curve = [p, { x: p.x, y: p.y + k }, { x: q.x, y: q.y - k }, q]
+      }
+    }
+    return plan
+  }
+  /** The cards in rows: cards whose heights overlap share a row, however the board was arranged or dragged about. */
+  function rowsOf() {
+    const all = [...cards.values()].map((v) => ({ v, box: boxOf(v) })).sort((a, b) => a.box.t - b.box.t)
+    const rows = []
+    for (const it of all) {
+      const row = rows[rows.length - 1]
+      if (row && it.box.t < row.b) { row.items.push(it); row.b = Math.max(row.b, it.box.b) }
+      else rows.push({ t: it.box.t, b: it.box.b, items: [it] })
+    }
+    const rowOf = new Map()
+    rows.forEach((row, i) => {
+      row.items.sort((a, b) => a.box.l - b.box.l)
+      for (const it of row.items) rowOf.set(it.v, i)
+      // The ways through a row: left of its cards, between two of them, right of them.
+      row.gaps = [{ outer: -1, edge: row.items[0].box.l, mid: row.items[0].box.l - 40 }]
+      for (let k = 1; k < row.items.length; k++) {
+        const l = row.items[k - 1].box.r, r = row.items[k].box.l
+        if (r - l >= 24) row.gaps.push({ l, r, mid: (l + r) / 2 })
+      }
+      const last = Math.max(...row.items.map((it) => it.box.r))
+      row.gaps.push({ outer: 1, edge: last, mid: last + 40 })
+    })
+    return { rows, rowOf }
+  }
+  /**
+   * Arrows that cannot go straight (other cards are in the way) are led round them: along the lane between
+   * two rows, down a gap between cards, and so on to the row they are for. Every arrow in a lane or a gap
+   * gets a track of its own. Gives each such arrow's corner points.
+   */
+  function ledRound(led, rows, rowOf) {
+    const lanes = new Map(), ways = new Map(), tracks = new Map(), trunks = new Map()
+    // A track in a lane or a gap; arrows of one group (those leaving one card downwards) share theirs, as one trunk.
+    const use = (map, key, group) => {
+      const k = key + '|' + group
+      if (!tracks.has(k)) { const n = map.get(key) || 0; map.set(key, n + 1); tracks.set(k, n) }
+      return tracks.get(k)
+    }
+    const plans = led.map(({ a, b, r }, n) => {
+      const ra = rowOf.get(a), rb = rowOf.get(b)
+      if (ra === rb) return { r, same: true, steps: [{ lane: ra, track: use(lanes, ra, 'one ' + n) }] }
+      const up = ra > rb, top = Math.min(ra, rb), bottom = Math.max(ra, rb)
+      const group = up ? 'one ' + n : 'from ' + a.card.id
+      // The trunk leaves by the place of the group's first arrow.
+      if (!up && !trunks.has(a)) trunks.set(a, r.from)
+      // Worked out downwards, from the upper card to the lower; an arrow that points up is the same way, walked back.
+      const xTop = up ? r.to : trunks.get(a), xBottom = up ? r.from : r.to
+      const steps = []
+      let x = xTop
+      for (let m = top; m < bottom; m++) {
+        steps.push({ lane: m, track: use(lanes, m, group) })
+        if (m + 1 < bottom) {
+          // Through the next row by the gap that takes it least out of its way (a trunk keeps to the nearest, whatever its branches are for).
+          const gaps = rows[m + 1].gaps
+          const cost = (g) => Math.abs(g.mid - x) + (up ? Math.abs(g.mid - xBottom) : 0)
+          let best = 0
+          gaps.forEach((g, i) => { if (cost(g) < cost(gaps[best])) best = i })
+          steps.push({ row: m + 1, gap: best, track: use(ways, m + 1 + ':' + best, group) })
+          x = gaps[best].mid
+        }
+      }
+      return { r, up, steps, xTop, xBottom }
+    })
+    const laneY = (m, track) => {
+      const top = rows[m].b, bottom = rows[m + 1] ? rows[m + 1].t : top + 110
+      return top + ((bottom - top) * (track + 1)) / (lanes.get(m) + 1)
+    }
+    const wayX = (m, gi, track) => {
+      const g = rows[m].gaps[gi], n = ways.get(m + ':' + gi)
+      return g.outer ? g.edge + g.outer * (26 + track * 14) : g.l + ((g.r - g.l) * (track + 1)) / (n + 1)
+    }
+    return plans.map((p) => {
+      const { A, B } = p.r
+      if (p.same) {
+        const y = laneY(p.steps[0].lane, p.steps[0].track)
+        return [{ x: p.r.from, y: A.b + 3 }, { x: p.r.from, y }, { x: p.r.to, y }, { x: p.r.to, y: B.b + 5 }]
+      }
+      const upper = p.up ? B : A, lower = p.up ? A : B
+      const pts = [{ x: p.xTop, y: upper.b }]
+      let x = p.xTop, y = upper.b
+      for (const st of p.steps) {
+        if (st.lane != null) { y = laneY(st.lane, st.track); pts.push({ x, y }) }
+        else { x = wayX(st.row, st.gap, st.track); pts.push({ x, y }) }
+      }
+      pts.push({ x: p.xBottom, y }, { x: p.xBottom, y: lower.t })
+      if (p.up) pts.reverse()
+      // Off the card it leaves, and short of the one it points at.
+      const first = pts[0], end = pts[pts.length - 1]
+      first.y += p.up ? -3 : 3
+      end.y += p.up ? 5 : -5
+      return pts
+    })
+  }
+  const unit = (p, q) => { const dx = q.x - p.x, dy = q.y - p.y, n = Math.hypot(dx, dy) || 1; return { x: dx / n, y: dy / n } }
+  /** A path through corner points, each corner rounded. */
+  function rounded(pts) {
+    const p = pts.filter((q, i) => !i || Math.abs(q.x - pts[i - 1].x) > 0.5 || Math.abs(q.y - pts[i - 1].y) > 0.5)
+    let d = 'M' + p[0].x + ' ' + p[0].y
+    for (let i = 1; i < p.length - 1; i++) {
+      const a = p[i - 1], b = p[i], c = p[i + 1]
+      const r = Math.min(10, Math.hypot(b.x - a.x, b.y - a.y) / 2, Math.hypot(c.x - b.x, c.y - b.y) / 2)
+      const u = unit(b, a), w = unit(b, c)
+      d += 'L' + (b.x + u.x * r) + ' ' + (b.y + u.y * r) + 'Q' + b.x + ' ' + b.y + ' ' + (b.x + w.x * r) + ' ' + (b.y + w.y * r)
+    }
+    return { d: d + 'L' + p[p.length - 1].x + ' ' + p[p.length - 1].y, pts: p }
+  }
+  /** A point on a line through corner points, t from 0 (its start) to 1 (its end) by length. */
+  function onLine(p, t) {
+    const lens = p.slice(1).map((q, i) => Math.hypot(q.x - p[i].x, q.y - p[i].y))
+    let left = lens.reduce((a, b) => a + b, 0) * Math.min(1, Math.max(0, t))
+    for (let i = 0; i < lens.length; i++) {
+      if (left <= lens[i] || i === lens.length - 1) { const k = lens[i] ? left / lens[i] : 0; return { x: p[i].x + (p[i + 1].x - p[i].x) * k, y: p[i].y + (p[i + 1].y - p[i].y) * k } }
+      left -= lens[i]
+    }
+    return p[0]
+  }
+  /** A point on a curve of four points, t from 0 (its start) to 1 (its end). */
+  const onCurve = (c, t) => {
+    const u = 1 - t, a = u * u * u, b = 3 * u * u * t, d = 3 * u * t * t, e = t * t * t
+    return { x: a * c[0].x + b * c[1].x + d * c[2].x + e * c[3].x, y: a * c[0].y + b * c[1].y + d * c[2].y + e * c[3].y }
+  }
+  const labels = $('labels')
+  function drawLinks() {
+    svg.querySelectorAll('g').forEach((g) => g.remove())
+    labels.replaceChildren()
+    const taken = [...cards.values()].map((v) => { const b = boxOf(v); return { l: b.l - 4, t: b.t - 4, r: b.r + 4, b: b.b + 4 } })
+    const free = (box) => taken.every((o) => box.r < o.l || o.r < box.l || box.b < o.t || o.b < box.t)
+    const make = (name, attrs, parent, text) => {
+      const el = document.createElementNS(NS, name)
+      for (const k in attrs) el.setAttribute(k, attrs[k])
+      if (text != null) el.textContent = text
+      parent.append(el)
+      return el
+    }
+    const drawn = (data.links || []).map((l) => ({ l, a: cards.get(l.from), b: cards.get(l.to) })).filter((x) => x.a && x.b && x.a !== x.b)
+    const boxes = [...cards.values()].map((v) => ({ v, box: boxOf(v) }))
+    // Straight across first. An arrow that would then pass behind other cards (it would seem to leave the card it
+    // passes, and nobody could follow it) is led round them instead: it leaves by the bottom, arrives by the top.
+    const { rows, rowOf } = rowsOf()
+    const forced = new Map()
+    routes(drawn, forced).forEach((r, i) => {
+      const { a, b } = drawn[i]
+      const behind = [0.15, 0.25, 0.35, 0.5, 0.65, 0.75, 0.85].some((t) => {
+        const m = onCurve(r.curve, t)
+        return boxes.some(({ v, box }) => v !== a && v !== b && m.x > box.l - 2 && m.x < box.r + 2 && m.y > box.t - 2 && m.y < box.b + 2)
+      })
+      if (!behind) return
+      const ra = rowOf.get(a), rb = rowOf.get(b)
+      forced.set(i, ra === rb ? ['b', 'b'] : ra < rb ? ['b', 't'] : ['t', 'b'])
+    })
+    const plan = routes(drawn, forced)
+    const led = drawn.map((x, i) => ({ ...x, r: plan[i], i })).filter((x) => x.r.led)
+    const corners = new Map(ledRound(led, rows, rowOf).map((pts, k) => [led[k].i, pts]))
+    // Arrows that leave one card as a trunk and say the same thing say it once.
+    const said = new Set()
+    for (const [i, { l, a }] of drawn.entries()) {
+      const g = make('g', {}, svg)
+      let at
+      if (corners.has(i)) {
+        const line = rounded(corners.get(i))
+        make('path', { d: line.d, 'marker-end': 'url(#head)' }, g)
+        at = (t) => onLine(line.pts, t)
+      } else {
+        const c = plan[i].curve
+        make('path', { d: 'M' + c[0].x + ' ' + c[0].y + 'C' + c[1].x + ' ' + c[1].y + ' ' + c[2].x + ' ' + c[2].y + ' ' + c[3].x + ' ' + c[3].y, 'marker-end': 'url(#head)' }, g)
+        at = (t) => onCurve(c, t)
+      }
+      if (!l.label) continue
+      if (corners.has(i)) {
+        const once = a.card.id + ' ' + l.label
+        if (said.has(once)) continue
+        said.add(once)
+      }
+      const lg = make('g', {}, labels)
+      const t = make('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, lg, l.label)
+      const w = t.getComputedTextLength() + 18
+      // On the arrow, as near its middle as is clear of every card and label; then just beside it
+      // (a gap between cards is often narrower than the label).
+      let place = at(0.5)
+      const beside = [[0, 0], [w / 2 + 10, 0], [-w / 2 - 10, 0], [0, 18], [0, -18], [w / 2 + 10, 18], [-w / 2 - 10, 18], [w / 2 + 10, -18], [-w / 2 - 10, -18], [0, 36], [0, -36], [w + 20, 0], [-w - 20, 0]]
+      search: for (const [dx, dy] of beside) {
+        for (let step = 0; step <= 23; step++) {
+          // 0.5, then alternately a little before and a little after it, out to near both ends.
+          const p = at(0.5 + (step % 2 ? -1 : 1) * Math.ceil(step / 2) * 0.04), m = { x: p.x + dx, y: p.y + dy }
+          if (free({ l: m.x - w / 2, t: m.y - 11, r: m.x + w / 2, b: m.y + 11 })) { place = m; break search }
+        }
+      }
+      taken.push({ l: place.x - w / 2 - 2, t: place.y - 13, r: place.x + w / 2 + 2, b: place.y + 13 })
+      t.setAttribute('x', place.x)
+      t.setAttribute('y', place.y)
+      lg.insertBefore(make('rect', { x: place.x - w / 2, y: place.y - 11, width: w, height: 22, rx: 11 }, lg), t)
+    }
+  }
+
+  // ── panning and zooming ──
+  let zoom = 1, panX = 0, panY = 0
+  const show = () => {
+    world.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')'
+    view.style.backgroundPosition = panX + 'px ' + panY + 'px'
+    view.style.backgroundSize = 22 * zoom + 'px ' + 22 * zoom + 'px'
+    $('zoom').textContent = Math.round(zoom * 100) + '%'
+  }
+  const zoomAt = (f, cx, cy) => {
+    const z = Math.min(3, Math.max(0.2, zoom * f))
+    panX = cx - ((cx - panX) * z) / zoom
+    panY = cy - ((cy - panY) * z) / zoom
+    zoom = z
+    show()
+  }
+  function fit() {
+    const all = [...cards.values()]
+    if (!all.length) return show()
+    const x0 = Math.min(...all.map((v) => v.x)), y0 = Math.min(...all.map((v) => v.y))
+    const x1 = Math.max(...all.map((v) => v.x + v.el.offsetWidth)), y1 = Math.max(...all.map((v) => v.y + v.el.offsetHeight))
+    // Below the title and buttons, however many lines they take.
+    const top = document.querySelector('header').offsetHeight + 22
+    const wide = (innerWidth - 40) / (x1 - x0), tall = (innerHeight - top - 30) / (y1 - y0)
+    // Never so small that nothing can be read: a long board fills the width and is scrolled down.
+    zoom = Math.min(1, wide, Math.max(tall, 0.7))
+    panX = (innerWidth - (x1 - x0) * zoom) / 2 - x0 * zoom
+    panY = top + 10 - y0 * zoom
+    show()
+  }
+  view.addEventListener('wheel', (e) => {
+    e.preventDefault()
+    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY / 300), e.clientX, e.clientY)
+    else { panX -= e.deltaX; panY -= e.deltaY; show() }
+  }, { passive: false })
+
+  let drag = null
+  view.addEventListener('pointerdown', (e) => {
+    const card = e.target.closest('.card')
+    const handle = card && (e.target.closest('.card > h2') || !card.querySelector(':scope > h2'))
+    if (card && !handle) return // inside a card: select text, use its controls
+    view.setPointerCapture(e.pointerId)
+    if (card) {
+      const v = cards.get(card.dataset.id)
+      drag = { v, sx: e.clientX, sy: e.clientY, x: v.x, y: v.y }
+      card.classList.add('dragging')
+    } else {
+      drag = { sx: e.clientX, sy: e.clientY, x: panX, y: panY }
+      view.classList.add('panning')
+    }
+  })
+  view.addEventListener('pointermove', (e) => {
+    if (!drag) return
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy
+    if (drag.v) {
+      drag.v.x = Math.round(drag.x + dx / zoom)
+      drag.v.y = Math.round(drag.y + dy / zoom)
+      drag.v.el.style.left = drag.v.x + 'px'
+      drag.v.el.style.top = drag.v.y + 'px'
+      drawLinks()
+    } else {
+      panX = drag.x + dx
+      panY = drag.y + dy
+      show()
+    }
+  })
+  const drop = () => {
+    if (drag?.v) {
+      drag.v.el.classList.remove('dragging')
+      kept[drag.v.card.id] = { x: drag.v.x, y: drag.v.y }
+      keep()
+    }
+    drag = null
+    view.classList.remove('panning')
+  }
+  view.addEventListener('pointerup', drop)
+  view.addEventListener('pointercancel', drop)
+  addEventListener('keydown', (e) => {
+    if (e.target.closest?.('input, textarea, [contenteditable]')) return
+    if (e.key === 'f' || e.key === 'F') fit()
+    else if (e.key === '+' || e.key === '=') zoomAt(1.2, innerWidth / 2, innerHeight / 2)
+    else if (e.key === '-') zoomAt(1 / 1.2, innerWidth / 2, innerHeight / 2)
+  })
+  $('fit').onclick = fit
+  $('in').onclick = () => zoomAt(1.2, innerWidth / 2, innerHeight / 2)
+  $('out').onclick = () => zoomAt(1 / 1.2, innerWidth / 2, innerHeight / 2)
+  $('theme').onclick = () => {
+    const names = Object.keys(THEMES)
+    theme = names[(names.indexOf(theme) + 1) % names.length]
+    try { localStorage.setItem('yagura-board-theme', theme) } catch {}
+    applyTheme()
+    // Type and borders differ between themes, so cards are measured and arranged again.
+    place(true); fit()
+  }
+  $('reset').onclick = () => { for (const k of Object.keys(kept)) delete kept[k]; keep(); place(false); fit() }
+  // Pictures in cards change their height once loaded: the arrows follow.
+  for (const img of world.querySelectorAll('img')) img.addEventListener('load', drawLinks)
+  // Fonts arriving change what cards measure.
+  document.fonts?.ready.then(() => { place(true); fit() })
+
+  place(true)
+  fit()
+</script>
+</html>
+`
+}

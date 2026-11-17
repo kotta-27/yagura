@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { findLocalUrl } from '../agent'
 import { termTheme, themeById } from '../../../shared/themes'
+import { fontStacks } from '../fonts'
 import { closePane, flash, mayTakeFocus, state } from '../store'
 import type { Pane } from '../store'
 
@@ -15,15 +16,13 @@ let fit: FitAddon | undefined
 let observer: ResizeObserver | undefined
 const offs: (() => void)[] = []
 
-const FONT = "'JetBrains Mono Variable', 'Zen Kaku Gothic New', Menlo, monospace"
-
 onMounted(async () => {
   const host = el.value!
   const id = props.pane.id
   // xterm measures its cells when it opens; the font has to be there by then.
   await document.fonts.load(`13px 'JetBrains Mono Variable'`).catch(() => {})
   term = new Terminal({
-    fontFamily: FONT,
+    fontFamily: fontStacks(state.config).term,
     fontSize: 13,
     lineHeight: 1.22,
     cursorBlink: true,
@@ -95,6 +94,16 @@ watch(
 watch(
   () => state.config.theme,
   (id) => term && (term.options.theme = termTheme(themeById(id))),
+)
+
+// Another font has other cells: the shell is told its new size.
+watch(
+  () => state.config.font_mono,
+  () => {
+    if (!term) return
+    term.options.fontFamily = fontStacks(state.config).term
+    if (el.value && el.value.offsetWidth > 0) fit?.fit()
+  },
 )
 
 onBeforeUnmount(() => {

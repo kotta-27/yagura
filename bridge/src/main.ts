@@ -20,6 +20,8 @@ import { homedir, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
+import { boardHtml, boardSlug } from "./board.ts";
+import { BOARD_GUIDE, partsBoard, partsReference } from "./board-parts.ts";
 
 type Cmd =
   | { cmd: "spawn"; id: string; cwd: string; prompt?: string; images?: string[]; mode?: PermissionMode; model?: string; resume?: string; preview?: boolean; browser?: boolean; baseline?: string }
@@ -52,6 +54,11 @@ type Cmd =
 
 type ImageRef = { path: string; mediaType: string };
 type Rect = { x: number; y: number; w: number; h: number };
+
+// A packaged app runs this script with its own binary as Node (ELECTRON_RUN_AS_NODE). That is for this
+// process only: left in the environment, every command an agent runs would inherit it, and any Electron
+// program it starts (an app under development, `code`) would come up as plain Node instead.
+delete process.env.ELECTRON_RUN_AS_NODE;
 
 const IMAGE_DIR = join(tmpdir(), "yagura-images");
 mkdirSync(IMAGE_DIR, { recursive: true });
@@ -412,6 +419,80 @@ function browserTools(id: string) {
 /** Tools that only look at or move around the page, and so need no approval. */
 const QUIET_BROWSER_TOOLS = ["browser_snapshot", "browser_screenshot", "browser_scroll", "browser_wait_for", "browser_visit", "browser_record_start", "browser_record_stop"].map((t) => `mcp__yagura__${t}`);
 
+// ── whiteboards: what an agent draws to explain something, shown beside the conversation ──
+
+const STATE_DIR = process.env.YAGURA_STATE_DIR ?? join(homedir(), ".yagura");
+
+const CARD = z.object({
+  id: z.string().min(1).max(60).describe("Stays the same when the board is drawn again, so the card keeps the place the user dragged it to"),
+  title: z.string().max(200).optional(),
+  html: z
+    .string()
+    .max(40_000)
+    .optional()
+    .describe("The card's content as HTML, using the board's classes (see the tool's description)"),
+  text: z.string().max(20_000).optional().describe("Plain text instead of html, shown as written"),
+  x: z.number().optional(),
+  y: z.number().optional(),
+  w: z.number().min(120).max(1600).optional().describe("Width in px; leave out to fit the content"),
+  color: z.enum(["yellow", "blue", "green", "pink", "purple", "gray", "white"]).optional(),
+});
+
+function whiteboardTool(id: string) {
+  return tool(
+    "whiteboard",
+    "Draws a whiteboard in the pane beside this conversation (the preview), to explain something visually instead of with long text: " +
+      "a design or a screen mock-up, how parts of a system connect, a flow, options side by side, a plan. " +
+      "Cards (sticky notes) hold HTML and `links` draw labelled arrows between cards. The user can pan, zoom and drag cards. " +
+      "Call it again with the same `name` to update the board: cards keep their ids, and the places the user dragged them to. " +
+      "Use it when the user asks for a board, notes, a diagram or a picture of something, or when a picture explains better than prose. " +
+      BOARD_GUIDE,
+    {
+      name: z.string().min(1).max(80).describe("The board's title; the same name updates the same board"),
+      cards: z.array(CARD).min(1).max(40),
+      links: z.array(z.object({ from: z.string(), to: z.string(), label: z.string().max(80).optional() })).max(80).optional(),
+      theme: z
+        .enum(["note", "ink", "draft"])
+        .optional()
+        .describe("Only when the user asks for a look: note = sticky notes on paper (default), ink = dark panels like yagura itself, draft = a drafting sheet. The user's own choice on the board wins"),
+    },
+    async ({ name, cards, links, theme }) => {
+      const slug = boardSlug(name);
+      const dir = join(STATE_DIR, "boards", id.replace(/[^\w-]/g, ""));
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, `${slug}.html`);
+      writeFileSync(path, boardHtml({ title: name, cards, links }, `${id}/${slug}`, theme));
+      emit({ ev: "preview", id, url: path, width: null });
+      const unknown = (links ?? []).flatMap((l) => [l.from, l.to]).filter((c) => !cards.some((k) => k.id === c));
+      const note = unknown.length ? ` Links to cards that are not on the board were left out: ${[...new Set(unknown)].join(", ")}.` : "";
+      return { content: [{ type: "text", text: `Drew "${name}" (${cards.length} card${cards.length === 1 ? "" : "s"}) in the pane beside the conversation: ${path}.${note}` }] };
+    },
+  );
+}
+
+/** How each part of a board is written; asked for once before drawing, so the tool's own description stays short. */
+function whiteboardPartsTool(id: string) {
+  return tool(
+    "whiteboard_parts",
+    "Lists the parts a whiteboard card can be built from — notes, tables, charts, diagrams, choices, screen mock-ups — with the HTML of each. " +
+      "Call it once before your first whiteboard in a conversation. `show: true` also draws them all on a board beside the conversation, " +
+      "for when the user asks what a board can show.",
+    { show: z.boolean().optional() },
+    async ({ show }) => {
+      let shown = "";
+      if (show) {
+        const dir = join(STATE_DIR, "boards", id.replace(/[^\w-]/g, ""));
+        mkdirSync(dir, { recursive: true });
+        const path = join(dir, "whiteboard-parts.html");
+        writeFileSync(path, boardHtml(partsBoard(), `${id}/whiteboard-parts`));
+        emit({ ev: "preview", id, url: path, width: null });
+        shown = `\n\nShown on a board beside the conversation: ${path}`;
+      }
+      return { content: [{ type: "text", text: partsReference() + shown }] };
+    },
+  );
+}
+
 // Lets an agent show a page in the web pane beside it. Only hosts that act on the
 // "preview" event ask for it, so the tool never claims what did not happen.
 function previewServer(id: string, browser: boolean) {
@@ -419,6 +500,8 @@ function previewServer(id: string, browser: boolean) {
     name: "yagura",
     version: "1.0.0",
     tools: [
+      whiteboardTool(id),
+      whiteboardPartsTool(id),
       ...(browser ? browserTools(id) : []),
       tool(
         "preview",
@@ -472,6 +555,14 @@ function baselineHooks(id: string, dir: string): Partial<Record<HookEvent, HookC
   };
 }
 
+/**
+ * Reviews run in a subagent: the conversation keeps to the work, the review's dozens of reads stay out
+ * of it, and the reviewer comes to the code without the conversation's view of it. Asked for here
+ * rather than left to each user's CLAUDE.md, so every agent yagura starts does it.
+ */
+const REVIEW_IN_SUBAGENT = `# Code review
+When asked to review code (a pull request, a diff, a branch or files, including through the code-review skill or /code-review), don't review it in this conversation. Start a subagent with the Agent tool instead: give it the target (the PR's URL or number, the branch, or the files), the goal and anything the user asked to focus on, have it use the code-review skill if it is available, and tell it to report findings rather than edit files or post comments. When it reports, relay its findings, saying which you would act on. Review in this conversation only when the user asks for that.`;
+
 function spawn(c: Extract<Cmd, { cmd: "spawn" }>) {
   const inbox = new Inbox();
   const pending = new Map<string, Pending>();
@@ -484,12 +575,12 @@ function spawn(c: Extract<Cmd, { cmd: "spawn" }>) {
       permissionMode: c.mode ?? "default",
       includePartialMessages: true,
       promptSuggestions: true,
-      systemPrompt: { type: "preset", preset: "claude_code" },
+      systemPrompt: { type: "preset", preset: "claude_code", append: REVIEW_IN_SUBAGENT },
       // Questions come back as plain text; the TUI has no picker for them yet.
       disallowedTools: ["AskUserQuestion"],
       // Clicking and typing go through approval like any other tool: the page may be signed in somewhere.
       ...(c.preview
-        ? { mcpServers: { yagura: previewServer(c.id, !!c.browser) }, allowedTools: ["mcp__yagura__preview", ...(c.browser ? QUIET_BROWSER_TOOLS : [])] }
+        ? { mcpServers: { yagura: previewServer(c.id, !!c.browser) }, allowedTools: ["mcp__yagura__preview", "mcp__yagura__whiteboard", "mcp__yagura__whiteboard_parts", ...(c.browser ? QUIET_BROWSER_TOOLS : [])] }
         : {}),
       ...(c.baseline ? { hooks: baselineHooks(c.id, c.baseline) } : {}),
       canUseTool: (toolName, input, opts) =>

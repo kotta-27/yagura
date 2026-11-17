@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEvent, distinctTitles, fmtDuration, groupEntries, isSubagent, outputGist, plural, turnChanges, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, toolById } from '../src/renderer/src/agent.ts'
+import { applyEvent, distinctTitles, fmtDuration, groupEntries, isSubagent, modelLabel, outputGist, plural, turnChanges, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, toolById } from '../src/renderer/src/agent.ts'
 
 function session() {
   const a = newAgent('x', '/w', '', 'default')
@@ -123,6 +123,8 @@ test('a run of quiet tool calls is one block; edits and subagents stand alone', 
   assert.equal(groupSummary([one('WebSearch'), one('WebFetch'), one('WebFetch')] as any), 'Searched the web once, fetched 2 URLs')
   const browser = [one('mcp__yagura__browser_snapshot'), one('mcp__yagura__browser_click'), one('mcp__yagura__browser_type')]
   assert.equal(groupSummary([one('mcp__yagura__preview'), ...browser] as any), 'Showed a preview, used the preview 3 times')
+  assert.equal(groupSummary([one('Read', { file_path: '/a' }), one('mcp__yagura__whiteboard')] as any), 'Read 1 file, drew a whiteboard')
+  assert.equal(groupSummary([one('mcp__yagura__whiteboard_parts'), one('mcp__yagura__whiteboard')] as any), 'Looked up the whiteboard parts, drew a whiteboard')
 })
 
 test('browser tool calls name what they act on', async () => {
@@ -212,4 +214,63 @@ test('a guess at the next message is kept until the next request', () => {
   assert.equal(a.suggestion, 'run the tests')
   ev({ ev: 'user', text: 'something else' })
   assert.equal(a.suggestion, null)
+})
+
+test('the model chip says which model Default is', () => {
+  const models = [
+    { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' },
+    { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: '' },
+    { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', description: '' },
+    { value: 'claude-opus-4-8', resolvedModel: 'claude-opus-4-8', displayName: 'Opus 4.8', description: '' },
+  ]
+  assert.equal(modelLabel(models, 0, null), 'Default (Opus 5.5)', 'before the session starts: what Default stands for')
+  assert.equal(modelLabel(models, 0, 'default'), 'Default (Opus 5.5)', 'just switched back to Default')
+  assert.equal(modelLabel(models, 0, 'claude-opus-4-8'), 'Default (Opus 4.8)', 'what the session reported running wins')
+  assert.equal(modelLabel(models, 0, 'claude-new-model'), 'Default (claude-new-model)', 'a model not in the list goes by its id')
+  assert.equal(modelLabel(models, 2, 'claude-sonnet-5-5'), 'Sonnet 5.5', 'other choices name themselves')
+  assert.equal(modelLabel([{ value: 'default', displayName: 'Default', description: '' }], 0, null), 'Default', 'nothing to say when Default does not tell')
+  assert.equal(modelLabel([], -1, 'claude-opus-5-5'), 'claude-opus-5-5', 'no list yet')
+  assert.equal(modelLabel([], -1, null), 'default')
+})
+
+test('a command run with ! shows its output as it comes, then how it ended', async () => {
+  const { plainText } = await import('../src/renderer/src/agent.ts')
+  const { a, ev } = session()
+  ev({ ev: 'shell_start', runId: 's1', command: 'npm test' })
+  const run = a.entries.at(-1)!
+  assert.equal(run.kind, 'shell')
+  ev({ ev: 'shell_output', runId: 's1', text: 'ok 1\n' })
+  ev({ ev: 'shell_output', runId: 's1', text: '\x1b[32mok 2\x1b[0m\n' })
+  assert.ok(run.kind === 'shell' && run.running && run.output === 'ok 1\n\x1b[32mok 2\x1b[0m\n')
+  assert.equal(plainText(run.kind === 'shell' ? run.output : ''), 'ok 1\nok 2\n', '色の指定は表示から外す')
+  ev({ ev: 'shell_done', runId: 's1', output: 'ok 1\nok 2\n', code: 0, ms: 1200 })
+  assert.ok(run.kind === 'shell' && !run.running && run.code === 0 && run.ms === 1200)
+  assert.equal(a.phase, 'running', 'Claude の状態は変えない')
+})
+
+test('what a ! command showed goes along with the next message, once', () => {
+  const { a, ev } = session()
+  ev({ ev: 'shell_start', runId: 's1', command: 'git status' })
+  ev({ ev: 'shell_done', runId: 's1', output: 'nothing to commit\n', code: 0, ms: 30 })
+  ev({ ev: 'shell_start', runId: 's2', command: 'false' })
+  ev({ ev: 'shell_done', runId: 's2', output: '', code: 1, ms: 5 })
+  ev({ ev: 'shell_start', runId: 's3', command: 'sleep 99' })
+  ev({ ev: 'shell_done', runId: 's3', output: '', code: null, signal: 'SIGTERM', ms: 900 })
+  assert.deepEqual(a.shellNotes, [
+    'The user ran a shell command in the working directory: `git status` (exit code 0)\n```\nnothing to commit\n```',
+    'The user ran a shell command in the working directory: `false` (exit code 1)\n(no output)',
+    'The user ran a shell command in the working directory: `sleep 99` (stopped (SIGTERM))\n(no output)',
+  ])
+  // Sent (the message's own event comes back): they went with it, and do not go again.
+  ev({ ev: 'user', text: 'why?' })
+  assert.deepEqual(a.shellNotes, [])
+})
+
+test('a long output goes along cut to its end', async () => {
+  const { SHELL_NOTE_MAX } = await import('../src/renderer/src/agent.ts')
+  const { a, ev } = session()
+  ev({ ev: 'shell_start', runId: 's1', command: 'seq 100000' })
+  ev({ ev: 'shell_done', runId: 's1', output: 'x'.repeat(SHELL_NOTE_MAX) + 'THE END', code: 0, ms: 5 })
+  assert.match(a.shellNotes[0], /… \(earlier output left out\)\nx+THE END\n```$/)
+  assert.ok(a.shellNotes[0].length < SHELL_NOTE_MAX + 200)
 })

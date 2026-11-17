@@ -10,7 +10,7 @@ export default async ({ page, assert, shot, config, main, eventually, send }) =>
   await page.locator('.sidebar .full footer button', { hasText: 'Settings' }).click()
   const selects = page.locator('dialog select')
   const isOpen = (i) => selects.nth(i).evaluate((el) => el.matches(':open'))
-  assert.equal(await selects.count(), 4)
+  assert.equal(await selects.count(), 6, '新しいタブ・モデル・権限・音・フォント 2 つ')
   assert.equal(await selects.first().evaluate((el) => getComputedStyle(el).appearance), 'base-select')
 
   // A theme repaints the page at once and is kept; the arrow keys walk the pictures.

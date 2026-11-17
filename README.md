@@ -81,6 +81,8 @@ npm run build && npm start     # for development: npm run dev (renderer on local
 
 Link the launcher onto your PATH (`ln -s "$PWD/app/bin/yagura-app" ~/.local/bin/`, from the repository root), and
 typing `yagura-app` in a folder opens a space for it (if the app is running, the space is added to the open window).
+Started from Claude Code's shell (an agent running `yagura-app`), yagura takes the time zone from your login shell rather
+than the `TZ=UTC` that shell has, so times such as the usage limit's reset stay in your own zone.
 
 `npm run dist` (in `app/`) builds `app/dist/mac-arm64/yagura.app`, which carries the bridge with it and needs no Node
 installed. Once it is there, `yagura-app` opens it, so the Dock and `⌘Tab` show yagura rather than Electron. It runs
@@ -140,6 +142,14 @@ Hovering a space in the sidebar shows Rename and Delete buttons at its top right
 Deleting closes all its tabs: agent conversations are lost and terminals exit (you're asked first if there's anything in it).
 The folder's files, and a worktree's folder and branch, are left alone. The last space can't be deleted.
 
+### Tabs in a preview
+
+A preview can hold several pages as tabs: `+` at the right end of its bar opens a new tab beside the current one.
+With two or more, a row of tabs shows above the bar; click one to bring it forward, and `×` (or a middle click) closes it.
+Pages behind stay loaded, so one comes back as it was left. The tabs are remembered with the layout.
+The screen size is the pane's, shared by its tabs. Agents' browser tools, `⌘R`, `⌘[` `⌘]` and `⌘L` act on the tab in front,
+and a page an agent shows opens in that tab.
+
 ### Preview screen sizes (responsive)
 
 A preview can lay out a page at a different screen width than the pane's. The button right of the URL field chooses
@@ -154,7 +164,8 @@ Phone and tablet sizes are just windows of that width: touch input and mobile us
 An agent can use the page in the preview of its tab: read it (the elements it can act on, numbered, and the text),
 take a screenshot, click, type into fields (one key at a time, so pages that check each key see it typed; or choose in a `<select>`),
 press keys, scroll, and wait until some text shows or goes away (an answer streaming in, a spinner) instead of looking again and again. Ask it to "click Sign up
-in the preview and check the form", say. Clicks and keys are made inside the page, so they never touch the window's own focus:
+in the preview and check the form", say. An arrow in the accent colour shows the agent's pointer: it glides to what it clicks
+(or to the field it types into), presses, and the click lands as it arrives; it fades after a few seconds idle. Clicks and keys are made inside the page, so they never touch the window's own focus:
 what you are typing in the agent's input stays yours, even while the agent types into the page. (The page sees them as
 script-made events with a user gesture; a page that only accepts trusted events won't react.)
 It can also go through several pages at once (`browser_visit`, given route paths such as `/sign-in` or URLs) and report,
@@ -175,6 +186,18 @@ Reading, screenshots, scrolling, waiting, visiting and recording need no approva
 (the page may be signed in somewhere), unless the permission mode or "always allow" says otherwise.
 With no preview in its tab the agent is told to open one first. Pages inside iframes can't be acted on yet. App only (not the TUI).
 
+### Whiteboards
+
+Ask an agent to explain something on a board ("draw the sign-in flow on a whiteboard", "show me a mock-up of this screen")
+and it draws one in the preview beside the conversation, like an artifact: cards (sticky notes) of HTML — notes, tables,
+code, inline SVG diagrams, mock-ups of screens — with arrows between them. Drag the background to move around, `⌘`+scroll
+(or `+` / `−`) to zoom, `F` to fit, and drag a card by its title to rearrange it. When the agent draws the same board again
+(an update), the cards you moved stay where you put them; "Rearrange" puts them back. Cards are built from ready-made parts, so boards look alike whoever draws them: notes and callouts, tables, big numbers and bars,
+sequence diagrams, layers, trees and timelines, choices with pros and cons, and screen mock-ups with their controls
+(ask "show me the whiteboard parts" to see them all on a board). "Theme" on the board switches its look, for every board: Note (sticky notes on paper), Ink (dark panels, like yagura itself)
+or Draft (a drafting sheet). Boards are files
+(`~/.yagura/boards/<pane>/<name>.html`), so they open in any browser too. The tool needs no approval.
+
 ### Previewing claude.ai pages (Claude Design and others)
 
 The preview is ordinary Chromium, so `https://claude.ai/artifact/…` opens as is.
@@ -182,6 +205,16 @@ Sign in to claude.ai inside the pane once (it is remembered).
 When an agent mentions an artifact URL in an answer or tool result, that becomes its preview target (`⇧⌘P`),
 and clicking such a link in the conversation opens it in the preview beside it. `localhost` links work the same; `⌘`-click opens a link in your browser.
 "Open in new tab" links inside a page open in the same pane; popups with a size (sign-in windows and the like) open in a separate window.
+
+### Issue and pull request numbers
+
+`#123` in what an agent writes becomes a link. Hovering it (or focusing it with the keyboard) shows a card: open, draft,
+merged or closed, the repository and number, the title, the author and when it was last updated. Clicking it opens it
+on GitHub. The number is looked up in the repository of the agent's folder (the default `gh repo set-default` chose,
+else the `upstream` remote, else `origin`) with the [GitHub CLI](https://cli.github.com), which must be installed and
+signed in (`gh auth login`); an ssh alias in the remote (`git@github-work:…`) is followed to its host. Only github.com
+and hosts gh is signed in to are asked, and only a page on that host is opened. Numbers inside code, inside a link's text,
+or stuck to letters or in a path or query (`abc#1`, `page/#2`, `?x=#3`, `#1a2b3c`) are left alone.
 
 ### What agents are doing, in the sidebar
 
@@ -211,7 +244,22 @@ The terminal follows, and so does the terminal version: it reads the same settin
 (Settings → Theme there too, `←` `→` to switch). Themes live in `app/src/shared/themes.json`, shared by both;
 to add one, append an entry with every colour of the palette (the TUI picks it up on its next build).
 
+### Fonts
+
+Settings → Interface font and Code and terminal font choose from the fonts installed on the Mac (the second lists only
+monospaced ones); each name in the list is shown in its own font, and picking one applies it at once, terminals included.
+Beside the open list, a sample is drawn in the font under the pointer (or reached with the arrow keys): interface text and
+Japanese for the interface font; code that tells `0O` `1lI` apart, a command and Japanese for the other. Looking chooses nothing.
+Japanese a chosen font lacks is drawn in Zen Kaku Gothic New, as by default. "Default" goes back to JetBrains Mono.
+App only: the terminal version is drawn in its terminal's font.
+
 ### The agent input
+
+`!` at the start makes the input a shell command (`!git status`): the `!` becomes the input's mark, the box turns the
+warning colour, and `Enter` runs it in the agent's folder instead of sending it to Claude (`Backspace` in the empty input
+goes back to a message). Its output shows in the conversation as it comes (`Esc` stops it, and what it started), and is kept
+with the conversation. What it printed (its last 4,000 characters) goes along with your next message, so Claude knows
+what you saw, as in Claude Code.
 
 `@` completes file names from the pane's folder (`Tab` / `Enter` inserts, `Esc` closes).
 With git it uses `git ls-files` (untracked files included, ignored ones excluded); without git it walks the folder.
@@ -228,6 +276,8 @@ Edits (Edit / Write) and subagents are not folded; they keep a row each. Runs in
 Each subagent an agent starts gets one row: its type, task, tool count, tokens and elapsed time, with a line below it
 that shows what it's doing now (and the start of its report once done). Rows don't mix however many run in parallel.
 Click a row to see the prompt it was given, its tool calls and its report (markdown). Subagents started by a subagent nest inside it.
+Asked for a code review (a pull request, a diff, `/code-review`), an agent hands it to a subagent and relays the findings,
+saying which it would act on, so the review's reading stays out of the conversation. Say so to have it review in the conversation instead.
 
 | Mark | Meaning |
 |---|---|

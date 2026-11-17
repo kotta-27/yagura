@@ -28,6 +28,21 @@ export type BrowserRequest = {
   filmstrip?: number
 }
 type Image = { data: string; mediaType: string }
+/**
+ * Where an action happens in the page, for the window to show over the preview as it happens (the
+ * page itself is never drawn on, so screenshots and recordings stay as the page is). In the page's
+ * CSS px; `vw` is the page's width in those, to scale them to the pane. `travel` is how long the
+ * shown cursor takes to get there; the click (or the typing) waits that long, so it lands as it arrives.
+ */
+export type PageMark =
+  | { kind: 'click'; x: number; y: number; box: Rect; vw: number; travel: number }
+  | { kind: 'type'; box: Rect; vw: number; travel: number }
+  | { kind: 'press'; key: string }
+
+/** How long the preview's cursor glides to where an agent clicks or types (see PageMark). */
+export const CURSOR_TRAVEL_MS = 320
+type Rect = { x: number; y: number; width: number; height: number }
+type Mark = (m: PageMark) => void
 /** `parts`, when given, is the whole answer in order: text and pictures interleaved. */
 export type BrowserReply = { ok: boolean; text: string; image?: Image; parts?: ({ text: string } | { image: Image })[] }
 
@@ -120,7 +135,7 @@ const FIND = (target: { ref?: number; selector?: string }) => `(() => {
   const x = b.left + b.width / 2, y = b.top + b.height / 2
   const hit = document.elementFromPoint(x, y)
   const name = (e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + ' "' + (e.getAttribute('aria-label') || e.innerText || e.value || '').replace(/\\s+/g, ' ').trim().slice(0, 40) + '"'
-  return { x, y, name: name(el), covered: hit && hit !== el && !el.contains(hit) && !hit.contains(el) ? name(hit) : null, tag: el.tagName.toLowerCase() }
+  return { x, y, box: { x: b.left, y: b.top, width: b.width, height: b.height }, vw: innerWidth, name: name(el), covered: hit && hit !== el && !el.contains(hit) && !hit.contains(el) ? name(hit) : null, tag: el.tagName.toLowerCase() }
 })()`
 
 /** The element a request names, or null (in the page). */
@@ -468,12 +483,13 @@ async function find(wc: WebContents, r: BrowserRequest) {
   if (r.ref === undefined && !r.selector) throw new Error('Give `ref` (a number from browser_snapshot) or `selector`')
   const at = await inPage(wc, FIND({ ref: r.ref, selector: r.selector }))
   if (at.error) throw new Error(at.error)
-  return at as { x: number; y: number; name: string; covered: string | null; tag: string }
+  return at as { x: number; y: number; box: Rect; vw: number; name: string; covered: string | null; tag: string }
 }
 
-async function press(wc: WebContents, spec: string): Promise<string> {
+async function press(wc: WebContents, spec: string, mark: Mark): Promise<string> {
   const k = keyEventOf(spec)
   if (!k) throw new Error(`Unknown key: ${spec}. Use names such as Enter, Tab, Escape, ArrowDown, or one character, with Shift+ / Control+ / Alt+ / Meta+ in front`)
+  mark({ kind: 'press', key: spec })
   const r = await inPage(wc, PRESS(k), true)
   return r.did ? ` (${r.did})` : ''
 }
@@ -1061,7 +1077,7 @@ async function screenshot(wc: WebContents, widest = MAX_SHOT_WIDTH): Promise<Bro
   }
 }
 
-async function run(wc: WebContents, r: BrowserRequest): Promise<BrowserReply> {
+async function run(wc: WebContents, r: BrowserRequest, mark: Mark): Promise<BrowserReply> {
   switch (r.action) {
     case 'snapshot':
       return { ok: true, text: await snapshot(wc) }
@@ -1069,6 +1085,8 @@ async function run(wc: WebContents, r: BrowserRequest): Promise<BrowserReply> {
       return screenshot(wc)
     case 'click': {
       const at = await find(wc, r)
+      mark({ kind: 'click', x: at.x, y: at.y, box: at.box, vw: at.vw, travel: CURSOR_TRAVEL_MS })
+      await sleep(CURSOR_TRAVEL_MS)
       const done = await inPage(wc, CLICK({ ref: r.ref, selector: r.selector }), true)
       if (done.error) throw new Error(done.error)
       await settle(wc)
@@ -1079,15 +1097,17 @@ async function run(wc: WebContents, r: BrowserRequest): Promise<BrowserReply> {
       const at = await find(wc, r)
       const text = r.text ?? ''
       const keys = [...text].map((ch) => keyEventOf(ch))
+      mark({ kind: 'type', box: at.box, vw: at.vw, travel: CURSOR_TRAVEL_MS })
+      await sleep(CURSOR_TRAVEL_MS)
       const typed = await inPage(wc, TYPE({ ref: r.ref, selector: r.selector }, text, keys), true, SCRIPT_TIMEOUT + keys.length * KEY_GAP * 4)
       if (typed.error) throw new Error(`${typed.error}: ${at.name}`)
       let done = typed.selected !== undefined ? `Chose "${typed.selected}" in ${at.name}.` : `Typed ${JSON.stringify(text)} into ${at.name}.`
-      if (r.submit) done += ` Pressed Enter${await press(wc, 'Enter')}.`
+      if (r.submit) done += ` Pressed Enter${await press(wc, 'Enter', mark)}.`
       await settle(wc)
       return { ok: true, text: `${done}\n\n${await snapshot(wc)}` }
     }
     case 'press': {
-      const did = await press(wc, r.key ?? '')
+      const did = await press(wc, r.key ?? '', mark)
       await settle(wc)
       return { ok: true, text: `Pressed ${r.key}${did}.\n\n${await snapshot(wc)}` }
     }
@@ -1118,10 +1138,10 @@ async function run(wc: WebContents, r: BrowserRequest): Promise<BrowserReply> {
 }
 
 /** Carries out one request in a web pane's page; failures come back as text the agent can act on. */
-export async function actInPage(wc: WebContents | undefined, r: BrowserRequest): Promise<BrowserReply> {
+export async function actInPage(wc: WebContents | undefined, r: BrowserRequest, mark: Mark = () => {}): Promise<BrowserReply> {
   if (!wc || wc.isDestroyed()) return { ok: false, text: 'The preview has closed' }
   try {
-    return await run(wc, r)
+    return await run(wc, r, mark)
   } catch (err) {
     return { ok: false, text: err instanceof Error ? err.message : String(err) }
   }
