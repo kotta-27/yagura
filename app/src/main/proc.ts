@@ -2,8 +2,11 @@
 // run one and hear how it went. Always a program and its arguments, never a line for a shell to read.
 import { execFile } from 'node:child_process'
 
-/** Variables that describe the program yagura was started from (Claude Code, Electron, tmux…), not the user's world. */
-const FOREIGN = /^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|ELECTRON_|HERDR_|TMUX|TERM_PROGRAM)/
+/**
+ * Variables that describe the program yagura was started from (Claude Code, Electron, tmux…), not the user's world.
+ * Also the folder yagura was started for: left in a shell, `yagura-app` run there would open that folder, not the shell's.
+ */
+const FOREIGN = /^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|ELECTRON_|HERDR_|TMUX|TERM_PROGRAM|YAGURA_CWD$|INIT_CWD$)/
 
 /**
  * The environment a child gets: `base` without what describes another host program, the login

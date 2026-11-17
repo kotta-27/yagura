@@ -36,6 +36,8 @@ if (process.env.YAGURA_STATE_DIR) app.setPath('userData', join(STATE_DIR, 'elect
 
 /** The folder yagura was started for: given outright, or where the command was run. */
 const LAUNCH_DIR = process.env.YAGURA_CWD ?? process.env.INIT_CWD ?? null
+/** Whether the launch folder's space is still to be opened: once, on the first load, not on every reload of the page. */
+let launchPending = LAUNCH_DIR !== null
 
 // One yagura per user: starting it again brings the window forward and opens that folder's space.
 if (!app.requestSingleInstanceLock({ cwd: LAUNCH_DIR })) {
@@ -392,7 +394,9 @@ ipcMain.handle('state', () => {
     const events = readTranscript(id)
     if (events.length) dormantLogs.set(id, events)
   }
-  return stateFor(workspace)
+  const state = stateFor(workspace)
+  launchPending = false
+  return state
 })
 
 const stateFor = (workspace: unknown) => ({
@@ -409,7 +413,7 @@ const stateFor = (workspace: unknown) => ({
   home: homedir(),
   cwd: LAUNCH_DIR ?? homedir(),
   /** Whether a folder was asked for (then its space is opened even if others were saved). */
-  launched: LAUNCH_DIR !== null,
+  launched: launchPending,
   bridgeError,
 })
 ipcMain.on('workspace:save', (_e, value: unknown) => writeJson('app-workspace.json', value))

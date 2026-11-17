@@ -12,6 +12,11 @@ test('a child gets the user\'s environment, not the host program\'s', () => {
   assert.deepEqual(env, { HOME: '/Users/me', LANG: 'ja_JP.UTF-8', PATH: '/opt/homebrew/bin:/usr/bin' })
 })
 
+test('a child is not told the folder yagura was started for: yagura-app run in its shell opens the shell\'s folder', () => {
+  const env = childEnvOf({ HOME: '/h', YAGURA_CWD: '/work/other', INIT_CWD: '/work/other', YAGURA_STATE_DIR: '/s' }, '/bin')
+  assert.deepEqual(env, { HOME: '/h', PATH: '/bin', YAGURA_STATE_DIR: '/s' })
+})
+
 test('extra variables are added last; one set to undefined is taken away', () => {
   const env = childEnvOf({ HOME: '/h', GH_ENTERPRISE_TOKEN: 'secret' }, '/bin', { TERM: 'dumb', GH_ENTERPRISE_TOKEN: undefined, TERM_PROGRAM: 'yagura' })
   assert.deepEqual(env, { HOME: '/h', PATH: '/bin', TERM: 'dumb', TERM_PROGRAM: 'yagura' }, 'yagura 自身が渡すものは消さない')
