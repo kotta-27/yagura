@@ -167,6 +167,32 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   .swatches { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 10px; }
   .swatches > * { display: grid; gap: 4px; font-size: 12px; line-height: 1.35; color: var(--dim); }
   .swatches > *::before { content: ''; width: 56px; height: 34px; border-radius: 6px; background: var(--c); border: 1px solid var(--rule); }
+  /* Charts, drawn from table.chart by the script below (a table until then). A series keeps its hue, in this order (checked for
+     colour blindness against the light and the dark surface); text stays in the ink colours, the hue is on the mark beside it. */
+  :root { --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; }
+  .s1 { --c: var(--s1); } .s2 { --c: var(--s2); } .s3 { --c: var(--s3); } .s4 { --c: var(--s4); } .s5 { --c: var(--s5); } .s6 { --c: var(--s6); }
+  figure.chart { margin: 0 0 10px; }
+  svg.chart { overflow: visible; }
+  svg.chart text { font-size: 11.5px; fill: var(--dim); font-variant-numeric: tabular-nums; }
+  svg.chart .grid { stroke: var(--rule); }
+  svg.chart .base { stroke: color-mix(in srgb, var(--ink) 28%, transparent); }
+  svg.chart text.value { fill: var(--ink); font-weight: 600; }
+  svg.chart .hit { fill: transparent; }
+  svg.chart.line .series { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  svg.chart.line .wash { fill: var(--c); opacity: 0.1; }
+  svg.chart.line .end { fill: var(--c); stroke: var(--bg); stroke-width: 2; }
+  svg.chart.column .bar, svg.chart.share .bar { fill: var(--c); }
+  svg.chart.share text.in { fill: #fff; font-weight: 700; }
+  svg.chart.share text.in.s4 { fill: #0b0b0b; }
+  .legend { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 6px; font-size: 12px; color: var(--dim); }
+  .legend > *::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--c); vertical-align: -1px; }
+  .spark { display: block; margin-top: 3px; }
+  .spark svg { overflow: visible; }
+  .spark polyline { fill: none; stroke: var(--dim); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+  .spark circle { fill: var(--s1); stroke: var(--bg); stroke-width: 1.5; }
+  /* A heat map: the script gives each number --p, how big it is among the others (8 to 85). */
+  .card table.heat td:not(:first-child) { text-align: center; font-variant-numeric: tabular-nums; background: color-mix(in oklab, var(--s1) calc(var(--p, 0) * 1%), var(--surface)); }
+  .card table.heat td.hot { color: #fff; font-weight: 600; }
 
   /* More diagrams. */
   .layers { display: grid; gap: 5px; width: max-content; min-width: 240px; max-width: 100%; margin: 0 0 10px; }
@@ -191,6 +217,15 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   .card ol.stepper > li.done::before { content: '✓'; background: var(--ok); border-color: var(--ok); color: var(--surface); }
   .card ol.stepper > li.on { color: var(--ink); font-weight: 700; }
   .card ol.stepper > li.on::before { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+  /* A schedule, drawn from ol.gantt by the script below: a row a task, a column a period of data-scale. */
+  div.gantt { display: grid; grid-template-columns: max-content repeat(var(--n), minmax(44px, 1fr)); min-width: 300px; margin: 0 0 10px; font-size: 12.5px; }
+  div.gantt > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 26px; }
+  div.gantt > div > * { grid-row: 1; }
+  div.gantt > div > span { padding-right: 12px; white-space: nowrap; }
+  div.gantt s { align-self: stretch; text-decoration: none; border-left: 1px solid var(--rule); }
+  div.gantt > .scale { min-height: 20px; color: var(--dim); font-size: 11.5px; }
+  div.gantt > .scale s { padding-left: 6px; white-space: nowrap; }
+  div.gantt i { height: 12px; margin: 0 3px; border-radius: 4px; background: var(--c, var(--s1)); }
 
   /* Decisions. */
   .options { display: flex; gap: 10px; align-items: stretch; margin: 0 0 10px; }
@@ -204,6 +239,21 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   .card ul.pros > li::before, .card ul.cons > li::before { position: absolute; left: 2px; font-weight: 700; }
   .card ul.pros > li::before { content: '+'; color: var(--ok); }
   .card ul.cons > li::before { content: '−'; color: var(--bad); }
+  /* Two axes, four corners: a thing at --x, --y (0 to 100) is a dot with its name under it. */
+  .quadrant { position: relative; width: 320px; height: 236px; margin: 0 0 30px 22px; border: 1px solid var(--rule); border-radius: var(--small);
+    background: linear-gradient(var(--rule), var(--rule)) center / 1px 100% no-repeat, linear-gradient(var(--rule), var(--rule)) center / 100% 1px no-repeat; }
+  .quadrant::before, .quadrant::after { position: absolute; font-size: 12px; font-weight: 600; color: var(--dim); white-space: nowrap; }
+  .quadrant::before { content: attr(data-y) ' →'; left: -22px; bottom: 0; writing-mode: sideways-lr; }
+  .quadrant::after { content: attr(data-x) ' →'; right: 0; bottom: -22px; }
+  /* Room under it for the x axis's name, even as a card's last part (whose margin the card otherwise drops). */
+  .card .body .quadrant { margin-bottom: 30px; }
+  .quadrant > em { position: absolute; font-style: normal; font-size: 11.5px; color: var(--dim); }
+  .quadrant > em:nth-of-type(1) { left: 8px; top: 5px; } .quadrant > em:nth-of-type(2) { right: 8px; top: 5px; }
+  .quadrant > em:nth-of-type(3) { left: 8px; bottom: 5px; } .quadrant > em:nth-of-type(4) { right: 8px; bottom: 5px; }
+  .quadrant > span { position: absolute; left: calc(7% + var(--x, 50) * 0.86%); top: calc(93% - var(--y, 50) * 0.86%); transform: translate(-50%, -5px);
+    padding-top: 13px; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
+  .quadrant > span::before { content: ''; position: absolute; left: 50%; top: 0; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%;
+    background: var(--c, var(--s1)); box-shadow: 0 0 0 2px var(--bg); }
 
   /* A numbered mark on a mock-up, and the list that explains the marks. */
   .pin, .card ol.pins > li::before { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; line-height: 1; }
@@ -268,6 +318,11 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   [data-theme=ink] .card[data-color=green] { --hue: #5fd39a; } [data-theme=ink] .card[data-color=pink] { --hue: #ff8fa3; }
   [data-theme=ink] .card[data-color=purple] { --hue: #b392f0; }
   [data-theme=ink] body { font-size: 13px; }
+  /* The same hues, stepped for the dark surface; a heat map's darkest cell stays light enough to read on. */
+  [data-theme=ink] { --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #0ca30c; }
+  [data-theme=ink] svg.chart.share text.in.s4 { fill: #fff; }
+  [data-theme=ink] .card table.heat td:not(:first-child) { background: color-mix(in oklab, var(--s1) calc(var(--p, 0) * 0.7%), var(--surface)); }
+  [data-theme=ink] .card table.heat td.hot { color: inherit; }
 
   [data-theme=draft] { --ink: #16233b; --dim: #5b6a85; --line: #b9c6dc; --paper: #f3f6fb; --dot: #dbe3f0; --arrow: #3b5b93;
     --surface: #ffffff; --rule: rgba(22, 35, 59, 0.12); --wash: rgba(22, 35, 59, 0.05); --radius: 2px; --small: 2px; --shadow: none; }
@@ -310,22 +365,25 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   // Japanese breaks between phrases, not in the middle of a word (word-break: auto-phrase needs the language).
   if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(JSON.stringify(data))) document.documentElement.lang = 'ja'
 
+  // ── drawings made from what a card's HTML says (a list, a table) ──
+  const SVG = 'http://www.w3.org/2000/svg'
+  const make = (name, attrs, parent, text) => {
+    const el = document.createElementNS(SVG, name)
+    for (const k in attrs) el.setAttribute(k, attrs[k])
+    if (text != null) el.textContent = text
+    parent.append(el)
+    return el
+  }
+  /** About how wide a text is drawn at 12-13px: 13px a full-width character, 7.2 another. */
+  const wide = (t) => [...String(t)].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 13 : 7.2), 0)
+
   // ── sequence diagrams: ol.seq (actors, and who tells whom what, in order) becomes a drawing ──
   function drawSequence(list) {
-    const SVG = 'http://www.w3.org/2000/svg'
-    const make = (name, attrs, parent, text) => {
-      const el = document.createElementNS(SVG, name)
-      for (const k in attrs) el.setAttribute(k, attrs[k])
-      if (text != null) el.textContent = text
-      parent.append(el)
-      return el
-    }
     const steps = [...list.children].map((li) => ({ from: li.dataset.from, to: li.dataset.to, at: li.dataset.at, back: li.classList.contains('back'), text: li.textContent.trim() }))
     const actors = (list.dataset.actors || '').split('|').map((a) => a.trim()).filter(Boolean)
     for (const st of steps) for (const a of [st.from, st.to, st.at]) if (a && !actors.includes(a)) actors.push(a)
     if (!actors.length || !steps.length) return
-    // Lifelines far enough apart for the longest message between neighbours (about 13px a full-width character).
-    const wide = (t) => [...t].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 13 : 7.2), 0)
+    // Lifelines far enough apart for the longest message between neighbours.
     const longest = Math.max(120, ...steps.filter((st) => st.from && st.to).map((st) => (wide(st.text) + 50) / Math.max(1, Math.abs(actors.indexOf(st.from) - actors.indexOf(st.to)))))
     const gap = Math.min(300, longest), pad = Math.max(60, ...actors.map((a) => wide(a) / 2 + 16)), row = 46, top = 46
     const x = (a) => pad + actors.indexOf(a) * gap
@@ -370,6 +428,218 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
     list.replaceWith(svg)
   }
 
+  // ── charts: table.chart (a column of names, then a column of numbers a series) becomes a line, columns, or one bar in parts ──
+  /** A number as written in a cell: "$1,200", "72%", "−3". */
+  const num = (t) => { const v = parseFloat(String(t).replace(/[−–]/g, '-').replace(/[^0-9.-]/g, '')); return Number.isFinite(v) ? v : null }
+  /** What a value is written with ($40, 72%, 40 ms), so the axis says it the same way. */
+  const unitOf = (t) => { const m = /^([^0-9-]*)-?[0-9][0-9,.]*(.*)$/.exec(String(t).trim().replace(/[−–]/g, '-')); return m ? { pre: m[1], post: m[2].trimEnd() } : { pre: '', post: '' } }
+  const fmt = (v, u) => {
+    const a = Math.abs(v)
+    const s = a >= 1e9 ? +(a / 1e9).toFixed(1) + 'B' : a >= 1e6 ? +(a / 1e6).toFixed(1) + 'M' : a >= 1e4 ? +(a / 1e3).toFixed(1) + 'K' : (+a.toFixed(2)).toLocaleString('en')
+    return (v < 0 ? '−' : '') + u.pre + s + u.post
+  }
+  /** Round ticks over lo..hi: about four steps of 1, 2, 2.5 or 5 times a power of ten. */
+  function niceScale(lo, hi) {
+    if (hi === lo) hi = lo + (Math.abs(lo) || 1)
+    const raw = (hi - lo) / 4, mag = 10 ** Math.floor(Math.log10(raw))
+    const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((s) => s >= raw)
+    const from = Math.floor(lo / step + 1e-9) * step, to = Math.ceil(hi / step - 1e-9) * step
+    const ticks = []
+    for (let v = from; v <= to + step / 2; v += step) ticks.push(+v.toFixed(10))
+    return { from, to, ticks }
+  }
+  function readTable(table) {
+    const rows = [...table.rows].map((r) => [...r.cells].map((c) => c.textContent.trim()))
+    if (rows.length < 2 || rows[0].length < 2) return null
+    const [head, ...body] = rows
+    const series = head.slice(1).map((name, i) => ({ name, values: body.map((r) => num(r[i + 1] ?? '')) }))
+    if (series.some((s) => s.values.every((v) => v == null))) return null
+    return { cats: body.map((r) => r[0]), series, unit: unitOf(body[0][1] ?? '') }
+  }
+  function chartSvg(kind, w, h, label) {
+    const svg = document.createElementNS(SVG, 'svg')
+    for (const [k, v] of [['class', 'chart ' + kind], ['width', w], ['height', h], ['viewBox', '0 0 ' + w + ' ' + h], ['role', 'img'], ['aria-label', label]]) svg.setAttribute(k, v)
+    return svg
+  }
+  /** The chart in place of its table, with a legend (names beside their colour) when there is more than one colour. */
+  function putChart(table, svg, legend) {
+    const fig = document.createElement('figure')
+    fig.className = 'chart'
+    fig.append(svg)
+    if (legend) {
+      const div = document.createElement('div')
+      div.className = 'legend'
+      legend.forEach((name, i) => { const s = document.createElement('span'); s.className = 's' + (i + 1); s.textContent = name; div.append(s) })
+      fig.append(div)
+    }
+    if (table.caption) { const c = document.createElement('figcaption'); c.textContent = table.caption.textContent; fig.append(c) }
+    table.replaceWith(fig)
+  }
+  /** The value axis: hairlines at round values, the one at zero (or the bottom) a little darker. */
+  function valueAxis(svg, sc, u, left, right, Y) {
+    for (const t of sc.ticks) {
+      make('line', { class: t === 0 || (sc.from > 0 && t === sc.from) ? 'base' : 'grid', x1: left, x2: right, y1: Y(t), y2: Y(t) }, svg)
+      make('text', { x: left - 8, y: Y(t), 'text-anchor': 'end', 'dominant-baseline': 'central' }, svg, fmt(t, u))
+    }
+  }
+  const tip = (el, text) => make('title', {}, el, text)
+
+  function drawLine(table, d) {
+    const W = 360, H = 176, top = 8, bottom = 24, n = d.cats.length
+    const all = d.series.flatMap((s) => s.values).filter((v) => v != null)
+    let lo = Math.min(...all)
+    const hi = Math.max(...all)
+    if (lo >= 0 && lo < hi * 0.5) lo = 0
+    const sc = niceScale(lo, hi)
+    const left = Math.max(...sc.ticks.map((t) => wide(fmt(t, d.unit)))) + 12
+    const ends = d.series.map((s) => { const i = s.values.findLastIndex((v) => v != null); return { i, text: fmt(s.values[i], d.unit) } })
+    const right = W - Math.max(...ends.map((e) => wide(e.text))) - 14
+    const X = (i) => (n === 1 ? (left + right) / 2 : left + 6 + (i * (right - left - 12)) / (n - 1)), Y = (v) => top + (H - top - bottom) * (1 - (v - sc.from) / (sc.to - sc.from))
+    const svg = chartSvg('line', W, H, d.series.map((s) => s.name).join(', '))
+    valueAxis(svg, sc, d.unit, left, right, Y)
+    // Names along the bottom, as many as fit side by side.
+    const every = Math.max(1, Math.ceil((Math.max(...d.cats.map(wide)) + 10) / ((right - left) / Math.max(1, n - 1))))
+    d.cats.forEach((c, i) => { if (i % every === 0 || i === n - 1) make('text', { x: X(i), y: H - 6, 'text-anchor': 'middle' }, svg, c) })
+    d.series.forEach((s, k) => {
+      const pts = s.values.map((v, i) => (v == null ? null : [X(i), Y(v)]))
+      let path = '', pen = false
+      for (const p of pts) { if (!p) { pen = false; continue } path += (pen ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1); pen = true }
+      // One series alone gets a faint wash under its line.
+      if (d.series.length === 1 && pts.every(Boolean)) make('path', { class: 'wash s1', d: path + 'L' + X(n - 1) + ' ' + Y(Math.max(sc.from, Math.min(0, sc.to))) + 'L' + X(0) + ' ' + Y(Math.max(sc.from, Math.min(0, sc.to))) + 'Z' }, svg)
+      make('path', { class: 'series s' + (k + 1), d: path }, svg)
+    })
+    // The last value of each line at its end, unless two would sit on each other (then the legend and the hover say it).
+    const endY = ends.map((e, k) => Y(d.series[k].values[e.i]))
+    const apart = endY.every((y, i) => endY.every((z, j) => i === j || Math.abs(y - z) >= 14))
+    ends.forEach((e, k) => {
+      make('circle', { class: 'end s' + (k + 1), cx: X(e.i), cy: endY[k], r: 4 }, svg)
+      if (apart) make('text', { class: 'value', x: X(e.i) + 9, y: endY[k], 'dominant-baseline': 'central' }, svg, e.text)
+    })
+    // Hovering a column of the chart tells every value at that point.
+    const slot = n === 1 ? right - left : (right - left - 12) / (n - 1)
+    d.cats.forEach((c, i) => tip(make('rect', { class: 'hit', x: X(i) - slot / 2, y: top, width: slot, height: H - top - bottom }, svg), [c, ...d.series.map((s) => s.name + ': ' + (s.values[i] == null ? '–' : fmt(s.values[i], d.unit)))].join('\\n')))
+    putChart(table, svg, d.series.length > 1 && d.series.map((s) => s.name))
+  }
+
+  function drawColumns(table, d) {
+    const n = d.cats.length, m = d.series.length, H = 190, top = 14, bottom = 24
+    const all = d.series.flatMap((s) => s.values).filter((v) => v != null)
+    const sc = niceScale(Math.min(0, ...all), Math.max(0, ...all))
+    const left = Math.max(...sc.ticks.map((t) => wide(fmt(t, d.unit)))) + 12
+    // Columns at most 24px, 2px apart within a group; a group as wide as its name needs.
+    const bar = Math.max(8, Math.min(24, (300 / n - 14 - 2 * (m - 1)) / m)), group = m * bar + (m - 1) * 2
+    const band = Math.max(group + 16, Math.min(96, Math.max(...d.cats.map(wide)) + 12))
+    const W = left + n * band + 4
+    const Y = (v) => top + (H - top - bottom) * (1 - (v - sc.from) / (sc.to - sc.from)), zero = Y(0)
+    const svg = chartSvg('column', W, H, d.series.map((s) => s.name).join(', '))
+    valueAxis(svg, sc, d.unit, left, W, Y)
+    d.cats.forEach((c, i) => {
+      const x0 = left + i * band + (band - group) / 2
+      make('text', { x: left + i * band + band / 2, y: H - 6, 'text-anchor': 'middle' }, svg, c)
+      d.series.forEach((s, k) => {
+        const v = s.values[i]
+        if (v == null) return
+        const x = x0 + k * (bar + 2), y = Y(v), r = Math.min(4, Math.abs(zero - y), bar / 2), up = y <= zero
+        // Rounded at the value's end, square at zero.
+        const path = up
+          ? 'M' + x + ' ' + zero + 'V' + (y + r) + 'A' + r + ' ' + r + ' 0 0 1 ' + (x + r) + ' ' + y + 'H' + (x + bar - r) + 'A' + r + ' ' + r + ' 0 0 1 ' + (x + bar) + ' ' + (y + r) + 'V' + zero + 'Z'
+          : 'M' + x + ' ' + zero + 'V' + (y - r) + 'A' + r + ' ' + r + ' 0 0 0 ' + (x + r) + ' ' + y + 'H' + (x + bar - r) + 'A' + r + ' ' + r + ' 0 0 0 ' + (x + bar) + ' ' + (y - r) + 'V' + zero + 'Z'
+        make('path', { class: 'bar s' + (k + 1), d: path }, svg)
+        // One series: its value on each column's cap (several: the legend and the hover say them).
+        if (m === 1) make('text', { class: 'value', x: x + bar / 2, y: up ? y - 5 : y + 13, 'text-anchor': 'middle' }, svg, fmt(v, d.unit))
+        tip(make('rect', { class: 'hit', x: x - 1, y: top, width: bar + 2, height: H - top - bottom }, svg), c + ' · ' + s.name + ': ' + fmt(v, d.unit))
+      })
+    })
+    putChart(table, svg, m > 1 && d.series.map((s) => s.name))
+  }
+
+  function drawShare(table, d) {
+    const parts = d.cats.map((name, i) => ({ name, v: d.series[0].values[i] })).filter((p) => p.v > 0)
+    if (!parts.length || parts.length > 6) return
+    const total = parts.reduce((a, p) => a + p.v, 0), W = 360, H = 28, avail = W - 2 * (parts.length - 1)
+    const svg = chartSvg('share', W, H, d.series[0].name)
+    let x = 0
+    const names = parts.map((p, i) => {
+      const w = (p.v / total) * avail, pct = p.v / total < 0.01 ? '<1%' : Math.round((p.v / total) * 100) + '%'
+      tip(make('rect', { class: 'bar s' + (i + 1), x, y: 0, width: Math.max(1, w), height: H, rx: Math.min(4, w / 2) }, svg), p.name + ': ' + fmt(p.v, d.unit) + ' (' + pct + ')')
+      // Its share inside the part when it fits; otherwise beside its name in the legend.
+      const fits = wide(pct) + 14 <= w
+      if (fits) make('text', { class: 'in s' + (i + 1), x: x + 7, y: H / 2, 'dominant-baseline': 'central' }, svg, pct)
+      x += w + 2
+      return fits ? p.name : p.name + ' ' + pct
+    })
+    putChart(table, svg, names)
+  }
+
+  function drawChart(table) {
+    const d = readTable(table)
+    if (!d) return
+    if (table.classList.contains('share')) return drawShare(table, d)
+    // Past four series the colours stop being told apart: the table stays a table.
+    if (d.series.length > 4) return
+    if (table.classList.contains('column')) drawColumns(table, d)
+    else drawLine(table, d)
+  }
+
+  /** span.spark data-values="3 5 4 8": a small line of the trend, its latest value marked. */
+  function drawSpark(el) {
+    const vals = (el.dataset.values || '').trim().split(/ +/).map(num).filter((v) => v != null)
+    if (vals.length < 2) return
+    const W = 84, H = 22, lo = Math.min(...vals), hi = Math.max(...vals)
+    const X = (i) => 2 + (i * (W - 4)) / (vals.length - 1), Y = (v) => H - 3 - (hi === lo ? 0.5 : (v - lo) / (hi - lo)) * (H - 6)
+    const svg = document.createElementNS(SVG, 'svg')
+    for (const [k, v] of [['width', W], ['height', H], ['viewBox', '0 0 ' + W + ' ' + H]]) svg.setAttribute(k, v)
+    make('polyline', { points: vals.map((v, i) => X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ') }, svg)
+    make('circle', { cx: X(vals.length - 1), cy: Y(vals.at(-1)), r: 3 }, svg)
+    tip(svg, vals.join(' → '))
+    el.replaceChildren(svg)
+  }
+
+  /** table.heat: each number shaded by how big it is among the others in the table. */
+  function shadeHeat(table) {
+    const cells = [...table.querySelectorAll('td')].filter((td) => td.cellIndex > 0).map((td) => ({ td, v: num(td.textContent) })).filter((c) => c.v != null)
+    if (!cells.length) return
+    const lo = Math.min(...cells.map((c) => c.v)), hi = Math.max(...cells.map((c) => c.v))
+    for (const c of cells) {
+      const p = Math.round(8 + (hi === lo ? 1 : (c.v - lo) / (hi - lo)) * 77)
+      c.td.style.setProperty('--p', p)
+      if (p > 55) c.td.classList.add('hot')
+    }
+  }
+
+  /** ol.gantt data-scale="Apr|May|Jun": a row a task (li data-span="1-2", or by name), across the periods. */
+  function drawGantt(list) {
+    const scale = (list.dataset.scale || '').split('|').map((s) => s.trim()).filter(Boolean), n = scale.length
+    if (!n) return
+    const at = (t) => { const k = scale.indexOf(t.trim()); if (k >= 0) return k; const v = parseInt(t, 10); return v >= 1 && v <= n ? v - 1 : null }
+    const grid = document.createElement('div')
+    grid.className = 'gantt'
+    grid.style.setProperty('--n', n)
+    const row = (label) => {
+      const r = document.createElement('div'), name = document.createElement('span')
+      name.textContent = label
+      name.style.gridColumn = 1
+      r.append(name)
+      for (let i = 0; i < n; i++) { const s = document.createElement('s'); s.style.gridColumn = i + 2; r.append(s) }
+      grid.append(r)
+      return r
+    }
+    const head = row('')
+    head.className = 'scale'
+    scale.forEach((s, i) => { head.children[i + 1].textContent = s })
+    for (const li of list.children) {
+      const name = li.textContent.trim(), r = row(name)
+      const [a, b = a] = (li.dataset.span || '').split(/[-–]/).map(at)
+      if (a == null || b == null) continue
+      const bar = document.createElement('i')
+      bar.className = li.className
+      bar.style.gridColumn = Math.min(a, b) + 2 + ' / ' + (Math.max(a, b) + 3)
+      bar.title = name + ': ' + scale[Math.min(a, b)] + (a === b ? '' : '–' + scale[Math.max(a, b)])
+      r.append(bar)
+    }
+    list.replaceWith(grid)
+  }
+
   // ── cards ──
   const cards = new Map()
   for (const c of data.cards) {
@@ -384,6 +654,10 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
     if (c.html) body.innerHTML = c.html
     else { body.classList.add('text'); body.textContent = c.text || '' }
     for (const list of body.querySelectorAll('ol.seq')) drawSequence(list)
+    for (const list of body.querySelectorAll('ol.gantt')) drawGantt(list)
+    for (const table of body.querySelectorAll('table.chart')) drawChart(table)
+    for (const table of body.querySelectorAll('table.heat')) shadeHeat(table)
+    for (const el of body.querySelectorAll('.spark')) drawSpark(el)
     // A diff: lines that start with + or - are marked as added or removed.
     for (const pre of body.querySelectorAll('pre.diff')) {
       const lines = pre.textContent.split('\\n')

@@ -193,7 +193,8 @@ and it draws one in the preview beside the conversation, like an artifact: cards
 code, inline SVG diagrams, mock-ups of screens — with arrows between them. Drag the background to move around, `⌘`+scroll
 (or `+` / `−`) to zoom, `F` to fit, and drag a card by its title to rearrange it. When the agent draws the same board again
 (an update), the cards you moved stay where you put them; "Rearrange" puts them back. Cards are built from ready-made parts, so boards look alike whoever draws them: notes and callouts, tables, big numbers and bars,
-sequence diagrams, layers, trees and timelines, choices with pros and cons, and screen mock-ups with their controls
+charts (lines, columns, a whole split into its parts, sparklines, heat maps — each written as a table), sequence diagrams,
+layers, trees, timelines and schedules, choices with pros and cons and 2×2 grids, and screen mock-ups with their controls
 (ask "show me the whiteboard parts" to see them all on a board). "Theme" on the board switches its look, for every board: Note (sticky notes on paper), Ink (dark panels, like yagura itself)
 or Draft (a drafting sheet). Boards are files
 (`~/.yagura/boards/<pane>/<name>.html`), so they open in any browser too. The tool needs no approval.
