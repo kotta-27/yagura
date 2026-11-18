@@ -2,16 +2,23 @@
 // One tool call in a conversation: a single line that opens to show what it did.
 import { computed, nextTick, ref, watch } from 'vue'
 import DiffView from './DiffView.vue'
-import { editDiff, fileSrc, fmtElapsed, linesOf, outputGist, toolLabel, toolSummary } from '../agent'
+import { editDiff, fileSrc, fmtElapsed, linesOf, outputGist, SHOWS_DIFF, toolLabel, toolSummary } from '../agent'
 import type { ToolEntry } from '../agent'
 import { state } from '../store'
 
 const props = defineProps<{ tool: ToolEntry; cwd: string }>()
 
+/** How much of a change shows before "Show more". */
+const DIFF_LINES = 20
+
 const summary = computed(() => toolSummary(props.tool.name, props.tool.input, props.cwd, state.home))
 
 const stat = computed(() => {
   const t = props.tool
+  if (t.patch?.length) {
+    const lines = t.patch.flatMap((h) => h.lines)
+    return { add: lines.filter((l) => l[0] === '+').length, del: lines.filter((l) => l[0] === '-').length }
+  }
   if (t.name === 'Edit') {
     const d = editDiff(String(t.input.old_string ?? ''), String(t.input.new_string ?? ''))
     return { add: d.added.length, del: d.removed.length }
@@ -70,11 +77,13 @@ function showImage(path: string) {
       <button v-for="p in tool.images" :key="p" class="thumb" @click="showImage(p)"><img :src="fileSrc(p)" alt="" /></button>
     </div>
     <div v-if="tool.open" class="detail">
-      <DiffView v-if="tool.name === 'Edit'" :before="String(tool.input.old_string ?? '')" :after="String(tool.input.new_string ?? '')" />
-      <DiffView v-else-if="tool.name === 'Write'" :after="String(tool.input.content ?? '')" :limit="60" />
+      <DiffView v-if="SHOWS_DIFF.has(tool.name) && tool.patch?.length" :hunks="tool.patch" :limit="DIFF_LINES" />
+      <DiffView v-else-if="tool.name === 'Edit'" :before="String(tool.input.old_string ?? '')" :after="String(tool.input.new_string ?? '')" :limit="DIFF_LINES" />
+      <DiffView v-else-if="tool.name === 'Write'" :after="String(tool.input.content ?? '')" :limit="DIFF_LINES" />
       <pre v-else-if="tool.name === 'Bash'" class="selectable cmd">$ {{ tool.input.command }}</pre>
       <pre v-else-if="Object.keys(tool.input).length" class="selectable cmd">{{ JSON.stringify(tool.input, null, 2) }}</pre>
-      <pre v-if="tool.result && tool.name !== 'Edit' && tool.name !== 'Write'" ref="out" class="selectable out">{{ tool.result }}</pre>
+      <pre v-if="tool.result && !SHOWS_DIFF.has(tool.name)" ref="out" class="selectable out">{{ tool.result }}</pre>
+      <pre v-else-if="tool.status === 'err' && tool.result" class="selectable out">{{ tool.result }}</pre>
     </div>
   </div>
 </template>

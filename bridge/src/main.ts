@@ -620,6 +620,20 @@ function baselineHooks(id: string, dir: string): Partial<Record<HookEvent, HookC
         ],
       },
     ],
+    // What each edit did to the file, as hunks with their line numbers: shown in the conversation.
+    PostToolUse: [
+      {
+        matcher: "Edit|Write|MultiEdit",
+        hooks: [
+          async (input) => {
+            const h = input as { tool_use_id?: string; tool_response?: { structuredPatch?: unknown; type?: string } };
+            const hunks = h.tool_response?.structuredPatch;
+            if (h.tool_use_id && Array.isArray(hunks)) emit({ ev: "patch", id, toolUseId: h.tool_use_id, hunks, created: h.tool_response?.type === "create" });
+            return {};
+          },
+        ],
+      },
+    ],
   };
 }
 
