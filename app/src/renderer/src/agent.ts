@@ -72,9 +72,23 @@ export interface ToolEntry {
   startedAt: number | null
   endedAt: number | null
   task: TaskInfo | null
+  /** For an edit: what it did to the file, as hunks with line numbers (sent once it is done). */
+  patch?: Hunk[] | null
   /** A SendMessage that woke a subagent up again: what that subagent was started as. */
   resumed?: { title: string; type: string }
 }
+
+/** A piece of a diff, as the edit tools report it: where it starts in the old and new file, and its lines (" ", "-", "+"). */
+export interface Hunk {
+  oldStart: number
+  oldLines: number
+  newStart: number
+  newLines: number
+  lines: string[]
+}
+
+/** Calls whose change is shown under them from the start, as Claude Code does. */
+export const SHOWS_DIFF = new Set(['Edit', 'Write', 'MultiEdit'])
 
 export interface Permission {
   reqId: string
@@ -474,7 +488,7 @@ export function applyEvent(a: Agent, ev: any) {
         result: '',
         images: [],
         sub: ev.sub ?? null,
-        open: false,
+        open: SHOWS_DIFF.has(ev.name),
         children: [],
         startedAt: ev.at ?? null,
         endedAt: null,
@@ -574,6 +588,11 @@ export function applyEvent(a: Agent, ev: any) {
       a.activity = null
       a.turnStarted = null
       break
+    case 'patch': {
+      const tool = toolById(a, ev.toolUseId)
+      if (tool && Array.isArray(ev.hunks)) tool.patch = ev.hunks
+      break
+    }
     case 'suggestion':
       // For the turn just ended; one that comes after work has started again is stale.
       if (a.phase === 'idle') a.suggestion = String(ev.text ?? '').trim() || null
