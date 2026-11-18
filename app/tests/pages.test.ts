@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addPage, closePage, currentPage, pagesOf, showPage, updatePage } from '../src/renderer/src/pages.ts'
+import { addPage, closePage, currentPage, openPage, pagesOf, showPage, updatePage } from '../src/renderer/src/pages.ts'
 import type { PagedPane } from '../src/renderer/src/pages.ts'
 
 const pane = (url = 'http://localhost:3000/', title = 'App'): PagedPane => ({ url, title })
@@ -89,4 +89,20 @@ test('the last page stays open', () => {
   closePage(p, currentPage(p).id)
   assert.equal(p.pages!.length, 1)
   assert.equal(p.url, 'http://localhost:3000/')
+})
+
+test('a page opened on its own keeps the others: a tab of its own, or the one already showing it', () => {
+  const p = pane()
+  assert.equal(openPage(p, '/b/plan.html'), false)
+  assert.deepEqual(urls(p), ['http://localhost:3000/', '/b/plan.html'], '元のページはそのまま、新しいタブ')
+  assert.equal(p.url, '/b/plan.html')
+  showPage(p, 0)
+  assert.equal(openPage(p, '/b/plan.html'), true, '同じものは既存のタブを出す（再読み込み用）')
+  assert.deepEqual(urls(p), ['http://localhost:3000/', '/b/plan.html'])
+  assert.equal(p.page, 1)
+  updatePage(p, p.pages![1].id, { url: 'file:///b/plan.html' })
+  assert.equal(openPage(p, '/b/plan.html'), true, '読み込み後の file:// でも同じページ')
+  const blank = pane('', 'Preview')
+  openPage(blank, '/b/x.html')
+  assert.deepEqual(urls(blank), ['/b/x.html'], '空のページは使い回す')
 })

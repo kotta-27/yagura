@@ -75,3 +75,31 @@ export function updatePage(pane: PagedPane, id: string, change: Partial<Omit<Web
     if (change.title !== undefined) pane.title = change.title
   }
 }
+
+/** Shows `url` in a page of its own: the one already showing it (true: shown again, so it may need
+    reloading), else a blank one, else a new tab right of the one shown. The other pages stay as they are. */
+export function openPage(pane: PagedPane, url: string): boolean {
+  const pages = pagesOf(pane)
+  // A file's page is kept as the file:// address it loaded at.
+  const plain = (u: string) => {
+    if (!u.startsWith('file://')) return u
+    try {
+      return decodeURIComponent(new URL(u).pathname)
+    } catch {
+      return u
+    }
+  }
+  const same = pages.findIndex((p) => plain(p.url) === plain(url))
+  if (same >= 0) {
+    showPage(pane, same)
+    return true
+  }
+  const blank = pages.findIndex((p) => !p.url || p.url === 'about:blank')
+  if (blank >= 0) {
+    pages[blank].url = url
+    showPage(pane, blank)
+    return false
+  }
+  addPage(pane, url)
+  return false
+}

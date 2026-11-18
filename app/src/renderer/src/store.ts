@@ -4,6 +4,7 @@ import { applyEvent, requestCount, fileUrl, isBusy, newAgent, PERMISSION_MODES, 
 import { cssVars, themeById } from '../../shared/themes'
 import { playDone } from './sound'
 import type { Agent, Attachment, ModelInfo, SlashCommand } from './agent'
+import { openPage } from './pages'
 import type { WebPage } from './pages'
 import { limitText, rateLimitOf } from './usage'
 import type { RateLimit, UsageItem } from './usage'
@@ -682,10 +683,18 @@ export function openPreview() {
 }
 
 /** Shows a page an agent asked for: in a web pane of its tab if there is one, else in a new one beside it. */
-export function showPreview(agentId: string, url: string, width?: number | null) {
+export function showPreview(agentId: string, url: string, width?: number | null, board = false) {
   const at = locate(agentId)
   if (!at || !url) return
   const open = leaves(at.tab.layout).find((id) => state.panes[id]?.type === 'web')
+  if (open && board) {
+    // A whiteboard opens in a page tab of its own, leaving the page the preview was showing;
+    // drawn again, its tab comes forward and reloads.
+    const pane = state.panes[open]
+    if (openPage(pane, url)) pane.goTick = (pane.goTick ?? 0) + 1
+    at.tab.zoom = false
+    return
+  }
   if (open) {
     const pane = state.panes[open]
     if (width) pane.viewport = screenOf(width)
@@ -930,7 +939,7 @@ function onBridge(ev: any) {
   if (ev.ev === 'browser') return void actInPreview(ev)
   applyEvent(agent, ev)
   // Only as it happens: a replayed conversation must not open panes again.
-  if (ev.ev === 'preview') showPreview(ev.id, String(ev.url ?? ''), ev.width)
+  if (ev.ev === 'preview') showPreview(ev.id, String(ev.url ?? ''), ev.width, !!ev.board)
   if (ev.ev === 'text' && !ev.sub) renameFromReply(agent, String(ev.text ?? ''))
   if (ev.ev === 'tool_result') state.fileTick++
   if (ev.ev === 'init' && agent.apiBilled) state.showCost = true

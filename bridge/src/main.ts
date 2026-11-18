@@ -453,7 +453,7 @@ function whiteboardTool(id: string, check: boolean) {
       // Pages that loaded before this are older drawings.
       const drawnAt = Date.now();
       writeFileSync(path, boardHtml({ title: name, cards, links, layout }, `${id}/${slug}`, theme));
-      emit({ ev: "preview", id, url: path, width: null });
+      emit({ ev: "preview", id, url: path, width: null, board: true });
       const unknown = (links ?? []).flatMap((l) => [l.from, l.to]).filter((c) => !cards.some((k) => k.id === c));
       const note = unknown.length ? ` Links to cards that are not on the board were left out: ${[...new Set(unknown)].join(", ")}.` : "";
       const checked = check ? `\n\n${await checkBoard(id, drawnAt)}` : "";
@@ -489,7 +489,7 @@ function whiteboardPartsTool(id: string) {
         mkdirSync(dir, { recursive: true });
         const path = join(dir, "whiteboard-parts.html");
         writeFileSync(path, boardHtml(partsBoard(), `${id}/whiteboard-parts`));
-        emit({ ev: "preview", id, url: path, width: null });
+        emit({ ev: "preview", id, url: path, width: null, board: true });
         shown = `\n\nShown on a board beside the conversation: ${path}`;
       }
       return { content: [{ type: "text", text: partsReference() + shown }] };
