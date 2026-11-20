@@ -12,8 +12,10 @@ import type { Dir, Layout, Side } from './layout'
 import type { BrowserReply, BrowserRequest, PermissionMode } from '../../../../bridge/src/protocol.ts'
 import { fontStacks } from './fonts'
 import type { CheckProgress } from '../../shared/check-progress'
+import { applyCouncil, councilRunning, newCouncil, stopCouncil } from './council'
+import type { Council } from './council'
 
-export type PaneType = 'agent' | 'term' | 'web' | 'diff'
+export type PaneType = 'agent' | 'term' | 'web' | 'diff' | 'team' | 'council'
 export type { Dir, Layout, Rect, Side } from './layout'
 export { arrange, leaves } from './layout'
 
@@ -57,6 +59,8 @@ export interface Pane {
   pages?: WebPage[]
   /** web: which of `pages` is shown. */
   page?: number
+  /** council: the question put to it and what its members said (council.ts). */
+  council?: Council
   /** diff: which changes are shown, how, and the comments written on them so far. */
   scope?: DiffScope
   split?: boolean | null
@@ -198,7 +202,7 @@ const newId = () => `p${state.seq++}`
 
 function createPane(type: PaneType, cwd: string, url?: string): Pane {
   const id = newId()
-  const pane: Pane = { id, type, cwd, title: type === 'agent' ? 'Agent' : type === 'term' ? 'shell' : type === 'diff' ? 'Changes' : 'Preview' }
+  const pane: Pane = { id, type, cwd, title: type === 'agent' ? 'Agent' : type === 'term' ? 'shell' : type === 'diff' ? 'Changes' : type === 'team' ? 'Team' : type === 'council' ? 'Council' : 'Preview' }
   if (type === 'web') {
     pane.url = url ?? ''
     pane.reloadTick = 0
@@ -209,6 +213,7 @@ function createPane(type: PaneType, cwd: string, url?: string): Pane {
     pane.split = null
     pane.comments = []
   }
+  if (type === 'council') pane.council = newCouncil()
   if (type === 'agent') startAgent(id, cwd)
   state.panes[id] = pane
   return pane
@@ -266,6 +271,7 @@ function disposePane(id: string) {
     delete state.agents[id]
   }
   if (pane.type === 'term') api.ptyKill(id)
+  if (pane.council && councilRunning(pane.council)) void api.agent({ cmd: 'council_stop', id })
   delete state.panes[id]
 }
 
@@ -386,7 +392,7 @@ export function paneToNewTab(id: string) {
 }
 
 /** What a pane of a kind is called. */
-export const KIND_NAMES: Record<PaneType, string> = { agent: 'Agent', term: 'Terminal', web: 'Preview', diff: 'Changes' }
+export const KIND_NAMES: Record<PaneType, string> = { agent: 'Agent', term: 'Terminal', web: 'Preview', diff: 'Changes', team: 'Team', council: 'Council' }
 
 /**
  * Shows something else in a pane's place: a new pane of another kind takes it, and the old
@@ -679,6 +685,21 @@ async function actInPreview(ev: { id: string; reqId: string; [k: string]: unknow
   answer(await api.actWeb(wcId, request as BrowserRequest))
 }
 
+/** Puts a question to a council pane's members (bridge: runCouncil). */
+export function askCouncil(pane: Pane, question: string) {
+  if (!pane.council || councilRunning(pane.council)) return
+  // Shown at once; the bridge's own "start" fills in the members.
+  Object.assign(pane.council, newCouncil(), { question, phase: 'opening', startedAt: Date.now() })
+  void api.agent({ cmd: 'council', id: pane.id, cwd: pane.cwd, question, model: state.config.agent.model === 'default' ? null : state.config.agent.model })
+}
+
+/** Ends a council under way; what has been said stays. */
+export function endCouncil(pane: Pane) {
+  if (!pane.council || !councilRunning(pane.council)) return
+  stopCouncil(pane.council)
+  void api.agent({ cmd: 'council_stop', id: pane.id })
+}
+
 /** Moves a web pane on to the next of the usual screens. */
 export function nextScreen(pane: Pane) {
   const at = SCREENS.findIndex((x) => (x.view?.width ?? 0) === (pane.viewport?.width ?? 0))
@@ -785,6 +806,12 @@ function onBridge(ev: any) {
     }
     return
   }
+  // A council's steps go to the pane that asked.
+  if (ev.ev === 'council') {
+    const c = state.panes[ev.id]?.council
+    if (c) applyCouncil(c, ev)
+    return
+  }
   const agent = state.agents[ev.id]
   if (!agent) return
   if (ev.ev === 'browser') return void actInPreview(ev)
@@ -860,6 +887,11 @@ export async function init() {
     for (const p of Object.values(state.panes)) {
       if (p.type === 'agent' && p.title === 'agent') p.title = 'Agent'
       if (p.type === 'web' && p.title === 'web') p.title = 'Preview'
+      // A council that was under way when the window went: its members' answers no longer come here.
+      if (p.council && councilRunning(p.council)) {
+        stopCouncil(p.council)
+        void api.agent({ cmd: 'council_stop', id: p.id })
+      }
     }
     state.active = Math.min(saved.active ?? 0, saved.spaces.length - 1)
     state.seq = saved.seq ?? 1

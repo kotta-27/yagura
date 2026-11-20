@@ -78,7 +78,7 @@ export function workspace(spaces, { active = 0, folded = false } = {}, cwd) {
       const ids = kinds.map((k) => {
         const p = id()
         const type = k === 'shell' ? 'term' : k
-        panes[p] = { id: p, type, cwd: s.cwd ?? cwd, title: type === 'agent' ? 'agent' : type === 'term' ? 'shell' : type === 'diff' ? 'Changes' : 'web', ...(type === 'web' ? { url: 'about:blank' } : {}) }
+        panes[p] = { id: p, type, cwd: s.cwd ?? cwd, title: type === 'agent' ? 'agent' : type === 'term' ? 'shell' : type === 'diff' ? 'Changes' : type === 'team' ? 'Team' : type === 'council' ? 'Council' : 'web', ...(type === 'web' ? { url: 'about:blank' } : {}), ...(type === 'council' ? { council: { question: '', phase: 'idle', members: [], verdict: null, message: '', startedAt: null, endedAt: null } } : {}) }
         return p
       })
       // Panes side by side, in a row.

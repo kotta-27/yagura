@@ -4,6 +4,7 @@
 //   npm run probe -- "subagent を 2 本並列で起動して…"
 //   npm run probe -- --model claude-sonnet-5-5 --cwd ../app "README を要約して"
 //   npm run probe -- --raw "…"        events in full, one JSON per line
+//   npm run probe -- --council --cwd .. "Should we …?"   a council on the question (6 sessions), until its verdict
 //
 // It runs in an empty temporary folder unless --cwd says otherwise. Uses the Claude account
 // signed in on this machine (a real request: it counts against the usage limits).
@@ -20,6 +21,7 @@ const opt = (name: string, fallback: string) => {
   return i >= 0 ? args.splice(i, 2)[1] : fallback;
 };
 const raw = args.includes("--raw") ? (args.splice(args.indexOf("--raw"), 1), true) : false;
+const council = args.includes("--council") ? (args.splice(args.indexOf("--council"), 1), true) : false;
 const model = opt("--model", "claude-haiku-5-5");
 const cwd = resolve(opt("--cwd", mkdtempSync(join(tmpdir(), "yagura-probe-"))));
 const limit = Number(opt("--timeout", "180")) * 1000;
@@ -41,7 +43,7 @@ const ids = new Map<string, string>();
 const nick = (id: unknown) => (typeof id === "string" ? (ids.get(id) ?? (ids.set(id, `t${ids.size + 1}`), ids.get(id)!)) : id);
 
 console.error(`model ${model} · cwd ${cwd}`);
-bridge.stdin.write(JSON.stringify({ cmd: "spawn", id: "probe", cwd, model, prompt, mode: "bypassPermissions" }) + "\n");
+bridge.stdin.write(JSON.stringify(council ? { cmd: "council", id: "probe", cwd, model, question: prompt } : { cmd: "spawn", id: "probe", cwd, model, prompt, mode: "bypassPermissions" }) + "\n");
 const timer = setTimeout(() => (console.error("時間切れ"), bridge.kill(), process.exit(1)), limit);
 
 createInterface({ input: bridge.stdout }).on("line", (line) => {
@@ -79,9 +81,14 @@ createInterface({ input: bridge.stdout }).on("line", (line) => {
         break;
       default: {
         const { ev, id, ...rest } = e;
-        console.log(`${String(ev).padEnd(9)} ${short(rest, 160)}`);
+        // A council's answers are what is being looked at: in full.
+        console.log(`${String(ev).padEnd(9)} ${ev === "council" && rest.state === "said" ? JSON.stringify(rest) : short(rest, 160)}`);
       }
     }
+  }
+  if (e.ev === "council" && (e.at === "verdict" || e.at === "error")) {
+    clearTimeout(timer);
+    setTimeout(() => (bridge.kill(), process.exit(e.at === "verdict" ? 0 : 1)), 300);
   }
   if (e.ev === "result" || (e.ev === "error" && e.id === "probe")) {
     clearTimeout(timer);

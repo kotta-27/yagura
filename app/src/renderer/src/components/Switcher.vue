@@ -41,7 +41,7 @@ function paneVerbs(): Item[] {
   const pane = t && state.panes[t.focus]
   if (!t || !pane) return []
   const id = pane.id
-  const kinds = (['agent', 'term', 'web', 'diff'] as PaneType[])
+  const kinds = (['agent', 'term', 'web', 'diff', 'team', 'council'] as PaneType[])
     .filter((k) => k !== pane.type)
     .map((k) => ({ key: `here:${k}`, icon: k, title: `Switch this pane to ${KIND_NAMES[k]}`, where: 'Action', mark: '', run: () => requestReplace(id, k) }))
   if (leaves(t.layout).length < 2) return kinds

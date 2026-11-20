@@ -297,10 +297,49 @@ saying which it would act on, so the review's reading stays out of the conversat
 Running subagents are also listed in the sidebar under their space (task, elapsed time, what it's doing now; the color changes when waiting for approval).
 You can follow them from another tab or space; clicking a row goes to the agent's pane. Finished subagents drop off the list.
 
+### Team pane (who is doing what)
+
+A Team pane (`⌘T` then `m`, or `⇄` on any pane) shows the space's agents as figures in a small town of bricks, seen from
+above at an angle. Each folder is a plot with a house: its sign names the folder and its window is lit while someone works
+there. The files agents edited are bricks stacked beside the house, the latest on top, in the colour of the agent that
+edited them, and red (`clash`) when more than one agent edited the file within 30 minutes. Each agent stands on the plot of
+the file it touched last and walks over when it moves on. Above it: its name and what it is doing; beside its head `!` when
+it needs your approval, `✓` when it finished unseen, `z` when resting. The list beside (or under) the town has the same per
+agent: state, elapsed time, files edited. Clicking a figure, its name or a row goes to that agent.
+
+Agents are also kept from overwriting each other: before an agent edits a file that another agent of the same yagura edited
+within the last 10 minutes, the edit is held back once and the agent is told who edited it and when, to read the file again
+and, if both need the same part, to ask that agent (`SendMessage`) or you. Its next edit of that file goes through.
+
+### Council pane (a question, three stances)
+
+A Council pane (`⌘T` then `c`, or `⇄` on any pane) puts one question to three members that each look at it from a stance of
+their own: **Cautious** (what could break, what it costs later), **Bold** (what acting now is worth, the smallest version that
+helps) and **User's side** (how it looks to the people who use it). Ask something that can be answered for or against —
+"Should we ship the Team pane as it is?", "Is it right to keep this in the bridge?" — and press `Enter`.
+
+Each member reads the project (it can read and search, and change nothing) and answers alone, without seeing the others;
+then each reads the others' answers and answers again, rebutting what does not hold or changing its vote. The votes are then
+counted: for, against, or for on a condition. A vote counts only if one of its reasons names something that can be checked
+(a file and line, a quoted fact); the others are shown as "Not counted". You decide: the council shows where the stances
+agree, where they stay apart, and what each rests on.
+
+On the floor each member is a flat shape of its own — Cautious round, Bold spiky, User's side wavy — that stirs while it
+thinks (with what it is reading under its name), says how it votes, and reaches an arm out to the member it rebuts. The count
+is at the middle; under the floor is a card per member with its claim, its reasons and their evidence, its rebuttals, and its
+vote before and after when it changed. A council is six sessions (three members, two rounds) in the space's folder, with the
+model new agents use; `Stop` ends one under way. What was said stays with the pane.
+
 ### Changes pane (reviewing diffs)
 
 Reads the diff file by file and hunk by hunk in one stream: side by side when there's room, unified when narrow (`s` toggles).
-It follows file changes within a few seconds.
+It follows file changes within a few seconds. Code is coloured by [Shiki](https://shiki.style) in the theme's own colours
+(TypeScript, JavaScript, Vue, Ruby, ERB, Python, Go, Rust, Clojure, CSS, YAML, Markdown and more; files too large to show unfolded stay plain).
+Between hunks a bar says how many unchanged lines are left out, and a wrapped line's rest hangs deeper than its indent.
+
+`⇧⌘G` (or Changes in the status bar) opens it on the right without changing the layout when the tab has a preview: it becomes
+a tab beside the preview's pages. The page behind stays the one agents, `⇧⌘P` and Select area act on; a page tab, or an agent
+showing a page, brings the page back. With no preview, it opens split off to the right of the focused pane.
 
 | View | What it shows |
 |---|---|
@@ -381,9 +420,16 @@ For checking changes without touching the workspace in use. Separate instances k
 | `npm test` | `app/` | Unit tests for how agent panes are built from bridge events (`applyEvent`) |
 | `npm run check` | `app/` | Builds, then runs `scripts/scenarios/*.mjs` one by one in separate instances (no window shown). Prints screenshot paths |
 | `npm run check -- tabs spaces` | `app/` | Only the named scenarios. `--show` shows the window, `--keep` leaves it open afterwards, `--no-build` skips the build |
+| `npm run check -- --for=src/renderer/src/team.ts` | `app/` | Only the scenarios recorded to run these source files (comma-separated); `--changed` takes what git says has changed. A file that reaches every scenario, or that the record does not know, runs them all |
+| `npm run check:map` | `app/` | Records which source files each scenario runs (`scripts/scenario-map.json`), from the page's JS coverage. Run it after adding scenarios or source files |
+| `npm run check:skewed` | `app/` | The same with the window zoomed (one `⌘+`) and the clock in another time zone, for what only shows away from the usual setup. `--zoom=N` and `--tz=Area/City` set either alone |
 | `npm run sandbox` | `app/` | Opens a separate instance to try things by hand. With a scenario name (`-- subagents`) it starts in that scenario's state |
 | `npm run reload` | `app/` | Reloads the UI of the app running in development mode (`yagura-app --dev`) |
 | `npm run probe -- "prompt"` | `bridge/` | Runs one agent turn through the bridge and prints the events the app would get, shortened. Takes `--model`, `--cwd`, `--raw` (calls Claude for real) |
+| `npm run probe -- --council --cwd .. "Should we …?"` | `bridge/` | Runs a council on the question through the bridge and prints each member's answers and the verdict (six sessions, for real) |
+
+While a run goes, the yagura in use shows how far it has come in its status bar (`Check 12/49 · 1 failed`, then the result for a minute):
+an agent or its verifier may be running the scenarios in the background.
 
 A scenario is a file with `export default async (t) => {}`. `t` has `page` (Playwright), `send(ev)` (feeds a bridge event to the window),
 `menu(action, arg)` (does what a menu shortcut does), `fullScreen(on)`, `shot(name)`, `saved()` / `config()` (the saved state) and `assert`.

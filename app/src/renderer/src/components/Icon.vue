@@ -36,6 +36,10 @@ const PATHS = {
   screen: 'M1.8 3h12.4v8H1.8zM6 13.5h4M8 11v2.5',
   diff: 'M3 2.5h10v11H3zM6 6h4M8 4v4M6 11h4',
   note: 'M2.5 3h11v8h-6l-3 2.5V11h-2z',
+  // three shapes round a table
+  council: 'M8 2.2a2 2 0 100 4 2 2 0 000-4zM3.6 9.6a2 2 0 100 4 2 2 0 000-4zM12.4 9.6a2 2 0 100 4 2 2 0 000-4zM6.6 5.8L4.6 9.8M9.4 5.8l2 4M5.6 11.6h4.8',
+  // two figures side by side
+  team: 'M5.5 7a2 2 0 100-4 2 2 0 000 4zM2 13c0-2.2 1.5-3.5 3.5-3.5S9 10.8 9 13M11 7.5a1.7 1.7 0 100-3.4 1.7 1.7 0 000 3.4zM11 9.8c1.8 0 3 1.1 3 3.2',
 } as const
 export { PATHS }
 </script>

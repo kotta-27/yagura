@@ -24,6 +24,8 @@ const KINDS: { key: string; type: PaneType; name: string; desc: string }[] = [
   { key: 's', type: 'term', name: 'Terminal', desc: 'A shell (run claude here for the real Claude Code)' },
   { key: 'w', type: 'web', name: 'Preview', desc: 'Show a page, select an area and give instructions' },
   { key: 'd', type: 'diff', name: 'Changes', desc: 'Read the diff, comment on lines and send them to an agent' },
+  { key: 'c', type: 'council', name: 'Council', desc: 'Put a question to three members with a stance each, and see where they part' },
+  { key: 'm', type: 'team', name: 'Team', desc: "See what this space's agents are doing, and where they overlap" },
 ]
 const chooserTitle = computed(() => {
   const o = state.overlay

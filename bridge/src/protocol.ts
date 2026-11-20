@@ -67,6 +67,9 @@ export type Command =
   | { cmd: "web_select"; id: string; rect: WebRect | null }
   | { cmd: "web_capture"; id: string; rect: WebRect }
   | ({ cmd: "browser_result"; id: string; reqId: string } & BrowserReply)
+  /** Puts a question to a council (council.ts) in a folder; `id` is the pane that shows it. `council_stop` ends one under way. */
+  | { cmd: "council"; id: string; cwd: string; question: string; model?: string | null }
+  | { cmd: "council_stop"; id: string }
   | { cmd: "close"; id: string };
 
 /**

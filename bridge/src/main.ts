@@ -24,6 +24,9 @@ import { boardHtml, boardSlug } from "./board.ts";
 import { BOARD_GUIDE, partsBoard, partsReference } from "./board-parts.ts";
 import { boardReport } from "./board-check.ts";
 import type { BoardFindings } from "./board-check.ts";
+import { Claims, clashReason } from "./claims.ts";
+import { OPINION_SCHEMA, REPLY_SCHEMA, STANCES, openingPrompt, readOpinion, readReply, rebuttalPrompt, systemPrompt, verdictOf } from "./council.ts";
+import type { Opinion, Stance } from "./council.ts";
 import { MAX_VISITS, MAX_WAIT } from "./protocol.ts";
 import type { BrowserReply, BrowserRequest, Command, WebRect } from "./protocol.ts";
 
@@ -515,6 +518,51 @@ function previewServer(id: string, browser: boolean) {
 
 // Keeps each file as it was before the session first edits it, so a host can show what
 // the agent changed even outside a git repository. `dir` is where the copies go.
+// ── two agents, one file: the second is told before it overwrites the first ──
+
+/** Which agent edited which file lately, across every session this bridge runs. */
+const claims = new Claims();
+/** What each agent was last asked, in a line: how another agent is told who it is. */
+const asked = new Map<string, string>();
+const noteAsked = (id: string, text: string | undefined) => {
+  const line = (text ?? "").split("\n").find((l) => l.trim())?.trim();
+  if (line) asked.set(id, line.length > 80 ? `${line.slice(0, 80)}…` : line);
+};
+
+/** Before an edit: held back once when another agent edited the file within the last minutes (claims.ts). */
+function claimHooks(id: string): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  return {
+    PreToolUse: [
+      {
+        matcher: "Edit|Write|MultiEdit|NotebookEdit",
+        hooks: [
+          async (input) => {
+            const args = ((input as { tool_input?: unknown }).tool_input ?? {}) as Record<string, unknown>;
+            const path = String(args.file_path ?? args.notebook_path ?? "");
+            if (!path) return {};
+            const now = Date.now();
+            const clash = claims.check(id, path, now);
+            if (clash) {
+              const who = `pane ${clash.by}${asked.has(clash.by) ? `, asked ${JSON.stringify(asked.get(clash.by))}` : ""}`;
+              emit({ ev: "clash", id, path, by: clash.by });
+              return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: clashReason(path, who, now - clash.at) } };
+            }
+            claims.note(id, path, now);
+            return {};
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** Several sets of hooks as one: the hooks of an event run in the order given. */
+function mergeHooks(...sets: Partial<Record<HookEvent, HookCallbackMatcher[]>>[]) {
+  const out: Partial<Record<HookEvent, HookCallbackMatcher[]>> = {};
+  for (const set of sets) for (const [ev, list] of Object.entries(set) as [HookEvent, HookCallbackMatcher[]][]) out[ev] = [...(out[ev] ?? []), ...list];
+  return out;
+}
+
 function baselineHooks(id: string, dir: string): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
   const seen = new Set<string>();
   mkdirSync(dir, { recursive: true });
@@ -574,7 +622,8 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
       ...(c.preview
         ? { mcpServers: { yagura: previewServer(c.id, !!c.browser) }, allowedTools: ["mcp__yagura__preview", "mcp__yagura__whiteboard", "mcp__yagura__whiteboard_parts", ...(c.browser ? QUIET_BROWSER_TOOLS : [])] }
         : {}),
-      ...(c.baseline ? { hooks: baselineHooks(c.id, c.baseline) } : {}),
+      // The clash check first: an edit it holds back has no snapshot taken for it.
+      hooks: mergeHooks(claimHooks(c.id), c.baseline ? baselineHooks(c.id, c.baseline) : {}),
       canUseTool: (toolName, input, opts) =>
         new Promise<PermissionResult>((resolve) => {
           const reqId = `p${++reqSeq}`;
@@ -608,6 +657,7 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
     .then((r) => emit({ ev: "session_ready", id: c.id, models: r.models, commands: r.commands }))
     .catch((err) => emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) }));
   if (c.prompt) {
+    noteAsked(c.id, c.prompt);
     inbox.push(userMessage(c.prompt, c.images));
     emit({ ev: "status", id: c.id, state: "running" });
   }
@@ -633,6 +683,7 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
       emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) });
     } finally {
       sessions.delete(c.id);
+      claims.forget(c.id);
     }
   })();
 }
@@ -723,6 +774,97 @@ const SUMMARY_PROMPT =
   "What to go by, in this order: the agent's own reply to the request, which says what it is about to do; " +
   "then the request and any picture attached to it (a screenshot often carries the meaning of a short request); " +
   "the earlier context only to resolve what a request refers back to (対応して, つづき, yes) — it is about earlier work, so never label that work otherwise.";
+
+// ── councils: one question, a few members with a stance each (council.ts) ──
+
+/** Councils under way, by the pane that shows them: stopping one ends its members' sessions. */
+const councils = new Map<string, AbortController>();
+/** What a member may use: it reads to check what it says, and changes nothing. */
+const COUNCIL_TOOLS = ["Read", "Grep", "Glob"];
+/** Turns a member may take to read the project before it has to answer. */
+const COUNCIL_TURNS = 14;
+
+/** One member's answer to a prompt, in the form the schema asks for; null when it gave none. */
+async function ask(stance: Stance, prompt: string, schema: Record<string, unknown>, c: Extract<Command, { cmd: "council" }>, stop: AbortController): Promise<unknown> {
+  let answer: unknown = null;
+  for await (const msg of query({
+    prompt,
+    options: {
+      cwd: c.cwd,
+      model: c.model ?? process.env.YAGURA_MODEL,
+      systemPrompt: systemPrompt(stance),
+      tools: COUNCIL_TOOLS,
+      allowedTools: COUNCIL_TOOLS,
+      maxTurns: COUNCIL_TURNS,
+      persistSession: false,
+      settingSources: [],
+      outputFormat: { type: "json_schema", schema },
+      abortController: stop,
+    },
+  })) {
+    if (msg.type === "assistant") {
+      // What it is reading, so the pane shows it is at work and on what.
+      for (const b of msg.message.content) {
+        // (Its answer is itself given through a tool, which is no reading.)
+        if (b.type !== "tool_use" || !COUNCIL_TOOLS.includes(b.name)) continue;
+        const input = b.input as Record<string, unknown>;
+        emit({ ev: "council", id: c.id, at: "reading", member: stance.id, tool: b.name, what: String(input.file_path ?? input.pattern ?? "") });
+      }
+    }
+    if (msg.type === "result" && msg.subtype === "success") answer = msg.structured_output ?? null;
+  }
+  return answer;
+}
+
+/**
+ * Runs a council: every member answers alone, then each reads the others and answers again, then the votes
+ * are counted. The pane hears of each step as a "council" event: start, thinking / said / failed per member
+ * and round, and the verdict. A member that fails is left out of the rest.
+ */
+async function runCouncil(c: Extract<Command, { cmd: "council" }>) {
+  councils.get(c.id)?.abort();
+  const stop = new AbortController();
+  councils.set(c.id, stop);
+  const tell = (e: Record<string, unknown>) => !stop.signal.aborted && emit({ ev: "council", id: c.id, ...e });
+  tell({ at: "start", question: c.question, members: STANCES.map(({ id, name, shape }) => ({ id, name, shape })) });
+  /** One round: each member's answer, or null where it failed. */
+  const round = <T>(at: "opening" | "rebuttal", members: Stance[], one: (s: Stance) => Promise<T | null>) =>
+    Promise.all(
+      members.map(async (s) => {
+        tell({ at, member: s.id, state: "thinking" });
+        try {
+          const said = await one(s);
+          if (said) tell({ at, member: s.id, state: "said", opinion: said });
+          else tell({ at, member: s.id, state: "failed", message: "It gave no answer in the form asked for" });
+          return [s, said] as const;
+        } catch (err) {
+          tell({ at, member: s.id, state: "failed", message: err instanceof Error ? err.message : String(err) });
+          return [s, null] as const;
+        }
+      }),
+    );
+  try {
+    const first = new Map<Stance, Opinion>();
+    for (const [s, o] of await round("opening", STANCES, async (s) => readOpinion(await ask(s, openingPrompt(c.question), OPINION_SCHEMA, c, stop)))) if (o) first.set(s, o);
+    if (stop.signal.aborted) return;
+    const sat = [...first.keys()];
+    const final: Record<string, Opinion> = {};
+    // Alone, a member has nobody to answer: its first answer stands.
+    if (sat.length < 2) for (const [s, o] of first) final[s.id] = o;
+    else {
+      const replies = await round("rebuttal", sat, async (s) => {
+        const others = sat.filter((o) => o !== s).map((o) => ({ stance: o, opinion: first.get(o)! }));
+        return readReply(await ask(s, rebuttalPrompt(c.question, s, first.get(s)!, others), REPLY_SCHEMA, c, stop), first.get(s)!, others.map((o) => o.stance.id));
+      });
+      // A member whose second answer failed keeps its first.
+      for (const [s, r] of replies) final[s.id] = r ?? first.get(s)!;
+    }
+    if (stop.signal.aborted) return;
+    tell({ at: "verdict", verdict: verdictOf(final), sat: sat.length });
+  } finally {
+    if (councils.get(c.id) === stop) councils.delete(c.id);
+  }
+}
 
 async function summarize(c: Extract<Command, { cmd: "summarize" }>) {
   const parts = [`Request:\n${c.text}`];
@@ -967,11 +1109,18 @@ async function handle(c: Command) {
   if (c.cmd === "spawn") return spawn(c);
   if (c.cmd === "usage") return refreshUsage();
   if (c.cmd === "summarize") return void summarize(c);
+  if (c.cmd === "council") return void runCouncil(c).catch((err) => emit({ ev: "council", id: c.id, at: "error", message: err instanceof Error ? err.message : String(err) }));
+  if (c.cmd === "council_stop") {
+    councils.get(c.id)?.abort();
+    councils.delete(c.id);
+    return void emit({ ev: "council", id: c.id, at: "stopped" });
+  }
   if (c.cmd === "browser_result") return browserCalls.get(c.reqId)?.(c);
   const s = sessions.get(c.id);
   if (!s) return emit({ ev: "error", id: c.id, message: "no such session" });
   switch (c.cmd) {
     case "send":
+      noteAsked(c.id, c.text);
       s.inbox.push(userMessage(c.text, c.images));
       emit({ ev: "status", id: c.id, state: "running" });
       return;
