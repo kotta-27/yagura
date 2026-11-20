@@ -550,7 +550,7 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
       <div v-if="agent.streaming" class="said-by-agent md selectable streaming" v-html="render(agent.streaming)" />
 
       <div v-if="working" class="working">
-        <span class="star">✻</span>
+        <span class="cells" aria-hidden="true"><i v-for="k in 9" :key="k" :style="{ '--diagonal': ((k - 1) % 3) + Math.floor((k - 1) / 3) }" /></span>
         <div>
           <div><span class="shimmer">{{ working.verb }}</span><span v-if="working.detail" class="detail">{{ working.detail }}</span></div>
           <div class="sub">
@@ -1036,27 +1036,33 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
   gap: 8px;
   margin: 12px 0 6px 0;
 }
-.star {
+/* A 3×3 of cells lit by a ripple running corner to corner, one diagonal after the next. */
+.cells {
   flex: none;
   display: grid;
-  place-items: center;
+  grid-template-columns: repeat(3, 4px);
+  gap: 2px;
+  place-content: center;
   width: 20px;
   height: 20px;
-  color: var(--accent);
-  font-size: 15px;
-  line-height: 1;
-  animation: breathe 1.5s ease-in-out infinite;
-  text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7);
 }
-@keyframes breathe {
+.cells i {
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--accent);
+  /* Negative, so every cell is already under way when the line appears. */
+  animation: cell 1.4s ease-in-out calc(var(--diagonal) * 0.12s - 1.4s) infinite;
+}
+@keyframes cell {
   0%,
   100% {
-    transform: scale(0.7);
-    opacity: 0.45;
+    opacity: 0.2;
+    scale: 0.6;
   }
-  50% {
-    transform: scale(1.1);
+  30% {
     opacity: 1;
+    scale: 1;
   }
 }
 .working .detail {
