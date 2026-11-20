@@ -195,9 +195,17 @@ code, inline SVG diagrams, mock-ups of screens — with arrows between them. Dra
 (an update), the cards you moved stay where you put them; "Rearrange" puts them back. Cards are built from ready-made parts, so boards look alike whoever draws them: notes and callouts, tables, big numbers and bars,
 charts (lines, columns, a whole split into its parts, sparklines, heat maps — each written as a table), sequence diagrams,
 layers, trees, timelines and schedules, choices with pros and cons and 2×2 grids, and screen mock-ups with their controls
-(ask "show me the whiteboard parts" to see them all on a board). "Theme" on the board switches its look, for every board: Note (sticky notes on paper), Ink (dark panels, like yagura itself)
+(ask "show me the whiteboard parts" to see them all on a board).
+A board is laid out to suit what it holds, not always as cards and arrows: a flow along its arrows (the default); a note
+read top to bottom (`doc`); columns under headings for options, categories or a kanban (`groups`); swimlanes for who does
+what (`lanes`); tiles of one size for a cheat sheet (`grid`); a mind map round a central card (`mindmap`); and events
+along a time axis (`timeline`). Lanes, mind maps and timelines turn to run downwards when the pane is too narrow for them
+across; a note keeps to the pane's width and is read at full size, its wider diagrams drawn smaller in their cards. "Theme" on the board switches its look, for every board: Note (sticky notes on paper), Ink (dark panels, like yagura itself)
 or Draft (a drafting sheet). Boards are files
 (`~/.yagura/boards/<pane>/<name>.html`), so they open in any browser too. The tool needs no approval.
+Right after drawing, yagura measures the board as the preview shows it and tells the agent what shows badly — cards on
+cards, arrow labels that cannot be read, arrows behind cards, text squeezed a character or two to a line, content cut off
+at a card's edge — so the agent can draw it again before you have to point it out.
 
 ### Previewing claude.ai pages (Claude Design and others)
 
@@ -382,6 +390,17 @@ A scenario is a file with `export default async (t) => {}`. `t` has `page` (Play
 The starting state comes from `export const workspace` (build it with `workspace()` from `check.mjs`), `export const config` and `export const files`.
 Scenarios that need a visible window (full screen, for one) set `export const visible = true`; ones that call Claude for real set
 `export const live = true` and run only when named.
+
+### Agents working on yagura
+
+`.claude/settings.json` runs `.claude/hooks/verify.ts` for agents (Claude Code) working in this repository. It notes the
+files an agent changes and the checks it runs, and before the agent ends its turn it holds it back once if a change has not
+been checked: `npm test` and `npm run typecheck` for `app/src` and `app/tests`, `npm run check` for the screen and the
+scenarios, `npx tsc` for the bridge, and saying that yagura needs a restart for changes to `main`, `preload` or the bridge.
+
+The checks themselves can be handed to the `verifier` subagent (`.claude/agents/verifier.md`): it runs what the changed files
+call for, opens the screenshots the scenarios took, and reports only what failed or looks wrong, so the agent that made the
+change neither waits for the runs nor judges its own work.
 
 ## Acknowledgements
 

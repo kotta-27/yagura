@@ -1,9 +1,10 @@
 // yagura app, main process: owns the agent bridge, the terminals and the saved state,
 // so a window can close (or reload) and find everything still running.
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, protocol, shell, webContents } from 'electron'
-import type { MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions, WebContents } from 'electron'
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { readProgress } from '../shared/check-progress.ts'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
@@ -453,15 +454,32 @@ ipcMain.handle('web:act', (e, wcId: number, req: BrowserRequest) =>
   actInPage(webContents.fromId(wcId), req, (mark) => !e.sender.isDestroyed() && e.sender.send('web:mark', wcId, mark)),
 )
 
+/**
+ * How much a web pane's page is zoomed, as it is drawn: its pixel ratio against the screen's (the window's,
+ * less the window's own zoom). Asked of the page, as getZoomFactor() gives the window's whether or not the
+ * page follows it. 1 when the page cannot answer (still loading).
+ */
+async function pageZoomOf(wc: WebContents, host: WebContents): Promise<number> {
+  const ratio = (w: WebContents) => Promise.race([w.executeJavaScript('devicePixelRatio') as Promise<number>, new Promise<number>((r) => setTimeout(() => r(NaN), 500))]).catch(() => NaN)
+  const [page, window] = await Promise.all([ratio(wc), ratio(host)])
+  const zoom = (page * host.getZoomFactor()) / window
+  return Number.isFinite(zoom) && zoom > 0.2 && zoom < 5 ? zoom : 1
+}
+
 /** Lays a web pane's page out for another screen than the pane, drawn to scale; null goes back to the pane's own size. */
-ipcMain.on('web:emulate', (e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
+ipcMain.on('web:emulate', async (e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
   const wc = webContents.fromId(wcId)
   if (!wc || wc.isDestroyed()) return
   if (!view) return wc.disableDeviceEmulation()
-  const size = { width: view.width, height: view.height }
+  // A page may be zoomed along with the window (Chromium keeps one zoom per host: a file:// page follows ⌘+,
+  // a dev server's may not), so each of its CSS pixels takes more than a point: the screen is made that much
+  // wider, and drawn that much smaller, for the page to be laid out at the width asked for (390 stays 390).
+  const pageZoom = await pageZoomOf(wc, e.sender)
+  if (wc.isDestroyed()) return
+  const size = { width: Math.ceil(view.width * pageZoom), height: Math.ceil(view.height * pageZoom) }
   // The pane measured its room in the window's CSS pixels; the page is drawn in screen points. With the
   // window zoomed (⌘+ / ⌘-) those differ, and without this the page overflows the pane or falls short of it.
-  const scale = view.scale * e.sender.getZoomFactor()
+  const scale = (view.scale * e.sender.getZoomFactor()) / pageZoom
   // Always as a window of that size: Electron's "mobile" screen ignores the page's viewport meta
   // here and lays it out 980px wide, which is no phone at all.
   wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: size, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: size, scale })
@@ -874,6 +892,37 @@ app.on('second-instance', (_e, _argv, _dir, data) => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
+
+// ── a run of the check scenarios, somewhere on this machine: how far it has come, for the status bar ──
+// An instance started by that run itself (it has a state folder of its own) does not watch it, unless told a file to.
+const CHECK_FILE = process.env.YAGURA_CHECK_PROGRESS ?? (process.env.YAGURA_STATE_DIR ? null : '/tmp/yagura-check/progress.json')
+let checkSaid = 'null'
+function watchCheck() {
+  if (!CHECK_FILE) return
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  setInterval(() => {
+    let text: string | null = null
+    try {
+      text = readFileSync(CHECK_FILE, 'utf8')
+    } catch {
+      // No run yet.
+    }
+    const now = readProgress(text, Date.now(), alive)
+    const said = JSON.stringify(now)
+    if (said === checkSaid) return
+    checkSaid = said
+    toWindow('check', now)
+  }, 1000).unref()
+}
+// A window opened later is told at once.
+ipcMain.handle('check', () => JSON.parse(checkSaid))
+app.whenReady().then(watchCheck)
 
 app.on('before-quit', () => {
   for (const t of terms.values()) t.proc.kill()

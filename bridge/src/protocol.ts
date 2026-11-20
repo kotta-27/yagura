@@ -15,7 +15,7 @@ export type BrowserImage = { data: string; mediaType: string };
 
 /** What an agent's browser tool asks of the preview beside it; the app carries it out (app/src/main/browser.ts). */
 export type BrowserRequest = {
-  action: "snapshot" | "screenshot" | "click" | "type" | "press" | "scroll" | "wait" | "visit" | "record" | "record_stop";
+  action: "snapshot" | "screenshot" | "click" | "type" | "press" | "scroll" | "wait" | "visit" | "record" | "record_stop" | "board_check";
   ref?: number;
   selector?: string;
   text?: string;
@@ -30,6 +30,8 @@ export type BrowserRequest = {
   screenshots?: boolean;
   /** For record_stop: how many pictures of the recording to hand back. */
   filmstrip?: number;
+  /** For board_check: when the board was drawn (ms since the epoch); the page loaded before that is an older one. */
+  after?: number;
 };
 
 /** The answer to a BrowserRequest. `parts`, when given, is the whole answer in order: text and pictures interleaved. */

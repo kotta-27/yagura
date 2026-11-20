@@ -14,6 +14,8 @@
     "test": "node --no-warnings --test tests/*.test.ts",
     "typecheck": "tsc -p tsconfig.json",
     "check": "node scripts/check.mjs",
+    "check:skewed": "node scripts/check.mjs --zoom=1 --tz=Pacific/Honolulu",
+    "check:map": "node scripts/check.mjs --map",
     "sandbox": "node scripts/check.mjs --sandbox",
     "reload": "touch src/renderer/index.html"
   },

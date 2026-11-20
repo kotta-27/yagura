@@ -11,6 +11,7 @@ import { arrange, besideOf, equalize, leaves, neighbor, resizeToward, splitAt, s
 import type { Dir, Layout, Side } from './layout'
 import type { BrowserReply, BrowserRequest, PermissionMode } from '../../../../bridge/src/protocol.ts'
 import { fontStacks } from './fonts'
+import type { CheckProgress } from '../../shared/check-progress'
 
 export type PaneType = 'agent' | 'term' | 'web' | 'diff'
 export type { Dir, Layout, Rect, Side } from './layout'
@@ -139,6 +140,8 @@ export const state = reactive({
   usage: [] as UsageItem[],
   /** When the usage figures were last read (ms). */
   usageAt: null as number | null,
+  /** A run of the check scenarios on this machine, while it runs and a minute after (the status bar shows it). */
+  check: null as CheckProgress | null,
   rateLimit: null as RateLimit | null,
   models: [] as ModelInfo[],
   commands: [] as SlashCommand[],
@@ -833,6 +836,8 @@ export async function init() {
   // The traffic lights do not zoom with the page: what keeps clear of them divides by --zoom.
   const zoomTo = (f: number) => document.documentElement.style.setProperty('--zoom', String(f || 1))
   zoomTo(s.zoom ?? 1)
+  api.onCheck?.((p) => (state.check = p))
+  void api.check?.().then((p) => (state.check = p))
   api.onZoom?.((f) => {
     zoomTo(f)
     flash(`Text size ${Math.round(f * 100)}%`)

@@ -22,6 +22,8 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 import { boardHtml, boardSlug } from "./board.ts";
 import { BOARD_GUIDE, partsBoard, partsReference } from "./board-parts.ts";
+import { boardReport } from "./board-check.ts";
+import type { BoardFindings } from "./board-check.ts";
 import { MAX_VISITS, MAX_WAIT } from "./protocol.ts";
 import type { BrowserReply, BrowserRequest, Command, WebRect } from "./protocol.ts";
 
@@ -409,7 +411,11 @@ const CARD = z.object({
   color: z.enum(["yellow", "blue", "green", "pink", "purple", "gray", "white"]).optional(),
 });
 
-function whiteboardTool(id: string) {
+/** How long the whiteboard tool waits for the app to measure the board it drew. */
+const BOARD_CHECK_TIMEOUT = 15_000;
+
+/** `check`: the host measures the board in its preview (the app does; the terminal version shows no boards). */
+function whiteboardTool(id: string, check: boolean) {
   return tool(
     "whiteboard",
     "Draws a whiteboard in the pane beside this conversation (the preview), to explain something visually instead of with long text: " +
@@ -432,13 +438,28 @@ function whiteboardTool(id: string) {
       const dir = join(STATE_DIR, "boards", id.replace(/[^\w-]/g, ""));
       mkdirSync(dir, { recursive: true });
       const path = join(dir, `${slug}.html`);
+      // Pages that loaded before this are older drawings.
+      const drawnAt = Date.now();
       writeFileSync(path, boardHtml({ title: name, cards, links }, `${id}/${slug}`, theme));
       emit({ ev: "preview", id, url: path, width: null });
       const unknown = (links ?? []).flatMap((l) => [l.from, l.to]).filter((c) => !cards.some((k) => k.id === c));
       const note = unknown.length ? ` Links to cards that are not on the board were left out: ${[...new Set(unknown)].join(", ")}.` : "";
-      return { content: [{ type: "text", text: `Drew "${name}" (${cards.length} card${cards.length === 1 ? "" : "s"}) in the pane beside the conversation: ${path}.${note}` }] };
+      const checked = check ? `\n\n${await checkBoard(id, drawnAt)}` : "";
+      return { content: [{ type: "text", text: `Drew "${name}" (${cards.length} card${cards.length === 1 ? "" : "s"}) in the pane beside the conversation: ${path}.${note}${checked}` }] };
     },
   );
+}
+
+/** How the board just drawn shows in the preview, measured there by the app: what to fix, or that nothing needs it. */
+async function checkBoard(id: string, drawnAt: number): Promise<string> {
+  const r = await askBrowser(id, { action: "board_check", after: drawnAt }, BOARD_CHECK_TIMEOUT);
+  const text = r.content[0]?.type === "text" ? r.content[0].text : "";
+  if (r.isError) return `The board was not checked: ${text}.`;
+  try {
+    return boardReport(JSON.parse(text) as BoardFindings);
+  } catch {
+    return "The board was not checked: the preview's answer could not be read.";
+  }
 }
 
 /** How each part of a board is written; asked for once before drawing, so the tool's own description stays short. */
@@ -471,7 +492,7 @@ function previewServer(id: string, browser: boolean) {
     name: "yagura",
     version: "1.0.0",
     tools: [
-      whiteboardTool(id),
+      whiteboardTool(id, browser),
       whiteboardPartsTool(id),
       ...(browser ? browserTools(id) : []),
       tool(

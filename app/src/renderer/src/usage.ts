@@ -29,33 +29,75 @@ export function usageName(u: UsageItem): string {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
+/** The zone a /usage time is given in ("… (Asia/Tokyo)"); null when none is named or the name is unknown. */
+export function zoneOf(resets: string): string | null {
+  const z = /\(([^()]+)\)\s*$/.exec(resets)?.[1].trim()
+  if (!z) return null
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: z })
+    return z
+  } catch {
+    return null
+  }
+}
+
+/** The wall clock in a zone at a moment (local time when no zone). */
+function clockIn(zone: string | null, t: number) {
+  if (!zone) {
+    const d = new Date(t)
+    return { year: d.getFullYear(), month: d.getMonth(), day: d.getDate(), hour: d.getHours(), minute: d.getMinutes() }
+  }
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })
+      .formatToParts(new Date(t))
+      .map((x) => [x.type, Number(x.value)]),
+  )
+  return { year: p.year, month: p.month - 1, day: p.day, hour: p.hour, minute: p.minute }
+}
+
+/** The moment a wall clock in a zone shows the given time (local time when no zone). */
+function momentIn(zone: string | null, year: number, month: number, day: number, hour: number, minute: number): number {
+  if (!zone) return new Date(year, month, day, hour, minute).getTime()
+  const wall = Date.UTC(year, month, day, hour, minute)
+  // The zone's offset at a guess, then again at the answer (it differs across a daylight saving change).
+  const offset = (t: number) => {
+    const c = clockIn(zone, t)
+    return Date.UTC(c.year, c.month, c.day, c.hour, c.minute) - Math.floor(t / 60_000) * 60_000
+  }
+  const guess = wall - offset(wall)
+  return wall - offset(guess)
+}
+
 /**
- * When a window resets, from "Nov 15 at 4:30am (Asia/Tokyo)" or "4:30am (…)" (today), read as
- * local time (/usage words it in the Mac's zone, which the app runs in: see main/login.ts).
+ * When a window resets, from "Nov 15 at 4:30am (Asia/Tokyo)" or "4:30am (…)" (today), read in the
+ * zone it names: the app may run in another (started from a terminal with TZ set). Local time when
+ * no known zone is named.
  */
 export function resetDate(u: UsageItem, now: number): Date | null {
   if (!u.resets) return null
   const s = u.resets.split(' (')[0].trim()
   const m = /^(?:([A-Z][a-z]{2}) (\d{1,2})(?:,? (\d{4}))? at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(s)
   if (!m) return null
+  const zone = zoneOf(u.resets)
   let hour = Number(m[4]) % 12
   if (m[6].toLowerCase() === 'pm') hour += 12
-  const d = new Date(now)
-  if (m[1]) d.setMonth(MONTHS.indexOf(m[1]), Number(m[2]))
-  if (m[3]) d.setFullYear(Number(m[3]))
-  d.setHours(hour, Number(m[5] ?? 0), 0, 0)
+  const today = clockIn(zone, now)
+  const month = m[1] ? MONTHS.indexOf(m[1]) : today.month
+  const day = m[1] ? Number(m[2]) : today.day
+  let t = momentIn(zone, m[3] ? Number(m[3]) : today.year, month, day, hour, Number(m[5] ?? 0))
   // A date without a year that has passed long ago is next year's (Dec → Jan).
-  if (!m[3] && d.getTime() < now - 86_400_000 * 30) d.setFullYear(d.getFullYear() + 1)
-  return d
+  if (!m[3] && t < now - 86_400_000 * 30) t = momentIn(zone, today.year + 1, month, day, hour, Number(m[5] ?? 0))
+  return new Date(t)
 }
 
-/** When it resets, as /usage says it: "4:30am" today, else "Nov 20 2pm". */
+/** When it resets, as /usage says it: "4:30am" today (in the zone it names), else "Nov 20 2pm". */
 export function resetLabel(u: UsageItem, now: number): string {
   if (!u.resets) return ''
   const s = u.resets.split(' (')[0]
   const [day, time] = s.split(' at ')
   if (!time) return s
-  const today = new Date(now).toLocaleString('en-US', { month: 'short', day: 'numeric' })
+  const zone = zoneOf(u.resets)
+  const today = new Date(now).toLocaleString('en-US', { month: 'short', day: 'numeric', ...(zone ? { timeZone: zone } : {}) })
   return day === today ? time : `${day} ${time}`
 }
 

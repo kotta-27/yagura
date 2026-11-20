@@ -12,6 +12,8 @@ import { join } from 'node:path'
 // The request and reply are the bridge's protocol; the limits too, so the tools' descriptions and the work agree.
 import { MAX_VISITS, MAX_WAIT } from '../../../bridge/src/protocol.ts'
 import type { BrowserReply, BrowserRequest } from '../../../bridge/src/protocol.ts'
+// How a whiteboard is measured right after it is drawn; what is found is told to the agent by the bridge.
+import { BOARD_CHECK, boardLoaded } from '../../../bridge/src/board-check.ts'
 
 /**
  * Where an action happens in the page, for the window to show over the preview as it happens (the
@@ -1055,6 +1057,21 @@ async function screenshot(wc: WebContents, widest = MAX_SHOT_WIDTH): Promise<Bro
   }
 }
 
+/** How long a board just drawn may take to show in the preview before it goes unchecked. */
+const BOARD_WAIT = 8_000
+
+/** Waits until the board drawn at `r.after` is the page shown, then measures how it shows (the reply's text is the findings, as JSON). */
+async function boardCheck(wc: WebContents, r: BrowserRequest): Promise<BrowserReply> {
+  for (const end = Date.now() + BOARD_WAIT; ; await sleep(100)) {
+    // A page still loading cannot be asked; it is asked again.
+    const loaded = await withTimeout(wc.executeJavaScript(boardLoaded(r.after ?? 0)), 'The page', 2_000).catch(() => false)
+    if (loaded) break
+    if (Date.now() > end) return { ok: false, text: 'The board did not show in the preview in time' }
+  }
+  // In the page's own world: the board's script keeps its cards there.
+  return { ok: true, text: JSON.stringify(await withTimeout(wc.executeJavaScript(BOARD_CHECK), 'The board')) }
+}
+
 async function run(wc: WebContents, r: BrowserRequest, mark: Mark): Promise<BrowserReply> {
   switch (r.action) {
     case 'snapshot':
@@ -1110,6 +1127,8 @@ async function run(wc: WebContents, r: BrowserRequest, mark: Mark): Promise<Brow
       return recordStart(wc, r)
     case 'record_stop':
       return recordStop(wc, r)
+    case 'board_check':
+      return boardCheck(wc, r)
     default:
       return { ok: false, text: `Unknown action: ${String(r.action)}` }
   }

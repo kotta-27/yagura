@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Icon from './Icon.vue'
-import { focusedPane, KIND_NAMES, openDiff, openPreview, previewOf, space, tilde } from '../store'
+import { focusedPane, KIND_NAMES, openDiff, openPreview, previewOf, space, state, tilde } from '../store'
+import { progressText } from '../../../shared/check-progress'
 
 const pane = computed(() => focusedPane())
 const preview = computed(() => (pane.value?.type === 'web' ? null : previewOf(pane.value)))
+/** A run of the check scenarios (an agent's, a verifier's, yours in a terminal): how far it has come. */
+const check = computed(() => (state.check ? { ...progressText(state.check), share: state.check.done / state.check.total } : null))
 </script>
 
 <template>
@@ -17,6 +20,10 @@ const preview = computed(() => (pane.value?.type === 'web' ? null : previewOf(pa
       <button v-if="pane.type !== 'diff'" class="btn small go" title="Open changes on the right (⇧⌘G)" @click="openDiff()"><Icon name="diff" :size="12" /> Changes</button>
     </template>
     <span class="grow" />
+    <span v-if="check" class="check" :class="check.state" :title="check.tip" role="status">
+      <progress v-if="check.state !== 'passed' && state.check && state.check.endedAt === null" :value="check.share" />
+      {{ check.text }}
+    </span>
     <span v-if="space()?.branch" class="branch"><Icon name="branch" :size="11" /> {{ space()!.branch }}</span>
     <span class="keys"><kbd>⌘T</kbd> tab&emsp;<kbd>⌘D</kbd> split&emsp;<kbd>⌘W</kbd> close</span>
   </footer>
@@ -69,4 +76,23 @@ const preview = computed(() => (pane.value?.type === 'web' ? null : previewOf(pa
   font-size: 10px;
   line-height: 14px;
 }
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+}
+.check.passed { color: var(--green); }
+.check.failed { color: var(--red); }
+.check progress {
+  appearance: none;
+  width: 56px;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--line-strong);
+  overflow: hidden;
+}
+.check progress::-webkit-progress-bar { background: transparent; }
+.check progress::-webkit-progress-value { background: currentColor; transition: inline-size 0.3s; }
 </style>

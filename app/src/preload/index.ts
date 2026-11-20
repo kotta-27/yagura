@@ -4,6 +4,8 @@ import type { RefResult } from '../main/github'
 import type { AppCommand, BrowserReply, BrowserRequest } from '../../../bridge/src/protocol.ts'
 import type { PageMark } from '../main/browser'
 
+import type { CheckProgress } from '../shared/check-progress.ts'
+
 const on = (channel: string, fn: (...args: any[]) => void) => {
   const handler = (_e: unknown, ...args: unknown[]) => fn(...args)
   ipcRenderer.on(channel, handler)
@@ -63,6 +65,9 @@ const api = {
   onOpenSpace: (fn: (cwd: string) => void) => on('open-space', fn),
   onFullscreen: (fn: (full: boolean) => void) => on('fullscreen', fn),
   onZoom: (fn: (factor: number) => void) => on('zoom', fn),
+  /** How far a run of the check scenarios has come (null: none to show); now, and whenever it changes. */
+  check: (): Promise<CheckProgress | null> => ipcRenderer.invoke('check'),
+  onCheck: (fn: (p: CheckProgress | null) => void) => on('check', fn),
   /** Where an agent clicks, types or presses a key in a web pane's page, as it does (see PageMark in browser.ts). */
   onWebMark: (fn: (wcId: number, mark: PageMark) => void) => on('web:mark', fn),
 }
