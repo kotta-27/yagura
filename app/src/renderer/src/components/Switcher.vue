@@ -5,7 +5,7 @@ import Icon from './Icon.vue'
 import type { PATHS } from './Icon.vue'
 import { isBusy } from '../agent'
 import { fuzzyScore } from '../fuzzy'
-import { focusPane, KIND_NAMES, leaves, menuAction, moveToward, nextAttention, openDiff, openPreview, paneToNewTab, place, requestClose, requestCloseSpace, requestReplace, space, startRenameSpace, startRenameTab, state, tab, wantsUser } from '../store'
+import { focusPane, KIND_NAMES, leaves, menuAction, moveToward, nextAttention, openDiff, openPreview, paneToNewTab, place, requestClose, requestCloseSpace, requestReplace, space, startRenameSpace, startRenameTab, state, tab, wantsUser, offered } from '../store'
 import type { PaneType, Side } from '../store'
 
 interface Item {
@@ -42,7 +42,7 @@ function paneVerbs(): Item[] {
   if (!t || !pane) return []
   const id = pane.id
   const kinds = (['agent', 'term', 'web', 'diff', 'team', 'council'] as PaneType[])
-    .filter((k) => k !== pane.type)
+    .filter((k) => k !== pane.type && offered(k))
     .map((k) => ({ key: `here:${k}`, icon: k, title: `Switch this pane to ${KIND_NAMES[k]}`, where: 'Action', mark: '', run: () => requestReplace(id, k) }))
   if (leaves(t.layout).length < 2) return kinds
   const SIDES: [Side, string][] = [

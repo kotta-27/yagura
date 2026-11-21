@@ -17,11 +17,12 @@
 //        --map (records which source files each scenario runs: `npm run check:map`; see scenario-map.mjs).
 //        `npm run check:skewed` runs them all both ways, unlike the usual setup the scenarios
 //        were written in: what only shows at another zoom or in another zone.
-// Screenshots and the state go to /tmp/yagura-check/<scenario>/. How far a run has come is kept in
-// /tmp/yagura-check/progress.json as it goes, which the running yagura shows in its status bar.
+// Screenshots and the state go to /tmp/yagura-check/<scenario>/. How far a run has come is written to
+// .yagura/status/check.json at the repository's root as it goes (the contract in src/shared/status.ts),
+// which the yagura in use shows in its status bar.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,7 +35,9 @@ const SCENARIOS = join(APP, 'scripts', 'scenarios')
 const OUT = '/tmp/yagura-check'
 const ROOT = join(APP, '..')
 const MAP = join(APP, 'scripts', 'scenario-map.json')
-const PROGRESS = join(OUT, 'progress.json')
+const STATUS = join(ROOT, '.yagura', 'status', 'check.json')
+/** How long a finished run's result stays in the status bar. */
+const RESULT_SHOWN = 10 * 60_000
 // A bridge that says nothing, for scenarios that hand the window its events themselves: the real
 // one starts a Claude session for /usage, which is slow, and its figures come in when they will.
 const QUIET = join(OUT, 'quiet-bridge.mjs')
@@ -199,12 +202,27 @@ function kit({ app, page, dir, state, cwd, ws }) {
 const ran = {}
 const readScript = scriptReader(ROOT)
 
-/** How far the run has come, for the running yagura's status bar (and anyone waiting on it). */
-const progress = { pid: process.pid, startedAt: Date.now(), endedAt: null, total: 0, done: 0, failed: [], running: [], note: '' }
+/** How far the run has come, for the status bar of the yagura in use (and anyone waiting on it). */
+const progress = { total: 0, done: 0, failed: [], running: [], note: '', endedAt: null }
 function tellProgress(change = {}) {
   Object.assign(progress, change)
+  const { total, done, failed, note, endedAt } = progress
+  const status = {
+    version: 1,
+    label: note ? `${note} check` : 'Check',
+    state: endedAt === null ? 'running' : failed.length ? 'failed' : 'passed',
+    detail: endedAt === null ? (failed.length ? `${failed.length} failed` : '') : failed.length ? `${failed.join(', ')} of ${total}` : `${total} scenarios`,
+    progress: { done, total: Math.max(1, total) },
+    pid: process.pid,
+    updatedAt: Date.now(),
+    // A finished run's result is shown for a while, then goes: the next change needs a run of its own.
+    ...(endedAt === null ? {} : { until: endedAt + RESULT_SHOWN }),
+  }
   try {
-    writeFileSync(PROGRESS, JSON.stringify(progress))
+    mkdirSync(dirname(STATUS), { recursive: true })
+    // Whole or not at all: a reader never sees half a file.
+    writeFileSync(`${STATUS}.tmp`, JSON.stringify(status))
+    renameSync(`${STATUS}.tmp`, STATUS)
   } catch {
     // Nobody is told; the run goes on.
   }

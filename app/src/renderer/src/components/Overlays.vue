@@ -7,7 +7,7 @@ import Switcher from './Switcher.vue'
 import ThemePicker from './ThemePicker.vue'
 import FontPicker from './FontPicker.vue'
 import { PERMISSION_INFO, PERMISSION_MODES, permissionName } from '../agent'
-import { applyFonts, createSpace, place, saveConfig, space, state, tilde, untilde } from '../store'
+import { applyFonts, createSpace, place, saveConfig, space, state, tilde, untilde, offered } from '../store'
 import { installedFonts } from '../fonts'
 import { MAC, playDone, TONES } from '../sound'
 import type { PaneType } from '../store'
@@ -129,7 +129,7 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && (e.target as HTMLElement).closest?.('button')) return
   const typing = (e.target as HTMLElement).tagName === 'INPUT'
   if (o.type === 'chooser' && !typing) {
-    const kind = e.key === 'Enter' ? KINDS.find((k) => k.type === (state.config.new_tab === 'shell' ? 'term' : state.config.new_tab)) ?? KINDS[0] : KINDS.find((k) => k.key === e.key)
+    const kind = e.key === 'Enter' ? KINDS.find((k) => k.type === (state.config.new_tab === 'shell' ? 'term' : state.config.new_tab)) ?? KINDS[0] : KINDS.find((k) => k.key === e.key && offered(k.type))
     if (kind) {
       e.preventDefault()
       choose(kind.type)
@@ -253,7 +253,7 @@ const sound = computed({
         <Switcher v-if="shown.type === 'switcher'" />
         <template v-else-if="shown.type === 'chooser'">
           <h2>{{ chooserTitle }}</h2>
-          <button v-for="k in KINDS" :key="k.key" class="kind" @click="choose(k.type)">
+          <button v-for="k in KINDS.filter((x) => offered(x.type))" :key="k.key" class="kind" @click="choose(k.type)">
             <kbd>{{ k.key }}</kbd>
             <Icon :name="k.type" :size="16" />
             <span class="name">{{ k.name }}</span>

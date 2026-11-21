@@ -4,7 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, protocol,
 import type { MenuItemConstructorOptions, WebContents } from 'electron'
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { readProgress } from '../shared/check-progress.ts'
+import { watchStatus } from './status.ts'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
@@ -893,36 +893,12 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-// ── a run of the check scenarios, somewhere on this machine: how far it has come, for the status bar ──
-// An instance started by that run itself (it has a state folder of its own) does not watch it, unless told a file to.
-const CHECK_FILE = process.env.YAGURA_CHECK_PROGRESS ?? (process.env.YAGURA_STATE_DIR ? null : '/tmp/yagura-check/progress.json')
-let checkSaid = 'null'
-function watchCheck() {
-  if (!CHECK_FILE) return
-  const alive = (pid: number) => {
-    try {
-      return process.kill(pid, 0)
-    } catch {
-      return false
-    }
-  }
-  setInterval(() => {
-    let text: string | null = null
-    try {
-      text = readFileSync(CHECK_FILE, 'utf8')
-    } catch {
-      // No run yet.
-    }
-    const now = readProgress(text, Date.now(), alive)
-    const said = JSON.stringify(now)
-    if (said === checkSaid) return
-    checkSaid = said
-    toWindow('check', now)
-  }, 1000).unref()
-}
-// A window opened later is told at once.
-ipcMain.handle('check', () => JSON.parse(checkSaid))
-app.whenReady().then(watchCheck)
+// ── what each repository's own tools say about the folders in use (status.ts), for the status bar and the sidebar ──
+const statusWatch = watchStatus((all) => toWindow('status', all))
+ipcMain.handle('status:watch', (_e, cwds: string[]) => {
+  statusWatch.watch(Array.isArray(cwds) ? cwds : [])
+  return statusWatch.now()
+})
 
 app.on('before-quit', () => {
   for (const t of terms.values()) t.proc.kill()

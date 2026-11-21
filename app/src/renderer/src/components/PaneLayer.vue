@@ -11,7 +11,7 @@ import TeamPane from './TeamPane.vue'
 import TermPane from './TermPane.vue'
 import WebPane from './WebPane.vue'
 import { isBusy } from '../agent'
-import { arrange, focusPane, KIND_NAMES, leaves, movePane, paneToNewTab, requestClose, requestReplace, state } from '../store'
+import { arrange, focusPane, KIND_NAMES, leaves, movePane, offered, paneToNewTab, requestClose, requestReplace, state } from '../store'
 import { clampRatio, dropAt, landingOf } from '../layout'
 import type { Dir, Drop, Layout, Split } from '../layout'
 import type { PaneType, Rect, Tab } from '../store'
@@ -147,7 +147,7 @@ function headline(id: string) {
               <div :id="`kinds-${r.id}`" popover class="menu">
                 <div class="menu-title">Show here</div>
                 <button
-                  v-for="k in KINDS"
+                  v-for="k in KINDS.filter((x) => offered(x) || x === state.panes[r.id].type)"
                   :key="k"
                   class="item"
                   :class="{ now: state.panes[r.id].type === k }"

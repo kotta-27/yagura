@@ -4,7 +4,10 @@ import type { RefResult } from '../main/github'
 import type { AppCommand, BrowserReply, BrowserRequest } from '../../../bridge/src/protocol.ts'
 import type { PageMark } from '../main/browser'
 
-import type { CheckProgress } from '../shared/check-progress.ts'
+import type { StatusItem } from '../shared/status.ts'
+
+/** By working folder: where its status is kept, and what it says. */
+export type FolderStatus = Record<string, { root: string; items: StatusItem[] }>
 
 const on = (channel: string, fn: (...args: any[]) => void) => {
   const handler = (_e: unknown, ...args: unknown[]) => fn(...args)
@@ -65,9 +68,9 @@ const api = {
   onOpenSpace: (fn: (cwd: string) => void) => on('open-space', fn),
   onFullscreen: (fn: (full: boolean) => void) => on('fullscreen', fn),
   onZoom: (fn: (factor: number) => void) => on('zoom', fn),
-  /** How far a run of the check scenarios has come (null: none to show); now, and whenever it changes. */
-  check: (): Promise<CheckProgress | null> => ipcRenderer.invoke('check'),
-  onCheck: (fn: (p: CheckProgress | null) => void) => on('check', fn),
+  /** What repositories' tools say about these working folders (shared/status.ts): now, and whenever it changes. */
+  watchStatus: (cwds: string[]): Promise<FolderStatus> => ipcRenderer.invoke('status:watch', cwds),
+  onStatus: (fn: (all: FolderStatus) => void) => on('status', fn),
   /** Where an agent clicks, types or presses a key in a web pane's page, as it does (see PageMark in browser.ts). */
   onWebMark: (fn: (wcId: number, mark: PageMark) => void) => on('web:mark', fn),
 }

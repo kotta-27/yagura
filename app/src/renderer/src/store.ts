@@ -11,7 +11,8 @@ import { arrange, besideOf, equalize, leaves, neighbor, resizeToward, splitAt, s
 import type { Dir, Layout, Side } from './layout'
 import type { BrowserReply, BrowserRequest, PermissionMode } from '../../../../bridge/src/protocol.ts'
 import { fontStacks } from './fonts'
-import type { CheckProgress } from '../../shared/check-progress'
+import { needsPerson } from '../../shared/status'
+import type { StatusItem } from '../../shared/status'
 import { applyCouncil, councilRunning, newCouncil, stopCouncil } from './council'
 import type { Council } from './council'
 
@@ -116,6 +117,8 @@ export type Overlay =
 
 export interface Config {
   new_tab: string
+  /** Pane kinds that are kept but not offered unless named here (config.json): "team", "council". */
+  labs?: string[]
   /** false: no notification outside the window when an agent finishes or waits. */
   notify?: boolean
   show_cost?: boolean
@@ -144,8 +147,10 @@ export const state = reactive({
   usage: [] as UsageItem[],
   /** When the usage figures were last read (ms). */
   usageAt: null as number | null,
-  /** A run of the check scenarios on this machine, while it runs and a minute after (the status bar shows it). */
-  check: null as CheckProgress | null,
+  /** An agent pane whose input should take the keyboard now, though the pane may be focused already (`at` tells requests apart). */
+  inputFocus: null as { id: string; at: number } | null,
+  /** What each working folder's own tools say about it (shared/status.ts), by folder: the status bar and the sidebar show it. */
+  status: {} as Record<string, { root: string; items: StatusItem[] }>,
   rateLimit: null as RateLimit | null,
   models: [] as ModelInfo[],
   commands: [] as SlashCommand[],
@@ -390,6 +395,15 @@ export function paneToNewTab(id: string) {
   at.space.tabs.splice(at.ti + 1, 0, { id: newId(), layout: { pane: id }, focus: id, zoom: false })
   at.space.active = at.ti + 1
 }
+
+/**
+ * Pane kinds that are frozen: kept working where one is open, offered in no menu unless config.json names them
+ * in `labs`. They were built before it was settled what yagura is for (showing what a repository's own tools do
+ * and letting the person step in, in the one pane beside the conversation); they go if they stay unused.
+ */
+const LABS: PaneType[] = ['team', 'council']
+/** Whether a pane kind is offered when choosing what a pane shows. */
+export const offered = (k: PaneType) => !LABS.includes(k) || !!state.config.labs?.includes(k)
 
 /** What a pane of a kind is called. */
 export const KIND_NAMES: Record<PaneType, string> = { agent: 'Agent', term: 'Terminal', web: 'Preview', diff: 'Changes', team: 'Team', council: 'Council' }
@@ -685,6 +699,35 @@ async function actInPreview(ev: { id: string; reqId: string; [k: string]: unknow
   answer(await api.actWeb(wcId, request as BrowserRequest))
 }
 
+/** What a folder's tools say about it. */
+export const statusOf = (cwd: string | undefined): StatusItem[] => (cwd ? (state.status[cwd]?.items ?? []) : [])
+/** How many things in a space wait for the person: its own folder's, and those of its panes elsewhere (worktrees). */
+export function waitingIn(s: Space): StatusItem[] {
+  const cwds = new Set([s.cwd, ...s.tabs.flatMap((t) => leaves(t.layout)).map((id) => state.panes[id]?.cwd)])
+  const roots = new Set<string>()
+  const out: StatusItem[] = []
+  for (const cwd of cwds) {
+    const f = cwd ? state.status[cwd] : undefined
+    if (!f || roots.has(f.root)) continue
+    roots.add(f.root)
+    out.push(...f.items.filter(needsPerson))
+  }
+  return out
+}
+/** Opens what a status item points to in the pane beside the conversation (the one right pane). */
+export function openStatus(cwd: string, item: StatusItem) {
+  const f = state.status[cwd]
+  if (!item.open || !f) return
+  const url = /^[a-z]+:\/\//i.test(item.open) ? item.open : fileUrl(item.open.startsWith('/') ? item.open : `${f.root}/${item.open}`)
+  const t = tab()
+  const web = t && leaves(t.layout).find((id) => state.panes[id]?.type === 'web')
+  if (web) {
+    const pane = state.panes[web]
+    pane.url = url
+    pane.goTick = (pane.goTick ?? 0) + 1
+  } else place('web', t ? 'row' : 'tab', url)
+}
+
 /** Puts a question to a council pane's members (bridge: runCouncil). */
 export function askCouncil(pane: Pane, question: string) {
   if (!pane.council || councilRunning(pane.council)) return
@@ -722,6 +765,21 @@ function agentBeside(paneId: string): Agent | null {
     target = pane.id
   }
   return state.agents[target]
+}
+
+/**
+ * Answers what a status item asks of the person: quotes it into the input of the folder's agent and goes
+ * there. yagura writes nothing back itself; the agent, which runs the repository's tools, takes the answer
+ * and they record it.
+ */
+export function replyToStatus(item: StatusItem) {
+  const from = focusedPane()
+  const agent = from && agentBeside(from.id)
+  if (!agent) return
+  const quote = `> ${item.label}: ${item.needs || 'needs you'}\n`
+  if (!agent.input.includes(quote)) agent.input = agent.input.trim() ? `${agent.input.replace(/\n*$/, '')}\n\n${quote}` : quote
+  focusPane(agent.id)
+  state.inputFocus = { id: agent.id, at: Date.now() }
 }
 
 /** Puts a picked page area into an agent's input and goes there, so the message can be typed. */
@@ -863,8 +921,13 @@ export async function init() {
   // The traffic lights do not zoom with the page: what keeps clear of them divides by --zoom.
   const zoomTo = (f: number) => document.documentElement.style.setProperty('--zoom', String(f || 1))
   zoomTo(s.zoom ?? 1)
-  api.onCheck?.((p) => (state.check = p))
-  void api.check?.().then((p) => (state.check = p))
+  // The folders in use are watched for what their repositories' tools say; told again whenever the set changes.
+  api.onStatus?.((all) => (state.status = all))
+  watch(
+    () => [...new Set([...state.spaces.map((x) => x.cwd), ...Object.values(state.panes).map((p) => p.cwd)])].sort().join('\n'),
+    (cwds) => void api.watchStatus?.(cwds ? cwds.split('\n') : []).then((all) => (state.status = all)),
+    { immediate: true },
+  )
   api.onZoom?.((f) => {
     zoomTo(f)
     flash(`Text size ${Math.round(f * 100)}%`)

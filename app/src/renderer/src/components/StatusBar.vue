@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Icon from './Icon.vue'
-import { focusedPane, KIND_NAMES, openDiff, openPreview, previewOf, space, state, tilde } from '../store'
-import { progressText } from '../../../shared/check-progress'
+import { focusedPane, KIND_NAMES, openDiff, openPreview, openStatus, previewOf, replyToStatus, space, statusOf, tilde } from '../store'
+import { needsPerson } from '../../../shared/status'
+import { byUrgency, lookOf, statusText } from '../../../shared/status'
 
 const pane = computed(() => focusedPane())
 const preview = computed(() => (pane.value?.type === 'web' ? null : previewOf(pane.value)))
-/** A run of the check scenarios (an agent's, a verifier's, yours in a terminal): how far it has come. */
-const check = computed(() => (state.check ? { ...progressText(state.check), share: state.check.done / state.check.total } : null))
+/** What the folder's own tools say about it (a check running, a review passed, something waiting for you): the most pressing first. */
+const cwd = computed(() => pane.value?.cwd ?? space()?.cwd ?? '')
+const status = computed(() => byUrgency(statusOf(cwd.value)).map((item) => ({ item, look: lookOf(item), ...statusText(item) })))
 </script>
 
 <template>
@@ -20,10 +22,21 @@ const check = computed(() => (state.check ? { ...progressText(state.check), shar
       <button v-if="pane.type !== 'diff'" class="btn small go" title="Open changes on the right (⇧⌘G)" @click="openDiff()"><Icon name="diff" :size="12" /> Changes</button>
     </template>
     <span class="grow" />
-    <span v-if="check" class="check" :class="check.state" :title="check.tip" role="status">
-      <progress v-if="check.state !== 'passed' && state.check && state.check.endedAt === null" :value="check.share" />
-      {{ check.text }}
-    </span>
+    <template v-for="x in status" :key="x.item.id">
+    <component
+      :is="x.item.open ? 'button' : 'span'"
+      class="check"
+      :class="[x.look, { link: x.item.open }]"
+      :title="x.tip"
+      role="status"
+      @click="x.item.open && openStatus(cwd, x.item)"
+    >
+      <progress v-if="x.item.state === 'running' && x.item.progress" :value="x.item.progress.done / x.item.progress.total" />
+      {{ x.text }}
+    </component>
+    <!-- what it asks of you is answered to the folder's agent, which records it -->
+    <button v-if="needsPerson(x.item)" class="btn small go reply" :title="`Answer in the agent's input: ${x.item.needs || x.item.label}`" @click="replyToStatus(x.item)">Reply</button>
+    </template>
     <span v-if="space()?.branch" class="branch"><Icon name="branch" :size="11" /> {{ space()!.branch }}</span>
     <span class="keys"><kbd>⌘T</kbd> tab&emsp;<kbd>⌘D</kbd> split&emsp;<kbd>⌘W</kbd> close</span>
   </footer>
@@ -84,6 +97,10 @@ const check = computed(() => (state.check ? { ...progressText(state.check), shar
 }
 .check.passed { color: var(--green); }
 .check.failed { color: var(--red); }
+.check.waiting { color: var(--warn); font-weight: 600; }
+.check.stale { color: var(--dim); font-style: italic; }
+button.check { all: unset; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: inherit; }
+button.check:hover { text-decoration: underline; }
 .check progress {
   appearance: none;
   width: 56px;

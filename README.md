@@ -297,9 +297,49 @@ saying which it would act on, so the review's reading stays out of the conversat
 Running subagents are also listed in the sidebar under their space (task, elapsed time, what it's doing now; the color changes when waiting for approval).
 You can follow them from another tab or space; clicking a row goes to the agent's pane. Finished subagents drop off the list.
 
+### Status from a repository's tools
+
+yagura does not decide what a repository's work has to pass; the repository does, with its own hooks, checks and reviews.
+yagura shows where a working folder stands in them and whether it waits for you, by reading what those tools write.
+
+A tool writes one small JSON file per thing it reports to `.yagura/status/<id>.json` in the working folder (a worktree has
+its own; add `.yagura/` to your global gitignore):
+
+```json
+{ "version": 1, "label": "Self-review", "state": "passed", "detail": "2 rounds",
+  "needs": "Confirm: is the retry limit right?", "head": "<commit it is about>", "open": "tmp/review.md" }
+```
+
+| Field | |
+|---|---|
+| `version`, `label`, `state` | Required. `version` is `1`. `state` is `running`, `waiting` (for you), `passed`, `failed` or `idle` |
+| `detail` | A few words more: `2 rounds`, `1 failed` |
+| `needs` | What you are asked to do or decide. With it the item counts as waiting for you, whatever its state |
+| `progress` | `{ "done": 12, "total": 49 }`, drawn as a bar while `running` |
+| `pid` | The process doing a `running` thing: gone without a final state, the item is no longer shown |
+| `head` | The commit a result is about: once the folder is on another commit it is shown as out of date and asks for nothing |
+| `until` | A time (ms since the epoch) after which it is not shown: for results that only matter for a while |
+| `open` | A file (from the working folder) or URL that says more: clicking the item opens it in the pane beside the conversation |
+
+Where it shows: the status bar lists the items of the focused pane's folder (a pane in a subfolder shows the nearest
+folder above it that has `.yagura/status`), what waits for you first; the sidebar marks each space that has something
+waiting for you (`Needs you 2`), so with many spaces open you see where to go. A folder that writes nothing takes no part
+and shows nothing. A file that does not follow the contract is shown as `<id>: unreadable` with the reason, so whoever
+wrote it finds out. Write the file whole (write a temporary file, then rename it).
+
+yagura only reads these files. An item that asks something of you has a `Reply` button beside it: it quotes what is asked
+into the input of the folder's agent and goes there, so you answer the agent, which runs the repository's tools and has
+them record the answer. Nothing is written back to `.yagura/status/` by yagura.
+
+yagura's own checks use it: `npm run check` writes `.yagura/status/check.json` (`Check 12/49 · 1 failed`).
+
 ### Team pane (who is doing what)
 
-A Team pane (`⌘T` then `m`, or `⇄` on any pane) shows the space's agents as figures in a small town of bricks, seen from
+> Frozen: Team and Council are kept but offered in no menu unless `config.json` has `"labs": ["team", "council"]`.
+> They were built before it was settled that yagura shows what a repository's own tools do rather than adding
+> agent mechanisms of its own, and that what is shown beside a conversation goes into one pane. They go if they stay unused.
+
+A Team pane (with `labs`: `⌘T` then `m`, or `⇄` on any pane) shows the space's agents as figures in a small town of bricks, seen from
 above at an angle. Each folder is a plot with a house: its sign names the folder and its window is lit while someone works
 there. The files agents edited are bricks stacked beside the house, the latest on top, in the colour of the agent that
 edited them, and red (`clash`) when more than one agent edited the file within 30 minutes. Each agent stands on the plot of
@@ -313,7 +353,7 @@ and, if both need the same part, to ask that agent (`SendMessage`) or you. Its n
 
 ### Council pane (a question, three stances)
 
-A Council pane (`⌘T` then `c`, or `⇄` on any pane) puts one question to three members that each look at it from a stance of
+A Council pane (with `labs`: `⌘T` then `c`, or `⇄` on any pane) puts one question to three members that each look at it from a stance of
 their own: **Cautious** (what could break, what it costs later), **Bold** (what acting now is worth, the smallest version that
 helps) and **User's side** (how it looks to the people who use it). Ask something that can be answered for or against —
 "Should we ship the Team pane as it is?", "Is it right to keep this in the bridge?" — and press `Enter`.
@@ -428,8 +468,9 @@ For checking changes without touching the workspace in use. Separate instances k
 | `npm run probe -- "prompt"` | `bridge/` | Runs one agent turn through the bridge and prints the events the app would get, shortened. Takes `--model`, `--cwd`, `--raw` (calls Claude for real) |
 | `npm run probe -- --council --cwd .. "Should we …?"` | `bridge/` | Runs a council on the question through the bridge and prints each member's answers and the verdict (six sessions, for real) |
 
-While a run goes, the yagura in use shows how far it has come in its status bar (`Check 12/49 · 1 failed`, then the result for a minute):
-an agent or its verifier may be running the scenarios in the background.
+While a run goes, the yagura in use shows how far it has come in its status bar (`Check 12/49 · 1 failed`, then the result for ten minutes):
+an agent or its verifier may be running the scenarios in the background. It is written as any repository's tools would write it
+("Status from a repository's tools").
 
 A scenario is a file with `export default async (t) => {}`. `t` has `page` (Playwright), `send(ev)` (feeds a bridge event to the window),
 `menu(action, arg)` (does what a menu shortcut does), `fullScreen(on)`, `shot(name)`, `saved()` / `config()` (the saved state) and `assert`.

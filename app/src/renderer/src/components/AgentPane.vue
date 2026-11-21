@@ -455,6 +455,11 @@ function onDrop(e: DragEvent) {
   input.value?.focus()
 }
 
+// Asked for by name (a reply to something the folder's tools asked): the pane may be the focused one already.
+watch(
+  () => state.inputFocus,
+  (f) => f?.id === props.pane.id && nextTick(() => input.value?.focus()),
+)
 watch(
   () => [props.focused, state.overlay] as const,
   ([focused, overlay]) => focused && !overlay && nextTick(() => mayTakeFocus() && input.value?.focus()),
