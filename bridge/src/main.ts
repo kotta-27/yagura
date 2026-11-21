@@ -21,6 +21,7 @@ import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import { boardHtml, boardSlug } from "./board.ts";
+import { Quiet } from "./quiet.ts";
 import { BOARD_GUIDE, partsBoard, partsReference } from "./board-parts.ts";
 import { boardReport } from "./board-check.ts";
 import type { BoardFindings } from "./board-check.ts";
@@ -93,6 +94,8 @@ type Session = {
 };
 
 const sessions = new Map<string, Session>();
+/** How long each session has worked without a word to the user (quiet.ts). */
+const quiet = new Map<string, Quiet>();
 let reqSeq = 0;
 
 const MEDIA_TYPES: Record<string, string> = {
@@ -217,7 +220,10 @@ function forward(id: string, msg: SDKMessage) {
     case "assistant": {
       const sub = msg.parent_tool_use_id;
       for (const b of msg.message.content) {
-        if (b.type === "text") emit({ ev: "text", id, text: b.text, sub });
+        if (b.type === "text") {
+          emit({ ev: "text", id, text: b.text, sub });
+          if (!sub && b.text.trim()) quiet.get(id)?.said(Date.now());
+        }
         else if (b.type === "thinking") emit({ ev: "thinking", id, text: b.thinking, sub });
         else if (b.type === "tool_use") emit({ ev: "tool_use", id, toolUseId: b.id, name: b.name, input: b.input, sub, at: Date.now() });
       }
@@ -518,6 +524,25 @@ function previewServer(id: string, browser: boolean) {
 
 // Keeps each file as it was before the session first edits it, so a host can show what
 // the agent changed even outside a git repository. `dir` is where the copies go.
+/** After each of the agent's own tool calls: a reminder to tell the user where the work is, once it has been quiet a while. */
+function quietHooks(id: string): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  quiet.set(id, new Quiet(Date.now()));
+  return {
+    PostToolUse: [
+      {
+        hooks: [
+          async (input) => {
+            // A subagent's tools are its own work, not a silence towards the user.
+            if ((input as { agent_id?: string }).agent_id) return {};
+            const text = quiet.get(id)?.tool(Date.now());
+            return text ? { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext: text } } : {};
+          },
+        ],
+      },
+    ],
+  };
+}
+
 // ── two agents, one file: the second is told before it overwrites the first ──
 
 /** Which agent edited which file lately, across every session this bridge runs. */
@@ -630,7 +655,7 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
         ? { mcpServers: { yagura: previewServer(c.id, !!c.browser) }, allowedTools: ["mcp__yagura__preview", "mcp__yagura__whiteboard", "mcp__yagura__whiteboard_parts", ...(c.browser ? QUIET_BROWSER_TOOLS : [])] }
         : {}),
       // The clash check first: an edit it holds back has no snapshot taken for it.
-      hooks: mergeHooks(claimHooks(c.id), c.baseline ? baselineHooks(c.id, c.baseline) : {}),
+      hooks: mergeHooks(quietHooks(c.id), claimHooks(c.id), c.baseline ? baselineHooks(c.id, c.baseline) : {}),
       canUseTool: (toolName, input, opts) =>
         new Promise<PermissionResult>((resolve) => {
           const reqId = `p${++reqSeq}`;
@@ -690,6 +715,7 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
       emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) });
     } finally {
       sessions.delete(c.id);
+      quiet.delete(c.id);
       claims.forget(c.id);
     }
   })();
@@ -1127,6 +1153,7 @@ async function handle(c: Command) {
   if (!s) return emit({ ev: "error", id: c.id, message: "no such session" });
   switch (c.cmd) {
     case "send":
+      quiet.get(c.id)?.said(Date.now());
       noteAsked(c.id, c.text);
       s.inbox.push(userMessage(c.text, c.images));
       emit({ ev: "status", id: c.id, state: "running" });

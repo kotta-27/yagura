@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEvent, distinctTitles, fmtDuration, groupEntries, isSubagent, modelLabel, outputGist, plural, turnChanges, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, toolById } from '../src/renderer/src/agent.ts'
+import { applyEvent, distinctTitles, fmtDuration, groupEntries, isSubagent, modelLabel, outputGist, plural, turnChanges, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, takeBackUnanswered, toolById } from '../src/renderer/src/agent.ts'
 
 function session() {
   const a = newAgent('x', '/w', '', 'default')
@@ -273,4 +273,41 @@ test('a long output goes along cut to its end', async () => {
   ev({ ev: 'shell_done', runId: 's1', output: 'x'.repeat(SHELL_NOTE_MAX) + 'THE END', code: 0, ms: 5 })
   assert.match(a.shellNotes[0], /… \(earlier output left out\)\nx+THE END\n```$/)
   assert.ok(a.shellNotes[0].length < SHELL_NOTE_MAX + 200)
+})
+
+test('the time it last wrote to the user: the request, then each reply with words in it', () => {
+  const { a, ev } = session()
+  const asked = a.saidAt
+  assert.ok(asked && asked <= Date.now(), 'the request starts the clock')
+  a.saidAt = 1
+  ev({ ev: 'tool_use', toolUseId: 't1', name: 'Bash', input: { command: 'ls' }, sub: null })
+  ev({ ev: 'text', text: '   ', sub: null })
+  assert.equal(a.saidAt, 1, 'neither a tool nor an empty reply counts')
+  ev({ ev: 'text', text: 'Found it', sub: 'task-1' })
+  assert.equal(a.saidAt, 1, "a subagent's words are not to the user")
+  ev({ ev: 'text', text: 'Found the cause.', sub: null })
+  assert.ok(a.saidAt > 1)
+})
+
+test('stopped before any answer, the message goes back to the input, ahead of what was typed since', () => {
+  const { a, ev } = session()
+  const shot = { path: '/tmp/a.png', label: 'a.png' }
+  a.unanswered = { text: 'Fix the header', attachments: [shot] }
+  ev({ ev: 'status', state: 'running' })
+  a.input = 'and the footer'
+  assert.equal(takeBackUnanswered(a), true)
+  assert.equal(a.input, 'Fix the header\nand the footer')
+  assert.deepEqual(a.attachments, [shot])
+  assert.equal(takeBackUnanswered(a), false, 'given back once')
+  assert.equal(a.input, 'Fix the header\nand the footer')
+})
+
+test('once the agent has started on the message, stopping leaves the input as it is', () => {
+  for (const answer of [{ ev: 'delta', text: 'Look' }, { ev: 'thinking', text: 'hmm' }, { ev: 'tool_use', toolUseId: 't1', name: 'Read', input: {} }, { ev: 'permission', reqId: 'r1', tool: 'Bash', input: {} }, { ev: 'result', ok: true, cost: 0, turns: 1, durationMs: 1 }]) {
+    const { a, ev } = session()
+    a.unanswered = { text: 'Fix the header', attachments: [] }
+    ev(answer)
+    assert.equal(takeBackUnanswered(a), false, answer.ev)
+    assert.equal(a.input, '', answer.ev)
+  }
 })

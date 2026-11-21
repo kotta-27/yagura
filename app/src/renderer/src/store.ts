@@ -1,6 +1,6 @@
 // The window's state: spaces, tabs, the split layout of each tab, and the panes in it.
 import { reactive, toRaw, watch } from 'vue'
-import { applyEvent, requestCount, fileUrl, isBusy, newAgent, PERMISSION_MODES, toolLabel, toolSummary } from './agent'
+import { applyEvent, requestCount, fileUrl, isBusy, newAgent, PERMISSION_MODES, takeBackUnanswered, toolLabel, toolSummary } from './agent'
 import { cssVars, themeById } from '../../shared/themes'
 import { playDone } from './sound'
 import type { Agent, Attachment, ModelInfo, SlashCommand } from './agent'
@@ -575,6 +575,9 @@ export function sendMessage(agent: Agent) {
   // Commands run with `!` since the last message go along, as Claude Code does, so Claude knows what was seen.
   const text = [...agent.shellNotes, typed, ...reviews, ...notes].filter(Boolean).join('\n\n')
   const images = pictures.map((a) => a.path)
+  // Sent with no turn under way, it can be taken back by stopping before the agent answers. One sent
+  // during a turn waits its turn and goes to Claude even after a stop, so it is not offered back.
+  agent.unanswered = agent.turnStarted == null ? { text: typed, attachments: [...agent.attachments] } : null
   agent.input = ''
   agent.attachments = []
   void api.agent({ cmd: 'send', id: agent.id, text, shown: typed, notes, reviews, images })
@@ -624,6 +627,7 @@ export function answer(agent: Agent, allow: boolean, always = false, message?: s
 export function interrupt(agent: Agent) {
   if (!isBusy(agent) && agent.phase !== 'waiting') return
   agent.stopping = true
+  takeBackUnanswered(agent)
   void api.agent({ cmd: 'interrupt', id: agent.id })
 }
 

@@ -74,6 +74,11 @@ function toBottom() {
 // soon as it is shown, and whenever its size changes.
 const sized = new ResizeObserver(() => stick && scroller.value?.clientHeight && toBottom())
 onBeforeUnmount(() => sized.disconnect())
+// A picture (a tool's screenshot, an image the user sent) has its height only once it has loaded — after the view
+// followed what came in, and a screenshot comes as a tool's result, which adds no line to follow at all.
+function onLoaded(e: Event) {
+  if (stick && e.target instanceof HTMLImageElement) toBottom()
+}
 function toLatest() {
   const el = scroller.value!
   stick = true
@@ -108,6 +113,9 @@ const pendingFrom = computed(() => {
   return p.fromSub ? 'subagent' : ''
 })
 
+/** Seconds without a word from the agent after which the status line says so. */
+const QUIET_AFTER_S = 30
+
 const working = computed(() => {
   const a = agent.value
   if (!a || !a.asked || !isBusy(a)) return null
@@ -124,6 +132,13 @@ const working = computed(() => {
   } else if (running?.kind === 'tool') {
     verb = `Running ${toolLabel(running.name)}…`
     detail = toolSummary(running.name, running.input, a.cwd, state.home)
+  } else if (a.phase !== 'starting') {
+    // Between tools, what it last did: "Thinking…" alone says nothing about where the work is.
+    const last = [...a.entries].reverse().find((e) => e.kind === 'tool' && !e.sub)
+    if (last?.kind === 'tool' && a.entries.indexOf(last) > a.entries.findLastIndex((e) => e.kind === 'user')) {
+      const what = toolSummary(last.name, last.input, a.cwd, state.home)
+      detail = `after ${toolLabel(last.name)}${what ? ' ' + what : ''}`
+    }
   }
   if (a.stopping) {
     verb = 'Stopping…'
@@ -134,7 +149,9 @@ const working = computed(() => {
   while (from > 0 && a.entries[from - 1].kind !== 'user') from--
   let tools = 0
   eachTool(a.entries.slice(from), () => tools++)
-  return { verb, detail, tools, elapsed: fmtElapsed((state.now - (a.turnStarted ?? state.now)) / 1000) }
+  // Working a while without a word to the user: said, so it is plain (and the agent is asked to say something, by the bridge).
+  const silent = a.saidAt && a.phase !== 'responding' ? (state.now - a.saidAt) / 1000 : 0
+  return { verb, detail, tools, elapsed: fmtElapsed((state.now - (a.turnStarted ?? state.now)) / 1000), quiet: silent >= QUIET_AFTER_S ? fmtElapsed(silent) : '' }
 })
 
 function showImage(path: string, label?: string) {
@@ -488,7 +505,7 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
 
 <template>
   <div v-if="agent" class="agent" :class="{ dropping }" @dragover.prevent="dropping = true" @dragleave="dropping = false" @drop.prevent="onDrop" @click="refocus">
-    <div ref="scroller" class="scroll" @scroll="onScroll" @wheel.passive="onWheel" @click="onLink">
+    <div ref="scroller" class="scroll" @scroll="onScroll" @wheel.passive="onWheel" @click="onLink" @load.capture="onLoaded">
       <div v-if="!agent.entries.length" class="hello">
         <div class="lantern" :class="agent.phase" />
         <p v-if="agent.phase === 'starting'" class="state shimmer">Starting Claude Code…</p>
@@ -561,6 +578,7 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
           <div class="sub">
             <span class="time">{{ working.elapsed }}</span>
             <span v-if="working.tools">{{ working.tools }} {{ working.tools === 1 ? 'tool' : 'tools' }}</span>
+            <span v-if="working.quiet" class="quiet" title="Time since the agent last wrote to you">no message for {{ working.quiet }}</span>
             <span v-if="!agent.stopping"><kbd>Esc</kbd> to interrupt</span>
           </div>
         </div>
@@ -1082,6 +1100,9 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
   color: var(--faint);
   font-size: 11.5px;
   margin-top: 1px;
+}
+.working .quiet {
+  color: var(--warn);
 }
 .working .time {
   font-family: var(--mono);

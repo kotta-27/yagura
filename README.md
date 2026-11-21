@@ -275,6 +275,14 @@ what you saw, as in Claude Code.
 `@` completes file names from the pane's folder (`Tab` / `Enter` inserts, `Esc` closes).
 With git it uses `git ls-files` (untracked files included, ignored ones excluded); without git it walks the folder.
 
+### While an agent works
+
+The line under a working agent says what it is doing: the tool running, or between tools the one it ran last
+("Thinking… after Bash npm test"), with the time, the number of tool calls, and — once it has gone 30 seconds without a
+word to you — how long it has been quiet. An agent that works 40 seconds and three tool calls without writing to you is
+reminded, with its next tool result, to say in a line or two what it has found and what it will do next (or a choice it
+is making), so you can stop it early. `YAGURA_NUDGE_SECONDS` changes the 40 seconds; 0 turns the reminder off.
+
 ### Tool calls, folded
 
 Two or more tool calls in a row (reading, searching, commands, web, …) fold into one line such as "Read 2 files, searched for 1 pattern, ran 2 shell commands",

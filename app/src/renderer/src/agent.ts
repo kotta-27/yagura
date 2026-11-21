@@ -144,6 +144,8 @@ export interface Agent {
   streaming: string
   pending: Permission[]
   activity: string | null
+  /** When the agent last wrote to the user (or the turn began): how long it has worked without a word. */
+  saidAt: number | null
   turnStarted: number | null
   /** The latest thing the agent made or runs that a web pane can show. */
   preview: { kind: 'url' | 'file'; value: string } | null
@@ -174,6 +176,8 @@ export interface Agent {
   todos: Todo[]
   /** The request being named, until the agent's first reply has named it again (not kept). */
   naming: { text: string; images: string[]; context?: string; turn: number } | null
+  /** The message just sent, as typed, until the agent answers it: stopped before then, it goes back to the input (not kept). */
+  unanswered?: { text: string; attachments: Attachment[] } | null
 }
 
 export interface Todo {
@@ -212,6 +216,7 @@ export function newAgent(id: string, cwd: string, model: string, mode: string): 
     streaming: '',
     pending: [],
     activity: null,
+    saidAt: null,
     turnStarted: null,
     preview: null,
     touched: null,
@@ -229,6 +234,7 @@ export function newAgent(id: string, cwd: string, model: string, mode: string): 
     summary: null,
     todos: [],
     naming: null,
+    unanswered: null,
   }
 }
 
@@ -394,7 +400,24 @@ const RESTORED = 'Previous conversation above (before the app quit)'
 
 const shellRun = (a: Agent, runId: string) => a.entries.find((e): e is ShellEntry => e.kind === 'shell' && e.runId === runId)
 
+/** Events by which the agent has started on the message: past them, stopping does not give it back. */
+const ANSWERS = new Set(['delta', 'text', 'thinking', 'tool_use', 'permission', 'result', 'closed', 'error', 'restored'])
+
+/**
+ * Puts the message the agent had not yet answered back into the input, ahead of anything typed since,
+ * so that stopping it leaves it to be edited and sent again. Says whether there was one.
+ */
+export function takeBackUnanswered(a: Agent): boolean {
+  const m = a.unanswered
+  if (!m) return false
+  a.unanswered = null
+  a.input = [m.text, a.input].filter((s) => s.trim()).join('\n')
+  a.attachments = [...m.attachments, ...a.attachments]
+  return true
+}
+
 export function applyEvent(a: Agent, ev: any) {
+  if (ANSWERS.has(ev.ev)) a.unanswered = null
   switch (ev.ev) {
     case 'session_ready':
       if (ev.models?.length) a.models = ev.models
@@ -413,6 +436,7 @@ export function applyEvent(a: Agent, ev: any) {
       a.entries.push({ kind: 'user', text: ev.text, notes: ev.notes ?? [], images: ev.images ?? [], reviews: ev.reviews ?? [] })
       // The commands run before it went along with it.
       a.shellNotes = []
+      a.saidAt = Date.now()
       // A new request: the name and the to-dos of the last one no longer say what it is doing.
       a.summary = null
       a.suggestion = null
@@ -449,7 +473,10 @@ export function applyEvent(a: Agent, ev: any) {
       if (a.phase !== 'waiting') a.phase = 'responding'
       break
     case 'text': {
-      if (!ev.sub) a.streaming = ''
+      if (!ev.sub) {
+        a.streaming = ''
+        if (String(ev.text ?? '').trim()) a.saidAt = Date.now()
+      }
       listFor(a, ev.sub).push({ kind: 'assistant', text: ev.text, sub: ev.sub ?? null })
       // A page it published and names is something to look at beside the conversation.
       const page = ev.sub ? null : findArtifactUrl(String(ev.text ?? ''))
