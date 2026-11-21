@@ -5,6 +5,8 @@ import type { MenuItemConstructorOptions, WebContents } from 'electron'
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { watchStatus } from './status.ts'
+import { sourceOf } from '../shared/pick.ts'
+import type { PickedElement, PickedSource } from '../shared/pick.ts'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
@@ -428,6 +430,42 @@ ipcMain.handle('image:save', (_e, bytes: Uint8Array, ext: string) => {
   const path = join(IMAGE_DIR, `clip-${Date.now()}-${imageSeq++}.${ext.replace(/[^a-z0-9]/gi, '') || 'png'}`)
   writeFileSync(path, Buffer.from(bytes))
   return path
+})
+
+/**
+ * Where each picked element is written, looked for in the working folder only (what the page says of its files
+ * is the page's word: nothing outside the folder is read, and only a path and a line go back).
+ */
+ipcMain.handle('pick:sources', (_e, cwd: string, elements: PickedElement[]): (PickedSource | null)[] => {
+  if (typeof cwd !== 'string' || !cwd.startsWith('/') || !Array.isArray(elements)) return []
+  const inside = (rel: string) => {
+    const path = join(cwd, rel)
+    return path.startsWith(cwd + '/') ? path : null
+  }
+  const exists = (rel: string) => {
+    const path = inside(rel)
+    try {
+      return !!path && statSync(path).isFile()
+    } catch {
+      return false
+    }
+  }
+  const read = (rel: string) => {
+    const path = inside(rel)
+    try {
+      // A source file, not a bundle: past this size it is not read for a line.
+      return path && statSync(path).size < 1_000_000 ? readFileSync(path, 'utf8') : null
+    } catch {
+      return null
+    }
+  }
+  return elements.slice(0, 8).map((el) => {
+    try {
+      return sourceOf(el, cwd, exists, read)
+    } catch {
+      return null
+    }
+  })
 })
 
 /** Cuts an area out of a web pane's page (CSS pixels) and saves it. */

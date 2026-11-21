@@ -825,51 +825,7 @@ export function fmtElapsed(secs: number): string {
  * Runs in a web pane's page: the elements a picked area is about. The outermost ones
  * mostly inside it, or else what sits at its centre and what holds all of it.
  */
-export const DESCRIBE_SELECTION = `(r) => {
-  const pathOf = (el) => {
-    const parts = [];
-    for (let e = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
-      if (e.id) { parts.unshift('#' + CSS.escape(e.id)); break; }
-      let part = e.tagName.toLowerCase();
-      const cls = [...e.classList].filter((c) => !/^[_-]|[0-9a-f]{6}/.test(c)).slice(0, 2);
-      if (cls.length) part += cls.map((c) => '.' + CSS.escape(c)).join('');
-      const sib = e.parentElement ? [...e.parentElement.children].filter((s) => s.tagName === e.tagName) : [];
-      if (sib.length > 1) part += ':nth-of-type(' + (sib.indexOf(e) + 1) + ')';
-      parts.unshift(part);
-    }
-    return parts.join(' > ') || el.tagName.toLowerCase();
-  };
-  const visible = (el) => { const st = getComputedStyle(el); return st.display !== 'none' && st.visibility !== 'hidden'; };
-  const inside = [...document.body.querySelectorAll('*')].filter((el) => {
-    if (!visible(el)) return false;
-    const b = el.getBoundingClientRect();
-    if (b.width < 2 || b.height < 2) return false;
-    const ix = Math.max(0, Math.min(b.right, r.x + r.width) - Math.max(b.left, r.x));
-    const iy = Math.max(0, Math.min(b.bottom, r.y + r.height) - Math.max(b.top, r.y));
-    return ix * iy >= 0.6 * b.width * b.height;
-  });
-  const set = new Set(inside);
-  let picked = inside.filter((el) => { for (let p = el.parentElement; p; p = p.parentElement) if (set.has(p)) return false; return true; });
-  if (picked.length === 0) {
-    const center = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    let holder = center;
-    while (holder && holder !== document.body) {
-      const b = holder.getBoundingClientRect();
-      if (b.left <= r.x && b.top <= r.y && b.right >= r.x + r.width && b.bottom >= r.y + r.height) break;
-      holder = holder.parentElement;
-    }
-    picked = [center, holder].filter((e, i, a) => !!e && a.indexOf(e) === i);
-  }
-  return picked.slice(0, 8).map((el) => {
-    const b = el.getBoundingClientRect();
-    return {
-      box: { x: b.left, y: b.top, width: b.width, height: b.height },
-      selector: pathOf(el),
-      text: (el.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 120),
-      html: el.outerHTML.replace(/\\s+/g, ' ').slice(0, 400),
-    };
-  });
-}`
+export { DESCRIBE_SELECTION } from '../../shared/pick.ts'
 
 /** Runs in a web pane's page: the box of the element under a point, for the hover highlight. */
 export const ELEMENT_BOX_AT = `(x, y) => {

@@ -159,6 +159,19 @@ Clicking and area selection keep working, and the screen width is included in wh
 Asking the agent to "preview it at desktop size" opens it at that width.
 Phone and tablet sizes are just windows of that width: touch input and mobile user agents are not emulated.
 
+### Pointing at something in the preview
+
+`⇧⌘S` (or "Select area" in the preview's bar) lets you point at what you see: hover and click takes one element, dragging
+takes an area. A picture of it is attached to the agent's input together with where it is in the page, the elements in
+it (a selector and the text of each) and the HTML of the first, so "make this smaller" needs no describing.
+
+When the page says which component drew an element, the note also says where it is written:
+`#send — "Send" → src/components/AppButton.vue:6 (AppButton, in ChatBox < AskView < App)`. A Vue app served for
+development says so (a build for release does not); a mark a development tool leaves on elements
+(`data-v-inspector="file:line:col"`) is read as it is. The file is looked for in the space's folder only: one the page
+names by another path (a dev server in a container names its own) is found by how the path ends. The line is the place in
+that file where the element's tag, id, classes and text agree best, and is left out when nothing tells the places apart.
+
 ### Agents using the preview
 
 An agent can use the page in the preview of its tab: read it (the elements it can act on, numbered, and the text),

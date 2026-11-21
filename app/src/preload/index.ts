@@ -5,6 +5,7 @@ import type { AppCommand, BrowserReply, BrowserRequest } from '../../../bridge/s
 import type { PageMark } from '../main/browser'
 
 import type { StatusItem } from '../shared/status.ts'
+import type { PickedElement, PickedSource } from '../shared/pick.ts'
 
 /** By working folder: where its status is kept, and what it says. */
 export type FolderStatus = Record<string, { root: string; items: StatusItem[] }>
@@ -38,6 +39,8 @@ const api = {
   onPtyExit: (fn: (id: string) => void) => on('pty:exit', fn),
 
   saveImage: (bytes: Uint8Array, ext: string): Promise<string> => ipcRenderer.invoke('image:save', bytes, ext),
+  /** Where each picked element is written, in the working folder (shared/pick.ts): null where the page does not say. */
+  pickSources: (cwd: string, elements: PickedElement[]): Promise<(PickedSource | null)[]> => ipcRenderer.invoke('pick:sources', cwd, elements),
   captureWeb: (wcId: number, rect: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke('web:capture', wcId, rect),
   actWeb: (wcId: number, req: BrowserRequest): Promise<BrowserReply> => ipcRenderer.invoke('web:act', wcId, req),
   emulateWeb: (wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => ipcRenderer.send('web:emulate', wcId, view),

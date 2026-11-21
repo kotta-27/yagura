@@ -4,6 +4,8 @@ import { computed, markRaw, nextTick, onMounted, onUnmounted, reactive, ref, wat
 import DiffPane from './DiffPane.vue'
 import Icon from './Icon.vue'
 import { DESCRIBE_SELECTION, ELEMENT_BOX_AT, fileUrl } from '../agent'
+import { sourceText } from '../../../shared/pick'
+import type { PickedElement, PickedSource } from '../../../shared/pick'
 import { addPage, closePage, currentPage, pagesOf, showPage, updatePage } from '../pages'
 import type { WebPage } from '../pages'
 import { attachPick, closeChanges, flash, focusPane, mayTakeFocus, registerWebview, SCREENS, screenOf, state, untilde } from '../store'
@@ -351,7 +353,9 @@ async function onUp() {
     const el = wv.value!
     const k = pageScale
     const inPage = { x: area.x / k, y: area.y / k, width: area.width / k, height: area.height / k }
-    const elements: { selector: string; text: string; html: string }[] = await el.executeJavaScript(`(${DESCRIBE_SELECTION})(${JSON.stringify(inPage)})`).catch(() => [])
+    const elements: PickedElement[] = await el.executeJavaScript(`(${DESCRIBE_SELECTION})(${JSON.stringify(inPage)})`).catch(() => [])
+    // Where each is written in the source, when the page says which component drew it (a framework in development does).
+    const sources: (PickedSource | null)[] = elements.length ? await api.pickSources(props.pane.cwd, JSON.parse(JSON.stringify(elements.slice(0, 6)))).catch(() => []) : []
     // A click takes the element with a little air around it; never beyond the page's view.
     const pad = dragged ? 0 : 6
     const view = pickLayer.value!.getBoundingClientRect()
@@ -363,7 +367,8 @@ async function onUp() {
     const screen = frame.value ? `. Shown at a screen width of ${frame.value.width}px (${frame.value.mobile ? 'mobile' : 'desktop'})` : ''
     let note = `Area selected on ${props.pane.url} (attached image). Position in the page: x=${Math.round(cut.x / k)} y=${Math.round(cut.y / k)} width=${Math.round(cut.width / k)} height=${Math.round(cut.height / k)} (CSS px)${screen}`
     if (elements.length) {
-      note += '\nElements in the area:\n' + elements.slice(0, 6).map((it) => `- \`${it.selector}\`${it.text ? ` — "${it.text.slice(0, 60)}"` : ''}`).join('\n')
+      note += '\nElements in the area:\n' + elements.slice(0, 6).map((it, i) => `- \`${it.selector}\`${it.text ? ` — "${it.text.slice(0, 60)}"` : ''}${sources[i] ? ` → ${sourceText(sources[i]!)}` : ''}`).join('\n')
+      if (sources.some(Boolean)) note += '\n(→ is where the element is written: the file of the component that draws it, and the line when it could be told.)'
       note += `\nHTML of the first element: ${elements[0].html}`
     }
     cancelSelect()
