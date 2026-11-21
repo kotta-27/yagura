@@ -494,7 +494,9 @@ ipcMain.handle('git:branch', (_e, cwd: string) => git(cwd, ['branch', '--show-cu
 const refs = new RefLookup((cmd, args, cwd, change) =>
   run(cmd, args, { cwd, env: childEnv(change), timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }).then((r) => ({ ok: r.ok, out: r.out.trim() })),
 )
-ipcMain.handle('gh:ref', (_e, cwd: string, n: number) => (typeof cwd === 'string' && cwd ? refs.get(cwd, Number(n)) : { error: 'No folder' }))
+ipcMain.handle('gh:ref', (_e, cwd: string, n: number, repo?: string) =>
+  typeof cwd === 'string' && cwd ? refs.get(cwd, Number(n), typeof repo === 'string' ? repo : undefined) : { error: 'No folder' },
+)
 
 /** Creates ~/.yagura/worktrees/<repo>/<name> on branch yagura/<name>. */
 ipcMain.handle('git:worktree', async (_e, dir: string, name: string) => {

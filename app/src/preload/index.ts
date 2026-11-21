@@ -46,7 +46,7 @@ const api = {
 
   gitBranch: (cwd: string): Promise<string | null> => ipcRenderer.invoke('git:branch', cwd),
   /** Issue or pull request #n of the folder's GitHub repository (title, state, URL), or why not. */
-  ghRef: (cwd: string, n: number): Promise<RefResult> => ipcRenderer.invoke('gh:ref', cwd, n),
+  ghRef: (cwd: string, n: number, repo?: string): Promise<RefResult> => ipcRenderer.invoke('gh:ref', cwd, n, repo),
   gitWorktree: (dir: string, name: string) => ipcRenderer.invoke('git:worktree', dir, name),
   diffGit: (cwd: string, scope: 'work' | 'last'): Promise<{ repo: boolean; root: string; patch: string; note: string }> => ipcRenderer.invoke('diff:git', cwd, scope),
   diffFiles: (cwd: string, pairs: { path: string; snapshot: string | null }[]): Promise<{ repo: boolean; root: string; patch: string; note: string }> =>

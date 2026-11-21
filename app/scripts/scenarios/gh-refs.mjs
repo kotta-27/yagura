@@ -14,8 +14,10 @@ export default async ({ page, send, main, wait, assert, shot, cwd, eventually })
     globalThis.ghAsked = []
     globalThis.opened = []
     ipcMain.removeHandler('gh:ref')
-    ipcMain.handle('gh:ref', (_e, folder, n) => {
-      globalThis.ghAsked.push([folder, n])
+    ipcMain.handle('gh:ref', (_e, folder, n, repo) => {
+      globalThis.ghAsked.push(repo ? [folder, n, repo] : [folder, n])
+      // A repository the link names: the same number is another pull request there.
+      if (repo && prs[n]) return { ...prs[n], repo, title: `${prs[n].title} (${repo})`, url: `https://github.com/${repo}/pull/${n}` }
       return prs[n] ?? { error: `Couldn't read #${n} in org/app (is gh installed and signed in?)` }
     })
     ipcMain.removeAllListeners('open:url')
@@ -70,6 +72,22 @@ export default async ({ page, send, main, wait, assert, shot, cwd, eventually })
   assert.deepEqual(await main(() => globalThis.opened), ['https://github.com/org/app/pull/22845'], 'クリックで PR を開く')
   assert.equal((await main(() => globalThis.ghAsked)).length, before, '一度読んだものは聞き直さない')
   assert.equal(await page.evaluate(() => location.hash), '', 'ウィンドウ自体は動かない')
+
+  // owner/name#123: the number of another repository, looked up and opened there, not in the folder's.
+  await send({ ev: 'text', text: 'widgets 側は acme/widgets#22845 です', sub: null })
+  await wait(300)
+  const other = page.locator('.said-by-agent a.gh-ref', { hasText: 'widgets#22845' })
+  assert.equal(await other.textContent(), 'acme/widgets#22845', 'リポジトリ名ごとリンクになる')
+  await page.mouse.move(5, 5)
+  await card.waitFor({ state: 'hidden', timeout: 3000 })
+  await other.hover()
+  await card.waitFor({ state: 'visible', timeout: 3000 })
+  await eventually(async () => assert.match(await card.locator('.where').textContent(), /acme\/widgets #22845/))
+  assert.deepEqual((await main(() => globalThis.ghAsked)).at(-1), [cwd, 22845, 'acme/widgets'], '書かれたリポジトリで調べる')
+  await shot('card-other-repo')
+  await other.click()
+  await wait(300)
+  assert.equal((await main(() => globalThis.opened)).at(-1), 'https://github.com/acme/widgets/pull/22845', '同じ番号でもフォルダのリポジトリの PR は開かない')
 
   // A page newer than its main process (built and reloaded, not restarted): it says to restart.
   await main(({ ipcMain }) => ipcMain.removeHandler('gh:ref'))

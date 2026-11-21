@@ -141,3 +141,26 @@ test('only a page of the repository\'s own host is opened, whatever the answer s
   assert.deepEqual(await refs.get('/w', 7), { error: "Couldn't read #7 in me/app: unexpected link" })
   assert.deepEqual(await refs.get('/w', 1.5), { error: 'Not an issue number' })
 })
+
+test('a number of a repository the link names is read there, on the folder\'s host', async () => {
+  const f = fake({
+    'git remote get-url origin': 'git@github.com:me/app.git',
+    'gh api --hostname github.com repos/org/other/issues/7': JSON.stringify(issue({ html_url: 'https://github.com/org/other/issues/7' })),
+  })
+  const refs = new RefLookup(f.run)
+  const r = await refs.get('/w', 7, 'org/other')
+  assert.deepEqual('error' in r ? r.error : [r.repo, r.url], ['org/other', 'https://github.com/org/other/issues/7'])
+  assert.deepEqual(await refs.get('/w', 7), { error: "Couldn't read #7 in me/app (is gh installed and signed in?)" }, '名前のない #7 はフォルダのリポジトリのまま（覚えた答えと混ざらない）')
+  // On a GitHub Enterprise folder, the named repository is on that host.
+  const ghe = fake({ 'gh repo set-default --view': 'ghe.example.com/org/app', 'gh auth status --hostname ghe.example.com': '', 'gh api --hostname ghe.example.com repos/org/lib/issues/3': JSON.stringify(issue({ number: 3, html_url: 'https://ghe.example.com/org/lib/issues/3' })) })
+  const onGhe = await new RefLookup(ghe.run).get('/w', 3, 'org/lib')
+  assert.equal('error' in onGhe ? onGhe.error : onGhe.url, 'https://ghe.example.com/org/lib/issues/3')
+  // A folder that is no repository: GitHub.
+  const none = fake({ 'gh api --hostname github.com repos/org/other/issues/7': JSON.stringify(issue({ html_url: 'https://github.com/org/other/issues/7' })) })
+  const outside = await new RefLookup(none.run).get('/tmp', 7, 'org/other')
+  assert.equal('error' in outside ? outside.error : outside.repo, 'org/other')
+  // Nothing that is not owner/name gets to gh.
+  assert.deepEqual(await refs.get('/w', 7, '../../etc'), { error: 'Not a repository' })
+  assert.deepEqual(await refs.get('/w', 7, '--hostname=x/y z'), { error: 'Not a repository' })
+  assert.ok(!f.asked.some((l) => l.includes('etc') || l.includes('--hostname=x')))
+})

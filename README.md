@@ -221,7 +221,9 @@ and clicking such a link in the conversation opens it in the preview beside it. 
 merged or closed, the repository and number, the title, the author and when it was last updated. Clicking it opens it
 on GitHub. The number is looked up in the repository of the agent's folder (the default `gh repo set-default` chose,
 else the `upstream` remote, else `origin`) with the [GitHub CLI](https://cli.github.com), which must be installed and
-signed in (`gh auth login`); an ssh alias in the remote (`git@github-work:…`) is followed to its host. Only github.com
+signed in (`gh auth login`); an ssh alias in the remote (`git@github-work:…`) is followed to its host. A number of
+another repository is written as GitHub writes it, `owner/name#123`, and is looked up there (on the host of the agent's
+folder, else github.com); agents yagura starts are told to write it so. Only github.com
 and hosts gh is signed in to are asked, and only a page on that host is opened. Numbers inside code, inside a link's text,
 or stuck to letters or in a path or query (`abc#1`, `page/#2`, `?x=#3`, `#1a2b3c`) are left alone.
 

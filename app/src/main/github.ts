@@ -127,29 +127,34 @@ export class RefLookup {
     this.keepMs = keepMs
   }
 
-  get(cwd: string, n: number): Promise<RefResult> {
+  /**
+   * Issue or pull request `n` of the folder's repository, or of `repo` (owner/name, written as
+   * `owner/name#123`) on the same host as the folder's (GitHub when the folder has none).
+   */
+  get(cwd: string, n: number, repo?: string): Promise<RefResult> {
     if (!Number.isSafeInteger(n) || n < 1) return Promise.resolve({ error: 'Not an issue number' })
-    const key = `${cwd}\n${n}`
+    if (repo !== undefined && !isRepo(repo)) return Promise.resolve({ error: 'Not a repository' })
+    const key = `${cwd}\n${repo ?? ''}\n${n}`
     const kept = this.refs.get(key)
     if (kept && this.now() - kept.at < kept.keep) return kept.value
     if (this.refs.size > 500) this.refs.clear()
-    const entry = { at: this.now(), keep: this.keepMs.found, value: this.fetch(cwd, n) }
+    const entry = { at: this.now(), keep: this.keepMs.found, value: this.fetch(cwd, n, repo) }
     // A failure (gh signed out, offline) is tried again sooner.
     void entry.value.then((r) => 'error' in r && (entry.keep = this.keepMs.failed))
     this.refs.set(key, entry)
     return entry.value
   }
 
-  private async fetch(cwd: string, n: number): Promise<RefResult> {
+  private async fetch(cwd: string, n: number, named?: string): Promise<RefResult> {
     // Looked up again now and then: `gh repo set-default` may have chosen another since.
     let kept = this.repos.get(cwd)
     if (!kept || this.now() - kept.at > REPO_KEEP_MS) this.repos.set(cwd, (kept = { at: this.now(), repo: repoOf(cwd, this.run) }))
-    const r = await kept.repo
-    if (!r) {
-      // Perhaps not a repository yet: asked again next time.
-      this.repos.delete(cwd)
-      return { error: 'No GitHub repository for this folder' }
-    }
+    const folder = await kept.repo
+    // Perhaps not a repository yet: asked again next time.
+    if (!folder) this.repos.delete(cwd)
+    // A named repository is on the folder's host (only a trusted one, as repoOf found it), else on GitHub.
+    const r = named ? { host: folder?.host ?? 'github.com', repo: named } : folder
+    if (!r) return { error: 'No GitHub repository for this folder' }
     const ask = (path: string) => this.run('gh', ['api', '--hostname', r.host, `repos/${r.repo}/${path}/${n}`], cwd)
     let answer = await ask('issues')
     let json = parse(answer.out)

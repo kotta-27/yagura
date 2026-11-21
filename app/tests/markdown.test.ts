@@ -38,3 +38,20 @@ test('the link text is the number as written; the rest of the line is untouched'
   const html = render('Merged #42.')
   assert.match(html, /Merged <a [^>]*>#42<\/a>\./)
 })
+
+// owner/name#123: a number of another repository, as GitHub writes it.
+const named = (text: string) => [...render(text).matchAll(/<a href="#" class="gh-ref" data-ref="(\d+)"(?: data-repo="([^"]+)")? interestfor="gh-card">([^<]+)<\/a>/g)].map((m) => [m[2] ?? '', Number(m[1]), m[3]])
+
+test('a number with its repository links to that repository, the whole reference as its text', () => {
+  assert.deepEqual(named('see acme/widgets#123 and #45'), [
+    ['acme/widgets', 123, 'acme/widgets#123'],
+    ['', 45, '#45'],
+  ], '_ の入った名前もひとつの参照')
+  assert.deepEqual(named('担当はorg/app#7の、**a/b#3**'), [['org/app', 7, 'org/app#7'], ['a/b', 3, 'a/b#3']])
+})
+
+test('paths, links and code that only look like one stay as they are', () => {
+  assert.deepEqual(named('path/to/file#12 ../a#5 a/./#4 x/../#6 github.com/a/b#12'), [], 'パスの途中や . だけの名前は参照ではない')
+  assert.deepEqual(named('`a/b#1` and https://github.com/a/b#12 and [a/b#2](https://example.com)'), [], 'コードとリンクの中はそのまま')
+  assert.deepEqual(named('a/b#12345678 is too long, a/b#1a2 is not a number'), [])
+})

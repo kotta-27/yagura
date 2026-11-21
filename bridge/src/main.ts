@@ -603,6 +603,13 @@ function baselineHooks(id: string, dir: string): Partial<Record<HookEvent, HookC
 const REVIEW_IN_SUBAGENT = `# Code review
 When asked to review code (a pull request, a diff, a branch or files, including through the code-review skill or /code-review), don't review it in this conversation. Start a subagent with the Agent tool instead: give it the target (the PR's URL or number, the branch, or the files), the goal and anything the user asked to focus on, have it use the code-review skill if it is available, and tell it to report findings rather than edit files or post comments. When it reports, relay its findings, saying which you would act on. Review in this conversation only when the user asks for that.`;
 
+/**
+ * yagura links `#123` to the issue or pull request of the repository of the agent's folder, and
+ * `owner/name#123` to that repository's: so a number of another repository is written with its name.
+ */
+const ISSUE_REFS = `# Issue and pull request numbers
+Write an issue or pull request of the repository you are working in as #123. Write one of any other repository (one you looked at with --repo or in another folder, an upstream or a dependency) as owner/name#123, never as a bare #123: the conversation links #123 to the working repository's number.`;
+
 function spawn(c: Extract<Command, { cmd: "spawn" }>) {
   const inbox = new Inbox();
   const pending = new Map<string, Pending>();
@@ -615,7 +622,7 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
       permissionMode: c.mode ?? "default",
       includePartialMessages: true,
       promptSuggestions: true,
-      systemPrompt: { type: "preset", preset: "claude_code", append: REVIEW_IN_SUBAGENT },
+      systemPrompt: { type: "preset", preset: "claude_code", append: `${REVIEW_IN_SUBAGENT}\n\n${ISSUE_REFS}` },
       // Questions come back as plain text; the TUI has no picker for them yet.
       disallowedTools: ["AskUserQuestion"],
       // Clicking and typing go through approval like any other tool: the page may be signed in somewhere.
