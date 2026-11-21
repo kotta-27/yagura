@@ -865,8 +865,11 @@ app.on('web-contents-created', (_e, wc) => {
 
 app.whenReady().then(() => {
   protocol.handle('yagura-file', (req) => net.fetch(pathToFileURL(decodeURIComponent(new URL(req.url).pathname)).toString()))
+  // A test's instance (npm run check, its window hidden) stays out of the Dock too: they run several at a time,
+  // and a row of yagura icons would come and go there on every check.
+  if (process.env.YAGURA_HIDDEN) app.dock?.hide()
   // Run from the repository, this is node_modules' Electron.app, whose own icon the Dock would show (the built yagura.app has ours).
-  if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../../resources/icon.png'))
+  else if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../../resources/icon.png'))
   startBridge()
   buildMenu()
   createWindow()

@@ -269,7 +269,8 @@ export function place(type: PaneType, where: Place, url?: string): Pane | undefi
   const pane = createPane(type, s.cwd, url)
   const t = tab()
   // Halving a pane already narrow (or short) would leave two slivers: the new one opens as a tab.
-  const box = document.querySelector('.pane.focus')?.getBoundingClientRect()
+  // Measured by its id: every tab stays mounted, and the focused pane of a hidden one measures 0.
+  const box = t ? document.querySelector(`.pane[data-pane="${t.focus}"]`)?.getBoundingClientRect() : undefined
   const cramped = !!box && (where === 'row' ? box.width < 2 * MIN_PANE.w : where === 'col' && box.height < 2 * MIN_PANE.h)
   if (cramped) flash('No room to split this pane: opened in a new tab')
   if (where !== 'tab' && t && !cramped) {

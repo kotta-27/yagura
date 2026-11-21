@@ -563,14 +563,15 @@ nav {
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--line);
 }
+/* The card's whole left edge, following its corners: a bar inset from the top and bottom read as cut short. */
 .space.on::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 9px;
-  bottom: 9px;
-  width: 2px;
-  border-radius: 2px;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: var(--radius) 0 0 var(--radius);
   background: var(--accent);
   box-shadow: 0 0 10px var(--accent);
 }
