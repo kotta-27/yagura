@@ -133,3 +133,30 @@ export function rowsOf(hunk: Hunk): Row[] {
 export function pieces(text: string, from: number, to: number): [string, string, string] {
   return [text.slice(0, from), text.slice(from, to), text.slice(to)]
 }
+
+/** Where a hunk's old side starts and ends, from "@@ -21,9 +27,10 @@" (a hunk with no old lines ends before it starts). */
+function oldSpan(range: string): { first: number; last: number } {
+  const m = /^@@ -(\d+)(?:,(\d+))?/.exec(range)
+  if (!m) return { first: 1, last: 0 }
+  const start = Number(m[1])
+  const count = m[2] === undefined ? 1 : Number(m[2])
+  // With no old lines git gives the line the new ones go after.
+  return count === 0 ? { first: start + 1, last: start } : { first: start, last: start + count - 1 }
+}
+
+/** How many unchanged lines the diff leaves out above a hunk: from the top of the file, or since the hunk before. */
+export function hiddenBefore(hunks: Hunk[], i: number): number {
+  const prevLast = i === 0 ? 0 : oldSpan(hunks[i - 1].range).last
+  return Math.max(0, oldSpan(hunks[i].range).first - prevLast - 1)
+}
+
+/** How far a line is indented, in columns (a tab reaching the next multiple of 4): where its wrapped rest hangs from. */
+export function leadOf(text: string): number {
+  let col = 0
+  for (const ch of text) {
+    if (ch === ' ') col++
+    else if (ch === '\t') col += 4 - (col % 4)
+    else break
+  }
+  return col
+}

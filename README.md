@@ -110,7 +110,7 @@ Only changes to the main process, the preload script or the bridge need the app 
 | `⌘R` / `⌘[` `⌘]` / `⌘L` | Preview: reload / back, forward / address field (yagura itself reloads with `⌥⇧⌘R`) |
 | `⇧⌘S` | Select an area in the preview (on release, the image is attached to the agent's input) |
 | `⇧⌘M` | Cycle the preview's screen size (fit → phone → tablet → PC …) |
-| `⇧⌘G` | Open Changes (the diff) on the right |
+| `⇧⌘G` | Open Changes (the diff) on the right: as a tab of the preview when the tab has one |
 | `⌘K` | Find panes, spaces and actions by name (agents by what you last asked them; ones needing you first) |
 | `⌘J` | Go to the next agent that needs you (waiting for approval, then done and unseen) |
 | `⌘B` | Fold / unfold the sidebar (folded, it becomes a strip of space initials, status marks and the usage ring) |

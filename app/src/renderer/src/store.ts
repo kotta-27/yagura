@@ -62,10 +62,15 @@ export interface Pane {
   page?: number
   /** council: the question put to it and what its members said (council.ts). */
   council?: Council
+  /** web: the Changes open as a tab beside the pages (a diff pane's id), and whether that tab is in front. */
+  changes?: string
+  changesShown?: boolean
   /** diff: which changes are shown, how, and the comments written on them so far. */
   scope?: DiffScope
   split?: boolean | null
   comments?: ReviewComment[]
+  /** diff: the preview it is a tab of. Such a pane sits in no layout; it goes where its preview goes. */
+  host?: string
 }
 
 export interface Viewport {
@@ -201,6 +206,17 @@ const locate = (id: string) => {
   return null
 }
 
+/** Where a pane is: its own place, or, for Changes kept as a tab of a preview, the preview's. */
+const placeOf = (id: string) => locate(state.panes[id]?.host ?? id)
+
+/** Whether a pane is on screen: in the tab shown, not behind a zoomed pane, and (as a tab of a preview) in front there. */
+export function onScreen(id: string): boolean {
+  const host = state.panes[id]?.host
+  if (host && !state.panes[host]?.changesShown) return false
+  const at = locate(host ?? id)
+  return !!at && at.si === state.active && at.ti === at.space.active && (!at.tab.zoom || at.tab.focus === (host ?? id))
+}
+
 // ── panes ───────────────────────────────────────────────────
 
 const newId = () => `p${state.seq++}`
@@ -277,6 +293,7 @@ function disposePane(id: string) {
   }
   if (pane.type === 'term') api.ptyKill(id)
   if (pane.council && councilRunning(pane.council)) void api.agent({ cmd: 'council_stop', id })
+  if (pane.changes) delete state.panes[pane.changes]
   delete state.panes[id]
 }
 
@@ -651,6 +668,7 @@ export function openPreview() {
       pane.url = found.url
       pane.goTick = (pane.goTick ?? 0) + 1
     }
+    pane.changesShown = false
     t.zoom = false
     t.focus = open
     return
@@ -668,6 +686,7 @@ export function showPreview(agentId: string, url: string, width?: number | null)
     if (width) pane.viewport = screenOf(width)
     pane.url = url
     pane.goTick = (pane.goTick ?? 0) + 1
+    pane.changesShown = false
     at.tab.zoom = false
     return
   }
@@ -697,6 +716,92 @@ async function actInPreview(ev: { id: string; reqId: string; [k: string]: unknow
   const { ev: _ev, id: _id, reqId: _reqId, ...request } = ev
   // The bridge's events are not typed yet; what it sends with a browser event is a BrowserRequest (bridge/src/main.ts askBrowser).
   answer(await api.actWeb(wcId, request as BrowserRequest))
+}
+
+/** Moves a web pane on to the next of the usual screens. */
+export function nextScreen(pane: Pane) {
+  const at = SCREENS.findIndex((x) => (x.view?.width ?? 0) === (pane.viewport?.width ?? 0))
+  pane.viewport = SCREENS[(at + 1) % SCREENS.length].view
+}
+
+/** The agent that takes what a pane hands over: one in its tab, else in its space, else a new one below it. */
+function agentBeside(paneId: string): Agent | null {
+  // Changes kept as a tab of a preview: the agent goes beside the preview.
+  const anchor = state.panes[paneId]?.host ?? paneId
+  const at = locate(anchor)
+  if (!at) return null
+  const usable = (id: string) => {
+    const a = state.agents[id]
+    return !!a && a.phase !== 'closed' && a.phase !== 'error'
+  }
+  let target = leaves(at.tab.layout).find(usable) ?? at.space.tabs.flatMap((t) => leaves(t.layout)).find(usable)
+  if (!target) {
+    const pane = createPane('agent', at.space.cwd)
+    at.tab.layout = splitAt(at.tab.layout, anchor, pane.id, 'col')
+    at.tab.zoom = false
+    target = pane.id
+  }
+  return state.agents[target]
+}
+
+/**
+ * Answers what a status item asks of the person: quotes it into the input of the folder's agent and goes
+ * there. yagura writes nothing back itself; the agent, which runs the repository's tools, takes the answer
+ * and they record it.
+ */
+export function replyToStatus(item: StatusItem) {
+  const from = focusedPane()
+  const agent = from && agentBeside(from.id)
+  if (!agent) return
+  const quote = `> ${item.label}: ${item.needs || 'needs you'}\n`
+  if (!agent.input.includes(quote)) agent.input = agent.input.trim() ? `${agent.input.replace(/\n*$/, '')}\n\n${quote}` : quote
+  focusPane(agent.id)
+  state.inputFocus = { id: agent.id, at: Date.now() }
+}
+
+/** Puts a picked page area into an agent's input and goes there, so the message can be typed. */
+export function attachPick(webPaneId: string, pick: Attachment) {
+  const agent = agentBeside(webPaneId)
+  if (!agent) return
+  const n = agent.attachments.filter((a) => a.note && a.kind !== 'review').length + 1
+  agent.attachments.push({ ...pick, label: `Selection ${n}` })
+  focusPane(agent.id)
+  flash("Selection attached to the agent's input. Write a message and send")
+}
+
+// ── changes ─────────────────────────────────────────────────
+
+/**
+ * Shows the changes on the right, on a scope if given: the tab's Changes pane if it has one; else as
+ * a tab of the tab's preview (the one right of the focused pane first), so the layout stays as it is;
+ * else in a new pane split off to the right of the focused one.
+ */
+export function openDiff(scope?: DiffScope) {
+  const s = space()
+  const t = tab()
+  const inTab = t ? leaves(t.layout) : []
+  const open = inTab.find((id) => state.panes[id]?.type === 'diff')
+  const web = t && [t.focus, neighbor(t.layout, t.focus, 'right'), ...inTab].find((id) => id && state.panes[id]?.type === 'web')
+  let pane: Pane | undefined
+  if (t && open) {
+    t.zoom = false
+    t.focus = open
+    pane = state.panes[open]
+  } else if (s && t && web) {
+    const host = state.panes[web]
+    pane = host.changes ? state.panes[host.changes] : undefined
+    if (!pane) {
+      pane = createPane('diff', s.cwd)
+      pane.host = web
+      host.changes = pane.id
+    }
+    host.changesShown = true
+    t.zoom = false
+    t.focus = web
+  } else {
+    pane = place('diff', t ? 'row' : 'tab')
+  }
+  if (pane && scope) pane.scope = scope
 }
 
 /** What a folder's tools say about it. */
@@ -743,73 +848,18 @@ export function endCouncil(pane: Pane) {
   void api.agent({ cmd: 'council_stop', id: pane.id })
 }
 
-/** Moves a web pane on to the next of the usual screens. */
-export function nextScreen(pane: Pane) {
-  const at = SCREENS.findIndex((x) => (x.view?.width ?? 0) === (pane.viewport?.width ?? 0))
-  pane.viewport = SCREENS[(at + 1) % SCREENS.length].view
-}
-
-/** The agent that takes what a pane hands over: one in its tab, else in its space, else a new one below it. */
-function agentBeside(paneId: string): Agent | null {
-  const at = locate(paneId)
-  if (!at) return null
-  const usable = (id: string) => {
-    const a = state.agents[id]
-    return !!a && a.phase !== 'closed' && a.phase !== 'error'
-  }
-  let target = leaves(at.tab.layout).find(usable) ?? at.space.tabs.flatMap((t) => leaves(t.layout)).find(usable)
-  if (!target) {
-    const pane = createPane('agent', at.space.cwd)
-    at.tab.layout = splitAt(at.tab.layout, paneId, pane.id, 'col')
-    at.tab.zoom = false
-    target = pane.id
-  }
-  return state.agents[target]
-}
-
-/**
- * Answers what a status item asks of the person: quotes it into the input of the folder's agent and goes
- * there. yagura writes nothing back itself; the agent, which runs the repository's tools, takes the answer
- * and they record it.
- */
-export function replyToStatus(item: StatusItem) {
-  const from = focusedPane()
-  const agent = from && agentBeside(from.id)
-  if (!agent) return
-  const quote = `> ${item.label}: ${item.needs || 'needs you'}\n`
-  if (!agent.input.includes(quote)) agent.input = agent.input.trim() ? `${agent.input.replace(/\n*$/, '')}\n\n${quote}` : quote
-  focusPane(agent.id)
-  state.inputFocus = { id: agent.id, at: Date.now() }
-}
-
-/** Puts a picked page area into an agent's input and goes there, so the message can be typed. */
-export function attachPick(webPaneId: string, pick: Attachment) {
-  const agent = agentBeside(webPaneId)
-  if (!agent) return
-  const n = agent.attachments.filter((a) => a.note && a.kind !== 'review').length + 1
-  agent.attachments.push({ ...pick, label: `Selection ${n}` })
-  focusPane(agent.id)
-  flash("Selection attached to the agent's input. Write a message and send")
-}
-
-// ── changes ─────────────────────────────────────────────────
-
-/** Shows the changes beside the focused pane, or goes to the view of them this tab already has. */
-/** Shows the tab's Changes pane (opening one beside the focused pane if there is none), on a scope if given. */
-export function openDiff(scope?: DiffScope) {
-  const t = tab()
-  const open = t && leaves(t.layout).find((id) => state.panes[id]?.type === 'diff')
-  if (t && open) {
-    t.zoom = false
-    t.focus = open
-  }
-  const pane = open ? state.panes[open] : place('diff', t ? 'row' : 'tab')
-  if (pane && scope) pane.scope = scope
+/** Closes the Changes kept as a tab of a preview; the page it was over comes back. */
+export function closeChanges(webPaneId: string) {
+  const host = state.panes[webPaneId]
+  if (!host?.changes) return
+  delete state.panes[host.changes]
+  host.changes = undefined
+  host.changesShown = false
 }
 
 /** Each file the agents of a pane's space edited, with the copy from before the first edit. */
 export function baselinesNear(paneId: string): { path: string; snapshot: string | null }[] {
-  const at = locate(paneId)
+  const at = placeOf(paneId)
   const seen = new Map<string, string | null>()
   for (const id of at?.space.tabs.flatMap((t) => leaves(t.layout)) ?? []) {
     for (const [path, snapshot] of Object.entries(state.agents[id]?.baselines ?? {})) if (!seen.has(path)) seen.set(path, snapshot)

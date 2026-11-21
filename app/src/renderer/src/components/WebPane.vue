@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // Real browser pages in a pane, as tabs. Areas of the one shown can be picked and handed to an agent.
 import { computed, markRaw, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import DiffPane from './DiffPane.vue'
 import Icon from './Icon.vue'
 import { DESCRIBE_SELECTION, ELEMENT_BOX_AT, fileUrl } from '../agent'
 import { addPage, closePage, currentPage, pagesOf, showPage, updatePage } from '../pages'
 import type { WebPage } from '../pages'
-import { attachPick, flash, focusPane, mayTakeFocus, registerWebview, SCREENS, screenOf, state, untilde } from '../store'
+import { attachPick, closeChanges, flash, focusPane, mayTakeFocus, registerWebview, SCREENS, screenOf, state, untilde } from '../store'
 import type { Pane, Viewport } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -111,10 +112,21 @@ function bind(id: string, el: WebView | null) {
 
 function newTab() {
   addPage(props.pane)
+  props.pane.changesShown = false
 }
 function closeTab(id: string) {
   closePage(props.pane, id)
 }
+function choosePage(i: number) {
+  showPage(props.pane, i)
+  props.pane.changesShown = false
+}
+
+// ── the Changes, kept as a tab beside the pages ─────────────
+// Behind it the page in front stays the one the agents, the keys and ⇧⌘P act on.
+
+const changes = computed(() => (props.pane.changes ? state.panes[props.pane.changes] : undefined))
+const changesShown = computed(() => !!changes.value && !!props.pane.changesShown)
 
 // Another page in front: the bar, the agents and the keys move over to it.
 watch(
@@ -124,7 +136,7 @@ watch(
     address.value = props.pane.url ?? ''
     const v = view.value
     registerWebview(props.pane.id, v?.ready ? v.el.getWebContentsId() : null)
-    if (props.focused && mayTakeFocus()) {
+    if (props.focused && !changesShown.value && mayTakeFocus()) {
       if (shownAddress.value) v?.el.focus()
       else addressInput.value?.focus()
     }
@@ -228,11 +240,11 @@ onMounted(() => {
 // Focused, it takes the keys: the page, or the address field while there is no page yet.
 // After the frame is drawn, so a tab just shown (or a dialog just closed) is there to focus.
 watch(
-  () => [props.focused, state.overlay] as const,
-  ([focused, overlay]) => {
-    if (!focused || overlay) return
+  () => [props.focused, state.overlay, changesShown.value] as const,
+  ([focused, overlay, behind]) => {
+    if (!focused || overlay || behind) return
     nextTick(() => requestAnimationFrame(() => {
-      if (!props.focused || !mayTakeFocus() || document.activeElement === addressInput.value) return
+      if (!props.focused || changesShown.value || !mayTakeFocus() || document.activeElement === addressInput.value) return
       if (shownAddress.value) wv.value?.focus()
       else addressInput.value?.focus()
     }))
@@ -287,6 +299,8 @@ async function measurePage() {
 }
 
 async function startSelect() {
+  // Picking is done on the page: it comes forward from behind the Changes.
+  props.pane.changesShown = false
   if (!view.value?.ready || !props.pane.url) return flash('Open a page first', true)
   await measurePage()
   selecting.value = true
@@ -450,23 +464,39 @@ onUnmounted(() => {
 
 <template>
   <div class="web">
-    <div v-if="pages.length > 1" class="pages" role="tablist">
+    <div v-if="pages.length > 1 || changes" class="pages" role="tablist">
       <div
         v-for="(p, i) in pages"
         :key="p.id"
         class="page"
-        :class="{ on: i === pane.page }"
+        :class="{ on: i === pane.page && !changesShown }"
         role="tab"
-        :aria-selected="i === pane.page"
+        :aria-selected="i === pane.page && !changesShown"
         :title="p.url || 'New tab'"
-        @click="showPage(pane, i)"
+        @click="choosePage(i)"
         @auxclick.middle.prevent="closeTab(p.id)"
       >
         <span class="page-name">{{ pageName(p) }}</span>
         <button class="page-close" title="Close tab" @click.stop="closeTab(p.id)"><Icon name="close" :size="10" /></button>
       </div>
+      <div
+        v-if="changes"
+        class="page changes-tab"
+        :class="{ on: changesShown }"
+        role="tab"
+        :aria-selected="changesShown"
+        title="Changes (⇧⌘G)"
+        @click="pane.changesShown = true"
+        @auxclick.middle.prevent="closeChanges(pane.id)"
+      >
+        <Icon name="diff" :size="11" />
+        <span class="page-name">Changes</span>
+        <button class="page-close" title="Close Changes" @click.stop="closeChanges(pane.id)"><Icon name="close" :size="10" /></button>
+      </div>
     </div>
-    <div class="bar">
+    <!-- The Changes lie over the page rather than hiding it: the page keeps its size, its screen and its place. -->
+    <div class="body">
+    <div class="bar" :inert="changesShown">
       <button class="btn ghost small icon" title="Back" :disabled="!view?.canBack" @click="wv?.goBack()"><Icon name="back" :size="13" /></button>
       <button class="btn ghost small icon" title="Forward" :disabled="!view?.canForward" @click="wv?.goForward()"><Icon name="forward" :size="13" /></button>
       <button class="btn ghost small icon" :title="view?.loading ? 'Stop' : 'Reload'" :disabled="!pane.url" @click="view?.loading ? wv?.stop() : view?.ready && wv?.reload()"><i v-if="view?.loading" class="spinner" /><Icon v-else name="reload" :size="13" /></button>
@@ -506,7 +536,7 @@ onUnmounted(() => {
       <button class="btn ghost small icon new-page" title="New tab" @click="newTab"><Icon name="plus" :size="13" /></button>
     </div>
 
-    <div ref="viewEl" class="view" :class="{ framed: !!frame }">
+    <div ref="viewEl" class="view" :class="{ framed: !!frame }" :inert="changesShown">
       <div class="stage" :style="stageStyle">
         <!-- Pages behind stay loaded (hidden, not removed), so going back to one finds it as it was. -->
         <webview v-for="p in pages" :key="p.id" :ref="binderOf(p.id)" :class="{ behind: p.id !== shownId }" :src="srcOf(p)" allowpopups />
@@ -554,6 +584,10 @@ onUnmounted(() => {
         <p class="hint">{{ view?.failed }}</p>
         <button class="btn" @click="navigate(pane.url!)"><Icon name="reload" :size="13" /> Try again</button>
       </div>
+    </div>
+    <div v-if="changes" v-show="changesShown" class="changes">
+      <DiffPane :pane="changes" :focused="focused && changesShown" />
+    </div>
     </div>
   </div>
 </template>
@@ -722,6 +756,18 @@ onUnmounted(() => {
   height: 22px;
   font-family: var(--mono);
   font-size: 12px;
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.changes {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
 }
 .view {
   flex: 1;

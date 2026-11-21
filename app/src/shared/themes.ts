@@ -71,7 +71,33 @@ export function cssVars(theme: Theme): Record<string, string> {
   vars['--accent-wash'] = `rgba(${vars['--accent-rgb']}, ${theme.light ? 0.12 : 0.08})`
   // Faint tints over the ground: light on a dark theme, dark on a light one.
   vars['--wash-rgb'] = theme.light ? '0, 0, 0' : '255, 255, 255'
+  Object.assign(vars, syntaxVars(theme))
   return vars
+}
+
+/**
+ * The colours of code (Changes), as the variables Shiki's CSS-variables theme reads: the theme's own
+ * hues, so code matches the terminal and the rest of the window. Strings lean toward the text a
+ * little, so they stay readable on the green of an added line.
+ */
+export function syntaxVars(theme: Theme): Record<string, string> {
+  const c = theme.colors
+  return {
+    '--shiki-foreground': c.text,
+    '--shiki-background': 'transparent',
+    '--shiki-token-keyword': c.magenta,
+    '--shiki-token-function': c.blue,
+    '--shiki-token-string': mix(c.green, c.text, 0.25),
+    '--shiki-token-string-expression': mix(c.green, c.text, 0.25),
+    '--shiki-token-constant': c.cyan,
+    '--shiki-token-parameter': mix(c.warn, c.text, 0.35),
+    '--shiki-token-comment': c.faint,
+    '--shiki-token-punctuation': c.dim,
+    '--shiki-token-link': c.blue,
+    '--shiki-token-inserted': c.green,
+    '--shiki-token-deleted': c.red,
+    '--shiki-token-changed': c.warn,
+  }
 }
 
 /** The terminal's colours (xterm's ITheme). */
