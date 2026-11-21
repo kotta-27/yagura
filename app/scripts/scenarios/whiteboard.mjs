@@ -51,7 +51,7 @@ const board = (extra = '') => ({
 
 export const workspace = (cwd) => ws([{ name: 'demo', tabs: [['agent', 'web']] }], {}, cwd)
 
-export default async ({ send, main, wait, assert, dir, cwd }) => {
+export default async ({ page, send, main, wait, assert, dir, cwd }) => {
   const file = join(cwd, 'boards', 'sign-in-flow.html')
   mkdirSync(join(cwd, 'boards'), { recursive: true })
   const draw = async (extra) => {
@@ -195,4 +195,34 @@ export default async ({ send, main, wait, assert, dir, cwd }) => {
   assert.match(kept.text, /Add a captcha\?/, '新しい内容になる')
   assert.deepEqual({ x: kept.x, y: kept.y }, after, '動かした位置は保たれる')
   await capture('board-redrawn')
+  // Loaded while its pane has no room yet (a tab not shown, a pane still opening), then given room: the board is
+  // arranged for the room it gets, never for the sliver — which once gave a size below nothing, cards tiny and mirrored.
+  // The pane's own size, set on the element that holds the page (as a pane being laid out, or dragged narrower).
+  const view = (size) => page.locator('.slot:visible webview').first().evaluate((el, v) => { el.style.cssText = v ? `position:absolute;left:0;top:0;right:auto;bottom:auto;width:${v.width}px;height:${v.height}px` : '' }, size)
+  const state = () => inPage(`(() => {
+    const cards = [...document.querySelectorAll('.card')].map((c) => c.getBoundingClientRect())
+    return { width: innerWidth, zoom: document.getElementById('zoom').textContent, transform: document.getElementById('world').style.transform,
+      inside: cards.every((r) => r.left >= -1 && r.right <= innerWidth + 1), biggest: Math.round(Math.max(...cards.map((r) => r.width))) }
+  })()`)
+  await view({ width: 30, height: 30 })
+  await main(({ webContents }) => webContents.getAllWebContents().find((w) => w.getType() === 'webview').reload())
+  await wait(1200)
+  const cramped = await state()
+  assert.ok(cramped.width < 160 && cramped.transform === '', `場所がない間は並べない（${JSON.stringify(cramped)}）`)
+  await view(null)
+  await wait(900)
+  const roomy = await state()
+  assert.ok(parseInt(roomy.zoom) >= 20 && !/scale\(-/.test(roomy.transform) && roomy.inside && roomy.biggest > 150, `場所ができたら、その大きさで並べる（${JSON.stringify(roomy)}）`)
+  // The pane changes size: arranged again for it. Not once the user has moved the view themselves.
+  await view({ width: 420, height: 700 })
+  await wait(700)
+  const narrow = await state()
+  assert.ok(narrow.width === 420 && narrow.inside, `ペインの大きさが変わったら並べ直す（${JSON.stringify(narrow)}）`)
+  await inPage(`document.getElementById('in').click()`)
+  const mine = await state()
+  await view({ width: 520, height: 700 })
+  await wait(700)
+  const kept2 = await state()
+  assert.equal(kept2.transform, mine.transform, '自分で動かしたあとは、大きさが変わってもそのまま')
+  await view(null)
 }

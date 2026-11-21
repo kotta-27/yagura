@@ -80,9 +80,18 @@ export const BOARD_GUIDE =
   "past about 10, leave out what the user did not ask about or make a second board. " +
   "A board should teach, not only list: mix card kinds — a note card that explains in prose (the point in one sentence, then short paragraphs, " +
   "an everyday analogy where it helps), diagrams, then the steps or tables. " +
+  "Choose the layout by what the board holds — cards with arrows suit only a flow: " +
+  "auto (the default) = a flow, or how parts connect, laid out along the arrows; " +
+  "doc = an explanation read top to bottom (a note, how something works, a walkthrough), one column; " +
+  "groups = things side by side under headings (options, categories, a kanban, before/after): card.group names the column, cards with none lead above; " +
+  "lanes = a process across people or systems: card.group names the lane, arrows give the order across; " +
+  "grid = many small items of one kind (a cheat sheet, a glossary, a catalogue), tiles of one size: card.group names sections; " +
+  "mindmap = a topic and what branches off it: the first card is the centre, a link hangs one card under another (no labels); " +
+  "timeline = events in time: cards in time order, card.when on the axis (a date, a version). " +
+  "A few options compared over several criteria are one table in a card, not a layout. " +
   "Arrows are for flow only: an arrow says 'leads to' — the next step, cause to effect, a whole to its part — with a 1-3 word label. " +
   "Do not draw one because two cards are merely related, compared or mentioned together, or to hang a caveat or an open question on something: " +
-  "nearness says that. A card with no arrow is placed right under the card before it in the list, so list the cards in reading order " +
+  "nearness says that. In auto, a card with no arrow is placed right under the card before it in the list, so list the cards in reading order " +
   "and put a comparison or a caveat straight after what it is about. Keep to a spine: most cards have one arrow in and one or two out, " +
   "and a board has fewer arrows than cards. Linked cards are laid out along the arrows. " +
   "Colour by meaning, the same throughout a board: white = neutral or a mock-up, blue = system or facts, green = done or decided, " +

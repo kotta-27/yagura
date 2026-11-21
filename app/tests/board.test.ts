@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { boardHtml, boardSlug } from '../../bridge/src/board.ts'
+import { BOARD_LAYOUTS, boardHtml, boardSlug } from '../../bridge/src/board.ts'
 import { BOARD_GUIDE, BOARD_PARTS, partsBoard, partsReference } from '../../bridge/src/board-parts.ts'
 
 test('a board is named after its title, in any language', () => {
@@ -35,6 +35,26 @@ test("the page's script is valid, whatever was last added to it", () => {
   const html = boardHtml(partsBoard(), 'k')
   const script = html.split('<script>')[1].split('</script>')[0]
   assert.doesNotThrow(() => new Function(script), 'a stray newline or backtick in the template breaks every board')
+})
+
+test('every layout is explained in the guide and laid out by the page', () => {
+  for (const layout of BOARD_LAYOUTS) {
+    assert.match(BOARD_GUIDE, new RegExp(`${layout} (\\(the default\\) )?= `), `the guide says what ${layout} is for`)
+    const html = boardHtml({ title: 't', layout, cards: [{ id: 'a', group: 'g', when: '2024' }] }, 'k')
+    const script = html.split('<script>')[1].split('</script>')[0]
+    assert.doesNotThrow(() => new Function(script), layout)
+    if (layout !== 'auto') assert.match(script, new RegExp(`\\b${layout}: ${layout}Layout\\b`), `the page lays out ${layout}`)
+  }
+  const data = (html: string) => JSON.parse(html.split('<script type="application/json" id="data">')[1].split('</script>')[0])
+  const drawn = data(boardHtml({ title: 't', layout: 'timeline', cards: [{ id: 'a', when: '2024', group: 'x' }] }, 'k'))
+  assert.equal(drawn.layout, 'timeline')
+  assert.deepEqual(drawn.cards[0], { id: 'a', when: '2024', group: 'x' }, 'a card keeps its group and its when')
+})
+
+test('where the user put cards is kept apart for each layout', () => {
+  const script = boardHtml({ title: 't', cards: [{ id: 'a' }] }, 'k').split('<script>')[1]
+  // (a board drawn first with arrows and again as a mind map must not open with the cards where they were dragged before)
+  assert.match(script, /const KEEP = 'yagura-board:' \+ data\.key \+ \(data\.layout && data\.layout !== 'auto' \? ':' \+ data\.layout : ''\)/)
 })
 
 test('every part agents are told of is named in the guide, written in the reference and styled by the page', () => {

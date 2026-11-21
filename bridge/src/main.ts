@@ -20,7 +20,7 @@ import { homedir, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
-import { boardHtml, boardSlug } from "./board.ts";
+import { BOARD_LAYOUTS, boardHtml, boardSlug } from "./board.ts";
 import { Quiet } from "./quiet.ts";
 import { BOARD_GUIDE, partsBoard, partsReference } from "./board-parts.ts";
 import { boardReport } from "./board-check.ts";
@@ -418,6 +418,8 @@ const CARD = z.object({
   y: z.number().optional(),
   w: z.number().min(120).max(1600).optional().describe("Width in px; leave out to fit the content"),
   color: z.enum(["yellow", "blue", "green", "pink", "purple", "gray", "white"]).optional(),
+  group: z.string().max(60).optional().describe("Layouts groups, lanes and grid: the column, lane or section the card is in"),
+  when: z.string().max(40).optional().describe("Layout timeline: when it happened or happens, shown on the axis"),
 });
 
 /** How long the whiteboard tool waits for the app to measure the board it drew. */
@@ -437,19 +439,20 @@ function whiteboardTool(id: string, check: boolean) {
       name: z.string().min(1).max(80).describe("The board's title; the same name updates the same board"),
       cards: z.array(CARD).min(1).max(40),
       links: z.array(z.object({ from: z.string(), to: z.string(), label: z.string().max(80).optional() })).max(80).optional(),
+      layout: z.enum(BOARD_LAYOUTS).optional().describe("How the cards are laid out, by what the board holds (see the description); auto when left out"),
       theme: z
         .enum(["note", "ink", "draft"])
         .optional()
         .describe("Only when the user asks for a look: note = sticky notes on paper (default), ink = dark panels like yagura itself, draft = a drafting sheet. The user's own choice on the board wins"),
     },
-    async ({ name, cards, links, theme }) => {
+    async ({ name, cards, links, layout, theme }) => {
       const slug = boardSlug(name);
       const dir = join(STATE_DIR, "boards", id.replace(/[^\w-]/g, ""));
       mkdirSync(dir, { recursive: true });
       const path = join(dir, `${slug}.html`);
       // Pages that loaded before this are older drawings.
       const drawnAt = Date.now();
-      writeFileSync(path, boardHtml({ title: name, cards, links }, `${id}/${slug}`, theme));
+      writeFileSync(path, boardHtml({ title: name, cards, links, layout }, `${id}/${slug}`, theme));
       emit({ ev: "preview", id, url: path, width: null });
       const unknown = (links ?? []).flatMap((l) => [l.from, l.to]).filter((c) => !cards.some((k) => k.id === c));
       const note = unknown.length ? ` Links to cards that are not on the board were left out: ${[...new Set(unknown)].join(", ")}.` : "";
