@@ -9,7 +9,8 @@
 // Flags: --no-build (use out/ as it is), --show (show the window while checking),
 //        --keep (leave the window open after a scenario, until it is closed),
 //        --jobs=N (instances at once; default 6, 1 with --show/--keep). Scenarios with a
-//        shown window (`export const visible = true`, full screen) run one at a time.
+//        shown window (`export const visible = true`) run one at a time. None needs one for full
+//        screen: a hidden window plays it (see fullScreen below); with --show it is real.
 //        --zoom=N (the window zoomed as by pressing ⌘+ N times; -N for ⌘-),
 //        --tz=Area/City (the clock in that zone, as when started from a terminal with TZ set).
 //        --for=a.ts,b.vue (only the scenarios that run these source files; paths from the repository's
@@ -187,9 +188,19 @@ function kit({ app, page, dir, state, cwd, ws }) {
     },
     /** Does what a menu item (or its shortcut) does: `menu('move', 'right')`. Tests cannot press the app menu's keys. */
     menu: (action, arg) => app.evaluate(({ BrowserWindow }, [a, x]) => BrowserWindow.getAllWindows()[0].webContents.send('menu', a, x), [action, arg]),
-    /** Goes in or out of full screen and waits until macOS is done (the animation takes a varying time). */
+    /**
+     * Goes in or out of full screen and waits until macOS is done (the animation takes a varying time).
+     * A hidden window only plays it: the window says it went in or out, as macOS would have it say, and the
+     * page hears of it the same way. Real full screen moves to a Space of its own and takes the user's screen.
+     */
     async fullScreen(on) {
-      await app.evaluate(({ BrowserWindow }, v) => BrowserWindow.getAllWindows()[0].setFullScreen(v), on)
+      const played = await app.evaluate(({ BrowserWindow }, v) => {
+        const w = BrowserWindow.getAllWindows()[0]
+        if (w.isVisible()) return void w.setFullScreen(v)
+        w.emit(v ? 'enter-full-screen' : 'leave-full-screen')
+        return true
+      }, on)
+      if (played) return void (await page.waitForTimeout(200))
       for (let i = 0; i < 50 && (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())) !== on; i++) await page.waitForTimeout(200)
       await page.waitForTimeout(800)
     },

@@ -1,5 +1,4 @@
-// The sidebar's header, in a window and in full screen (which needs a window shown).
-export const visible = true
+// The sidebar's header, in a window and in full screen.
 
 const clip = { x: 0, y: 0, width: 420, height: 160 }
 
