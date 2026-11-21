@@ -15,11 +15,24 @@ export type Card = {
   /** Width in px. Left out, the card is as wide as its content needs (text wraps at about 360px). */
   w?: number
   color?: "yellow" | "blue" | "green" | "pink" | "purple" | "gray" | "white"
+  /** The column, lane or section the card belongs to (layouts groups, lanes and grid), in the order first named. */
+  group?: string
+  /** When it happened or happens (layout timeline): a date, a version, "Day 2". */
+  when?: string
 }
 export type Link = { from: string; to: string; label?: string }
+/**
+ * How the cards are laid out, by what the board holds. auto: by the arrows (a flow runs across, the rest in rows).
+ * doc: one readable column, a note read top to bottom. groups: a column under a heading for each group (options
+ * side by side, categories, a kanban). lanes: a row for each group (who does what), arrows across in order.
+ * grid: tiles of one size, sections by group (a cheat sheet, a catalogue). mindmap: the first card in the middle,
+ * the rest branching off it (links say which card hangs from which). timeline: cards along a time axis, by when.
+ */
+export const BOARD_LAYOUTS = ["auto", "doc", "groups", "lanes", "grid", "mindmap", "timeline"] as const
+export type Layout = (typeof BOARD_LAYOUTS)[number]
 /** How a board looks; the user's own choice (the button on the board) comes before the one it was drawn with. */
 export type Theme = "note" | "ink" | "draft"
-export type Board = { title: string; cards: Card[]; links?: Link[] }
+export type Board = { title: string; cards: Card[]; links?: Link[]; layout?: Layout }
 
 // What agents are told about making a board (its rules, and the parts styled below) is in board-parts.ts.
 export { BOARD_GUIDE } from "./board-parts.ts"
@@ -67,6 +80,26 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   #links marker path { fill: var(--arrow); stroke: none; }
   #labels rect { fill: var(--paper); stroke: var(--line); }
   #labels text { font-size: 12px; font-weight: 600; fill: var(--dim); }
+  /* What a layout draws besides the cards, under everything: a group's column and heading, a lane, a time axis. */
+  #marks, #ties { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #ties { overflow: visible; }
+  .mark { position: absolute; }
+  .mark.panel { background: var(--wash); border-radius: calc(var(--radius) + 6px); }
+  .mark.head { font-size: 13px; font-weight: 700; color: var(--dim); line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mark.head.section { font-size: 15px; color: var(--ink); border-bottom: 1px solid var(--line); }
+  .mark.lane { background: var(--wash); border-radius: var(--radius); }
+  .mark.lane b { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); width: 104px; font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+  .mark.lane.down b { left: 12px; right: 12px; top: 14px; width: auto; transform: none; text-align: center; }
+  .mark.axis { background: var(--arrow); border-radius: 2px; }
+  .mark.dot { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--surface); border: 3px solid var(--s1); }
+  .mark.when { transform: translate(-50%, -50%); font-size: 12px; font-weight: 700; line-height: 20px; padding: 0 9px; white-space: nowrap;
+    background: var(--paper); border: 1px solid var(--line); border-radius: 11px; }
+  .mark.when.side { transform: translate(-100%, -50%); }
+  #ties path { fill: none; stroke: var(--arrow); stroke-width: 1.4; stroke-dasharray: 3 4; }
+  #ties path.branch { stroke: var(--c, var(--arrow)); stroke-width: 3; stroke-dasharray: none; stroke-linecap: round; opacity: 0.85; }
+  #ties path.branch.deep { stroke-width: 2; }
+  :root .card.root > h2 { font-size: 17px; }
+  .card.root { border: 2px solid var(--hue); }
 
   /* Cards: a tint and an edge of the same hue. */
   /* A card's colour is one hue; a theme decides how it shows (a tint, a bar, a tab). */
@@ -105,6 +138,9 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   .card tr:last-child > td { border-bottom: 0; }
   .card th { font-size: 12px; font-weight: 700; color: var(--dim); white-space: nowrap; background: var(--wash); }
   .card td.short, .card td:first-child { white-space: nowrap; }
+  /* A phrase longer than its column may break inside it, as a last resort: else a table of long Japanese phrases
+     could not be narrower than all of them side by side, and would stick out of a card kept to the pane's width. */
+  .card th, .card td { overflow-wrap: anywhere; }
   .card td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   /* The parts a card is built from (listed for agents in board-parts.ts; a test holds the two together). */
@@ -127,6 +163,8 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   /* Notes and diagrams. */
   .card .lead { font-size: 16px; line-height: 1.55; font-weight: 600; max-width: 400px; }
+  /* A note read down one column: its cards are wide, so a line may be longer (still about 34 characters of Japanese). */
+  [data-layout=doc] .card :is(p, ul, ol, dl, .callout, blockquote, figcaption, .lead) { max-width: 34em; }
   .card figure { margin: 0 0 10px; }
   .card figcaption { margin-top: 6px; color: var(--dim); font-size: 12.5px; max-width: 420px; }
   .parts { display: flex; margin: 0 0 10px; border-radius: var(--small); overflow: hidden; border: 1px solid var(--rule); }
@@ -350,13 +388,14 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   <button id="theme" type="button" title="Change how boards look (kept for every board)"></button>
   </div>
 </header>
-<div id="view"><div id="world"><svg id="links"><defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs></svg><svg id="labels"></svg></div></div>
+<div id="view"><div id="world"><div id="marks"></div><svg id="ties"></svg><svg id="links"><defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs></svg><svg id="labels"></svg></div></div>
 <script type="application/json" id="data">${scriptJson({ ...board, key, theme })}</script>
 <script>
   const data = JSON.parse(document.getElementById('data').textContent)
   const $ = (id) => document.getElementById(id)
   const view = $('view'), world = $('world'), svg = $('links')
-  const KEEP = 'yagura-board:' + data.key
+  // (a board drawn again in another layout starts afresh: where the user put a card in one says nothing for another)
+  const KEEP = 'yagura-board:' + data.key + (data.layout && data.layout !== 'auto' ? ':' + data.layout : '')
   const kept = (() => { try { return JSON.parse(localStorage.getItem(KEEP) || '{}') } catch { return {} } })()
   const keep = () => { try { localStorage.setItem(KEEP, JSON.stringify(kept)) } catch {} }
   $('title').textContent = data.title
@@ -369,6 +408,7 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   applyTheme()
   // Japanese breaks between phrases, not in the middle of a word (word-break: auto-phrase needs the language).
   if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(JSON.stringify(data))) document.documentElement.lang = 'ja'
+  document.documentElement.dataset.layout = data.layout || 'auto'
 
   // ── drawings made from what a card's HTML says (a list, a table) ──
   const SVG = 'http://www.w3.org/2000/svg'
@@ -715,8 +755,9 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
         pre.append(span)
       }
     }
-    // A cell of a few characters is a value, not prose: it stays on one line.
-    for (const td of body.querySelectorAll('td')) if (!td.children.length && td.textContent.trim().length <= 12) td.classList.add('short')
+    // A cell of a few characters is a value, not prose: it stays on one line. (Measured by how wide it is drawn, not
+    // by characters: twelve Japanese ones are a phrase as wide as a sentence, which must be free to wrap.)
+    for (const td of body.querySelectorAll('td')) if (!td.children.length && wide(td.textContent.trim()) <= 90) td.classList.add('short')
     el.append(body)
     world.append(el)
     cards.set(c.id, { card: c, el, x: 0, y: 0 })
@@ -825,13 +866,384 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
     })
     return { width, height: y - LINK_GAP, at }
   }
+  // ── layouts an agent can name (data.layout), each for a kind of content ──
+  // Each says where every card goes, and its marks: what it draws besides the cards (a group's column and heading,
+  // a lane, the time axis). ties (from a date on the axis to its card) and branches (a mind map's) are lines drawn
+  // with the arrows, so they follow a card the user drags.
+  const marks = $('marks'), tieLayer = $('ties')
+  let ties = [], branches = [], markBox = null
+  const STACK = 20, PAD = 16
+  /** Cards by their group, in the order the groups are first named ('' for cards in none). */
+  function byGroup(list) {
+    const m = new Map()
+    for (const v of list) {
+      const g = (v.card.group || '').trim()
+      if (!m.has(g)) m.set(g, [])
+      m.get(g).push(v)
+    }
+    return m
+  }
+  /** A card as wide (and as tall) as the cards it lines up with; unstretch gives it its own size again. */
+  const stretch = (v, w, h) => {
+    if (w && !v.card.w) v.el.style.width = w + 'px'
+    if (h) v.el.style.minHeight = h + 'px'
+  }
+  const unstretch = (v) => { v.el.style.width = v.card.w ? v.card.w + 'px' : ''; v.el.style.minHeight = '' }
+  /** Cards side by side, a new row whenever the next would run past maxWidth. */
+  function inRows(list, maxWidth, gap) {
+    const rows = []
+    let row = null
+    for (const v of list) {
+      const w = v.el.offsetWidth
+      if (!row || row.w + gap + w > maxWidth) rows.push((row = { list: [], w: -gap, h: 0 }))
+      row.list.push(v)
+      row.w += gap + w
+      row.h = Math.max(row.h, v.el.offsetHeight)
+    }
+    return rows
+  }
+
+  /**
+   * doc: one column read top to bottom, every card as wide as the widest (within a comfortable line), but never
+   * wider than the pane: a note is read at full size, and a diagram wider than that is drawn smaller in its card.
+   */
+  function docLayout(all) {
+    const room = innerWidth - 80
+    const w = Math.max(360, Math.min(room, Math.min(680, Math.max(560, ...all.map((v) => v.el.offsetWidth)))))
+    for (const v of all) stretch(v, w)
+    // (arrows between them need room for their labels)
+    const gap = (data.links || []).length ? GAP : 28
+    const at = []
+    let y = 0
+    for (const v of all) { at.push({ v, x: (w - v.el.offsetWidth) / 2, y }); y += v.el.offsetHeight + gap }
+    return { at, marks: [] }
+  }
+
+  /** groups: under a heading for each group, a column of its cards. Cards in no group lead, in a row above. */
+  function groupsLayout(all, maxWidth) {
+    const HEAD = 44, COL = 28, BAND = 36
+    const groups = byGroup(all), lead = groups.get('') || []
+    groups.delete('')
+    const cols = [...groups].map(([name, list]) => {
+      const w = Math.max(240, ...list.map((v) => v.el.offsetWidth))
+      for (const v of list) stretch(v, w)
+      return { name, list, w, h: HEAD + list.reduce((n, v) => n + v.el.offsetHeight, 0) + STACK * (list.length - 1) + PAD }
+    })
+    // Columns run on into another band below when they would be wider than the pane holds at a readable size.
+    const bands = []
+    let band = null
+    for (const c of cols) {
+      const cw = c.w + PAD * 2
+      if (!band || band.w + COL + cw > maxWidth) bands.push((band = { cols: [], w: -COL }))
+      band.cols.push(c)
+      band.w += COL + cw
+    }
+    const leadRows = inRows(lead, maxWidth, GAP)
+    const width = Math.max(...bands.map((b) => b.w), ...leadRows.map((r) => r.w))
+    const at = [], marks = []
+    let y = 0
+    for (const r of leadRows) {
+      let x = (width - r.w) / 2
+      for (const v of r.list) { at.push({ v, x, y: y + (r.h - v.el.offsetHeight) / 2 }); x += v.el.offsetWidth + GAP }
+      y += r.h + BAND
+    }
+    for (const b of bands) {
+      let x = (width - b.w) / 2
+      const h = Math.max(...b.cols.map((c) => c.h))
+      for (const c of b.cols) {
+        marks.push({ kind: 'panel', x, y, w: c.w + PAD * 2, h }, { kind: 'head', x: x + PAD + 2, y: y + 12, w: c.w - 4, text: c.name })
+        let cy = y + HEAD
+        for (const v of c.list) { at.push({ v, x: x + PAD + (c.w - v.el.offsetWidth) / 2, y: cy }); cy += v.el.offsetHeight + STACK }
+        x += c.w + PAD * 2 + COL
+      }
+      y += h + BAND
+    }
+    return { at, marks }
+  }
+
+  /**
+   * lanes: a lane for each group; along the lanes, a step for each card in the order the arrows go. The lanes run
+   * across, one under another, when that fits the pane at a readable size; else side by side, the steps going down.
+   */
+  function lanesLayout(all, maxWidth) {
+    const LABEL = 136, LANE_GAP = 12, LANE_PAD = 18, ACROSS = 104, DOWN = 56, HEAD = 46
+    const ids = new Map(all.map((v) => [v.card.id, v]))
+    const links = (data.links || []).filter((l) => ids.has(l.from) && ids.has(l.to) && l.from !== l.to)
+    const lanes = [...byGroup(all)]
+    // A card comes after everything that leads to it, and after the card before it in its lane.
+    const step = new Map(all.map((v) => [v, 0]))
+    const after = (v, s) => { if (step.get(v) < s && s < all.length) { step.set(v, s); return true } return false }
+    for (let round = 0; round < all.length; round++) {
+      let changed = false
+      for (const l of links) changed = after(ids.get(l.to), step.get(ids.get(l.from)) + 1) || changed
+      for (const [, list] of lanes) list.forEach((v, i) => { if (i) changed = after(v, step.get(list[i - 1]) + 1) || changed })
+      if (!changed) break
+    }
+    const used = [...new Set(step.values())].sort((a, b) => a - b), col = new Map(used.map((s, i) => [s, i]))
+    const atStep = used.map((s) => all.filter((v) => step.get(v) === s))
+    // (two cards of a lane at one step, which only a loop of arrows makes, go one after the other)
+    const cellsOf = (list) => { const m = new Map(); for (const v of list) { const i = col.get(step.get(v)); if (!m.has(i)) m.set(i, []); m.get(i).push(v) } return m }
+    const sum = (list, f, gap) => list.reduce((n, v) => n + f(v), 0) + gap * (list.length - 1)
+    const at = [], marks = []
+    const colW = atStep.map((list) => Math.max(...list.map((v) => v.el.offsetWidth)))
+    const acrossW = LABEL + sum(colW, (w) => w, ACROSS) + LANE_PAD
+    if (acrossW <= maxWidth) {
+      const lefts = colW.map((_, i) => LABEL + colW.slice(0, i).reduce((n, w) => n + w + ACROSS, 0))
+      let y = 0
+      for (const [name, list] of lanes) {
+        const cells = cellsOf(list)
+        const h = Math.max(...[...cells.values()].map((c) => sum(c, (v) => v.el.offsetHeight, STACK))) + LANE_PAD * 2
+        marks.push({ kind: 'lane', x: 0, y, w: acrossW, h, text: name })
+        for (const [i, c] of cells) {
+          let cy = y + (h - sum(c, (v) => v.el.offsetHeight, STACK)) / 2
+          for (const v of c) { at.push({ v, x: lefts[i] + (colW[i] - v.el.offsetWidth) / 2, y: cy }); cy += v.el.offsetHeight + STACK }
+        }
+        y += h + LANE_GAP
+      }
+      return { at, marks }
+    }
+    // Side by side, the lanes are kept narrow (a lane is as wide as its widest card, with little round it), so that
+    // three or four of them still fit a narrow pane.
+    const SIDE = 10
+    const laneW = lanes.map(([, list]) => Math.max(...list.map((v) => v.el.offsetWidth)))
+    const rowH = atStep.map((list) => Math.max(...[...cellsOf(list).values()].map((c) => sum(c, (v) => v.el.offsetHeight, STACK))))
+    const height = HEAD + sum(rowH, (h) => h, DOWN) + SIDE * 2
+    const tops = rowH.map((_, i) => HEAD + rowH.slice(0, i).reduce((n, h) => n + h + DOWN, 0))
+    let x = 0
+    lanes.forEach(([name, list], k) => {
+      const w = laneW[k] + SIDE * 2
+      marks.push({ kind: 'lane down', x, y: 0, w, h: height, text: name })
+      for (const [i, c] of cellsOf(list)) {
+        let cy = tops[i]
+        for (const v of c) { at.push({ v, x: x + (w - v.el.offsetWidth) / 2, y: cy }); cy += v.el.offsetHeight + STACK }
+      }
+      x += w + LANE_GAP
+    })
+    return { at, marks }
+  }
+
+  /** grid: tiles of one size in even rows, a section under a heading for each group. */
+  function gridLayout(all, maxWidth) {
+    const TILE = 24
+    // As many to a row as fit at a readable tile width (up to four); the tiles as wide as the widest card needs, within that.
+    const n = Math.max(1, Math.min(4, all.length, Math.floor((maxWidth + TILE) / (240 + TILE))))
+    const w = Math.max(200, Math.min(...[420, Math.floor((maxWidth - TILE * (n - 1)) / n)], Math.max(...all.map((v) => v.el.offsetWidth))))
+    for (const v of all) stretch(v, w)
+    // As many to a row as fit, spread so the last row is not left with one.
+    const sections = [...byGroup(all)].map(([name, list]) => ({ name, list, k: Math.min(n, Math.ceil(list.length / Math.ceil(list.length / n))) }))
+    const width = Math.max(...sections.map((s) => s.k * (w + TILE) - TILE))
+    const at = [], marks = []
+    let y = 0
+    for (const s of sections) {
+      if (s.name) { marks.push({ kind: 'head section', x: 0, y, w: width, text: s.name }); y += 38 }
+      for (let i = 0; i < s.list.length; i += s.k) {
+        const row = s.list.slice(i, i + s.k), h = Math.max(...row.map((v) => v.el.offsetHeight))
+        row.forEach((v, j) => { stretch(v, 0, h); at.push({ v, x: j * (w + TILE), y }) })
+        y += h + TILE
+      }
+      y += 22
+    }
+    return { at, marks }
+  }
+
+  /**
+   * mindmap: the first card in the middle; every other card hangs from the card a link to it comes from (else
+   * from the middle). The branches split between the right (read first, top down) and the left, by the room they take.
+   */
+  function mindmapLayout(all, maxWidth) {
+    const HG = 64, VG = 18
+    const root = all[0], ids = new Map(all.map((v) => [v.card.id, v]))
+    root.el.classList.add('root')
+    const parent = new Map()
+    const under = (v, p) => { for (let q = p; q; q = parent.get(q)) if (q === v) return true; return false }
+    for (const l of data.links || []) {
+      const p = ids.get(l.from), c = ids.get(l.to)
+      // (the first link to a card decides where it hangs; one that would make a loop is left out)
+      if (p && c && c !== root && !parent.has(c) && !under(c, p)) parent.set(c, p)
+    }
+    for (const v of all) if (v !== root && !parent.has(v)) parent.set(v, root)
+    const kids = new Map(all.map((v) => [v, []]))
+    for (const v of all) if (v !== root) kids.get(parent.get(v)).push(v)
+    const block = new Map()
+    const span = (list) => list.reduce((n, c) => n + sizeOf(c), 0) + VG * Math.max(0, list.length - 1)
+    function sizeOf(v) {
+      if (!block.has(v)) block.set(v, Math.max(v.el.offsetHeight, span(kids.get(v))))
+      return block.get(v)
+    }
+    const first = kids.get(root), total = span(first), right = [], left = []
+    let sum = 0
+    for (const c of first) { (!right.length || sum + sizeOf(c) / 2 <= total / 2 ? right : left).push(c); sum += sizeOf(c) + VG }
+    function side(list) {
+      const depth = new Map(), colW = []
+      const walk = (v, d) => { depth.set(v, d); colW[d] = Math.max(colW[d] || 0, v.el.offsetWidth); for (const c of kids.get(v)) walk(c, d + 1) }
+      for (const c of list) walk(c, 1)
+      // How far each depth's column starts from the middle card's side.
+      const off = [0, HG]
+      for (let d = 2; d < colW.length; d++) off[d] = off[d - 1] + colW[d - 1] + HG
+      const out = []
+      const put = (v, top) => {
+        out.push({ v, d: depth.get(v), y: top + (sizeOf(v) - v.el.offsetHeight) / 2 })
+        let y = top + (sizeOf(v) - span(kids.get(v))) / 2
+        for (const c of kids.get(v)) { put(c, y); y += sizeOf(c) + VG }
+      }
+      let y = 0
+      for (const c of list) { put(c, y); y += sizeOf(c) + VG }
+      const reach = colW.length > 1 ? off[colW.length - 1] + colW[colW.length - 1] : 0
+      return { out, off, height: span(list), reach }
+    }
+    // Both sides of the middle when that fits the pane at a readable size; else all to the right;
+    // else an outline, each card under the one it hangs from and further in.
+    let R = side(right), L = side(left), elbow = false
+    const at = []
+    if (L.reach + root.el.offsetWidth + R.reach > maxWidth) { R = side(first); L = side([]) }
+    if (L.reach + root.el.offsetWidth + R.reach <= maxWidth) {
+      const H = Math.max(R.height, L.height, root.el.offsetHeight), mid = L.reach
+      at.push({ v: root, x: mid, y: (H - root.el.offsetHeight) / 2 })
+      for (const o of R.out) at.push({ v: o.v, x: mid + root.el.offsetWidth + R.off[o.d], y: (H - R.height) / 2 + o.y })
+      for (const o of L.out) at.push({ v: o.v, x: mid - L.off[o.d] - o.v.el.offsetWidth, y: (H - L.height) / 2 + o.y })
+    } else {
+      elbow = true
+      let y = 0
+      const put = (v, d) => {
+        if (d === 1 && at.length > 1) y += 12
+        at.push({ v, x: d * 44, y })
+        y += v.el.offsetHeight + 14
+        for (const c of kids.get(v)) put(c, d + 1)
+      }
+      put(root, 0)
+    }
+    // A branch takes the hue of the card it starts from next to the middle: its colour if it has one, else the next series hue.
+    const hue = new Map()
+    first.forEach((c, i) => hue.set(c, c.card.color && c.card.color !== 'white' ? getComputedStyle(c.el).getPropertyValue('--hue') : 'var(--s' + ((i % 6) + 1) + ')'))
+    const topOf = (v) => { while (parent.get(v) !== root) v = parent.get(v); return v }
+    const branches = all.filter((v) => v !== root).map((v) => ({ from: parent.get(v), to: v, c: hue.get(topOf(v)), deep: parent.get(v) !== root, elbow }))
+    return { at, marks: [], branches }
+  }
+
+  /**
+   * timeline: cards along a time axis in the order given, each with its when on the axis: across the board,
+   * above and below in turn; down the side instead when that would run wider than the pane holds.
+   */
+  function timelineLayout(all, maxWidth) {
+    const RISE = 44
+    const whenW = (v) => (v.card.when ? wide(v.card.when) + 22 : 14)
+    const at = [], marks = [], ties = []
+    const dots = [], right = [-Infinity, -Infinity]
+    let last = null
+    all.forEach((v, i) => {
+      const w = v.el.offsetWidth, s = i % 2
+      const c = Math.max(w / 2, right[s] + 28 + w / 2, last ? last.c + Math.max(72, (whenW(last.v) + whenW(v)) / 2 + 12) : 0)
+      dots.push(c)
+      right[s] = c + w / 2
+      last = { c, v }
+    })
+    const width = Math.max(...all.map((v, i) => dots[i] + v.el.offsetWidth / 2))
+    if (width <= maxWidth) {
+      const upH = Math.max(0, ...all.filter((_, i) => i % 2 === 0).map((v) => v.el.offsetHeight)), axis = upH + RISE
+      marks.push({ kind: 'axis', x: -24, y: axis - 1.5, w: width + 48, h: 3 })
+      all.forEach((v, i) => {
+        const up = i % 2 === 0
+        at.push({ v, x: dots[i] - v.el.offsetWidth / 2, y: up ? upH - v.el.offsetHeight : axis + RISE })
+        marks.push({ kind: 'dot', x: dots[i], y: axis })
+        // The date on the other side of the axis from its card, out of the tie's way.
+        if (v.card.when) marks.push({ kind: 'when', x: dots[i], y: up ? axis + 20 : axis - 20, text: v.card.when })
+        ties.push({ x: dots[i], y: axis, v })
+      })
+    } else {
+      const axisX = Math.max(...all.map(whenW)) + 28
+      let y = 0
+      for (const v of all) {
+        // The dot level with the card's title.
+        const dy = y + Math.min(v.el.offsetHeight / 2, 24)
+        marks.push({ kind: 'dot', x: axisX, y: dy })
+        if (v.card.when) marks.push({ kind: 'when side', x: axisX - 16, y: dy, text: v.card.when })
+        ties.push({ x: axisX, y: dy, v })
+        at.push({ v, x: axisX + 36, y })
+        y += v.el.offsetHeight + 28
+      }
+      marks.unshift({ kind: 'axis', x: axisX - 1.5, y: -12, w: 3, h: y - 28 + 24 })
+    }
+    return { at, marks, ties }
+  }
+  const LAYOUTS = { doc: docLayout, groups: groupsLayout, lanes: lanesLayout, grid: gridLayout, mindmap: mindmapLayout, timeline: timelineLayout }
+
+  /** Draws a layout's marks, and notes the room they take (the view fits them in too). */
+  function drawMarks(list) {
+    marks.replaceChildren()
+    markBox = null
+    for (const m of list) {
+      const el = document.createElement('div')
+      el.className = 'mark ' + m.kind
+      el.style.left = m.x + 'px'
+      el.style.top = m.y + 'px'
+      if (m.w != null) el.style.width = m.w + 'px'
+      if (m.h != null) el.style.height = m.h + 'px'
+      if (m.text && m.kind.startsWith('lane')) { const b = document.createElement('b'); b.textContent = m.text; el.append(b) }
+      else if (m.text) el.textContent = m.text
+      marks.append(el)
+      const w = el.offsetWidth, h = el.offsetHeight
+      const l = m.kind === 'when' ? m.x - w / 2 : m.kind === 'when side' ? m.x - w : m.kind === 'dot' ? m.x - 7 : m.x
+      const t = m.kind.startsWith('when') ? m.y - h / 2 : m.kind === 'dot' ? m.y - 7 : m.y
+      const b = { l, t, r: l + w, b: t + h }
+      markBox = markBox ? { l: Math.min(markBox.l, b.l), t: Math.min(markBox.t, b.t), r: Math.max(markBox.r, b.r), b: Math.max(markBox.b, b.b) } : b
+    }
+  }
+  /** The ties from the time axis to each card, and a mind map's branches: drawn again whenever a card moves. */
+  function drawTies() {
+    tieLayer.replaceChildren()
+    const path = (d, cls, c) => {
+      const p = document.createElementNS(NS, 'path')
+      p.setAttribute('d', d)
+      if (cls) p.setAttribute('class', cls)
+      if (c) p.style.setProperty('--c', c)
+      tieLayer.append(p)
+    }
+    for (const t of ties) {
+      // To the nearest point of the card, from the edge of the dot.
+      const b = boxOf(t.v), x = Math.max(b.l, Math.min(b.r, t.x)), y = Math.max(b.t, Math.min(b.b, t.y))
+      const d = Math.hypot(x - t.x, y - t.y)
+      if (d <= 9) continue
+      path('M' + (t.x + ((x - t.x) * 9) / d) + ' ' + (t.y + ((y - t.y) * 9) / d) + 'L' + x + ' ' + y)
+    }
+    // In an outline, one line down from under each card to the last that hangs from it, in the hue of the branch
+    // the card is on (none for the middle); then each card's own short turn in to it.
+    const trunks = new Map()
+    for (const b of branches) if (b.elbow) trunks.set(b.from, Math.max(trunks.get(b.from) ?? -Infinity, boxOf(b.to).cy))
+    for (const [from, last] of trunks) {
+      const A = boxOf(from), on = branches.find((b) => b.to === from)
+      path('M' + (A.l + 22) + ' ' + A.b + 'L' + (A.l + 22) + ' ' + (last - 8), 'branch' + (on?.deep ? ' deep' : ''), on?.c)
+    }
+    for (const { from, to, c, deep, elbow } of branches) {
+      if (elbow) {
+        const A = boxOf(from), B = boxOf(to), x = A.l + 22
+        path('M' + x + ' ' + (B.cy - 8) + 'Q' + x + ' ' + B.cy + ' ' + (x + 8) + ' ' + B.cy + 'L' + B.l + ' ' + B.cy, 'branch' + (deep ? ' deep' : ''), c)
+        continue
+      }
+      // Out of the side facing the card it leads to, in an S to that card's near side.
+      const A = boxOf(from), B = boxOf(to), toRight = B.cx >= A.cx
+      const x1 = toRight ? A.r : A.l, x2 = toRight ? B.l : B.r, m = (x1 + x2) / 2
+      path('M' + x1 + ' ' + A.cy + 'C' + m + ' ' + A.cy + ' ' + m + ' ' + B.cy + ' ' + x2 + ' ' + B.cy, 'branch' + (deep ? ' deep' : ''), c)
+    }
+  }
+
   /** Smallest size at which a board still reads; an arrangement is never chosen for fitting the pane below it. */
   const READABLE = 0.75
   // Where each card goes: where the user left it, else where the agent put it, else arranged.
   // A board that fits the pane whole at a readable size is shown whole. A bigger one keeps to the
   // pane's width at that size and runs downwards, to be scrolled one way rather than shrunk.
   function place(useKept) {
-    const free = [...cards.values()].filter((v) => !(useKept && kept[v.card.id]) && (v.card.x == null || v.card.y == null))
+    for (const v of cards.values()) unstretch(v)
+    const layout = LAYOUTS[data.layout]
+    const maxWidth = Math.max(640, (innerWidth - 40) / READABLE)
+    // A named layout places every card (and its marks, which stay where it put them); then, as with any layout,
+    // a card the user moved goes where they left it, one the agent placed where it said.
+    const plan = layout ? layout([...cards.values()], maxWidth) : null
+    const shift = (p) => ({ ...p, x: p.x + 40, y: p.y + 70 })
+    if (plan) for (const { v, x, y } of plan.at) { v.x = Math.round(x) + 40; v.y = Math.round(y) + 70 }
+    drawMarks(plan ? plan.marks.map(shift) : [])
+    ties = plan?.ties ? plan.ties.map(shift) : []
+    branches = plan?.branches || []
+    const free = plan ? [] : [...cards.values()].filter((v) => !(useKept && kept[v.card.id]) && (v.card.x == null || v.card.y == null))
     for (const v of cards.values()) {
       const k = useKept && kept[v.card.id]
       if (k) { v.x = k.x; v.y = k.y }
@@ -839,7 +1251,6 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
     }
     if (free.length) {
       const groups = ranksOf(free)
-      const maxWidth = Math.max(640, (innerWidth - 40) / READABLE)
       const tries = groups ? [rankedAcross(groups), clustered(free, maxWidth)] : Array.from({ length: Math.min(4, free.length) }, (_, i) => columns(free, i + 1))
       for (const t of tries) t.scale = fits(t.width, t.height)
       const whole = tries.filter((t) => t.scale >= READABLE)
@@ -1056,7 +1467,9 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
       parent.append(el)
       return el
     }
-    const drawn = (data.links || []).map((l) => ({ l, a: cards.get(l.from), b: cards.get(l.to) })).filter((x) => x.a && x.b && x.a !== x.b)
+    drawTies()
+    // (a mind map's links are its branches, drawn above instead of as arrows)
+    const drawn = data.layout === 'mindmap' ? [] : (data.links || []).map((l) => ({ l, a: cards.get(l.from), b: cards.get(l.to) })).filter((x) => x.a && x.b && x.a !== x.b)
     const boxes = [...cards.values()].map((v) => ({ v, box: boxOf(v) }))
     // Straight across first. An arrow that would then pass behind other cards (it would seem to leave the card it
     // passes, and nobody could follow it) is led round them instead: it leaves by the bottom, arrives by the top.
@@ -1118,6 +1531,8 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
 
   // ── panning and zooming ──
   let zoom = 1, panX = 0, panY = 0
+  // Whether the user has moved or zoomed the view since it was last fitted (then a resize leaves it be).
+  let moved = false
   const show = () => {
     world.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')'
     view.style.backgroundPosition = panX + 'px ' + panY + 'px'
@@ -1129,18 +1544,23 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
     panX = cx - ((cx - panX) * z) / zoom
     panY = cy - ((cy - panY) * z) / zoom
     zoom = z
+    moved = true
     show()
   }
   function fit() {
     const all = [...cards.values()]
     if (!all.length) return show()
-    const x0 = Math.min(...all.map((v) => v.x)), y0 = Math.min(...all.map((v) => v.y))
-    const x1 = Math.max(...all.map((v) => v.x + v.el.offsetWidth)), y1 = Math.max(...all.map((v) => v.y + v.el.offsetHeight))
+    const m = markBox || { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity }
+    const x0 = Math.min(m.l, ...all.map((v) => v.x)), y0 = Math.min(m.t, ...all.map((v) => v.y))
+    const x1 = Math.max(m.r, ...all.map((v) => v.x + v.el.offsetWidth)), y1 = Math.max(m.b, ...all.map((v) => v.y + v.el.offsetHeight))
     // Below the title and buttons, however many lines they take.
     const top = document.querySelector('header').offsetHeight + 22
     const wide = (innerWidth - 40) / (x1 - x0), tall = (innerHeight - top - 30) / (y1 - y0)
     // Never so small that nothing can be read: a long board fills the width and is scrolled down.
-    zoom = Math.min(1, wide, Math.max(tall, 0.7))
+    // (and never below a fifth, whatever the pane: a pane with no room yet would give a size below nothing, drawn mirrored)
+    // A note read down one column is not made smaller for its length either: it is read at full size, scrolling.
+    zoom = Math.max(0.2, Math.min(1, wide, data.layout === 'doc' ? 1 : Math.max(tall, 0.7)))
+    moved = false
     panX = (innerWidth - (x1 - x0) * zoom) / 2 - x0 * zoom
     panY = top + 10 - y0 * zoom
     show()
@@ -1148,7 +1568,7 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   view.addEventListener('wheel', (e) => {
     e.preventDefault()
     if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY / 300), e.clientX, e.clientY)
-    else { panX -= e.deltaX; panY -= e.deltaY; show() }
+    else { panX -= e.deltaX; panY -= e.deltaY; moved = true; show() }
   }, { passive: false })
 
   let drag = null
@@ -1178,6 +1598,7 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
     } else {
       panX = drag.x + dx
       panY = drag.y + dy
+      moved = true
       show()
     }
   })
@@ -1213,10 +1634,27 @@ export function boardHtml(board: Board, key: string, theme: Theme = "note"): str
   // Pictures in cards change their height once loaded: the arrows follow.
   for (const img of world.querySelectorAll('img')) img.addEventListener('load', drawLinks)
   // Fonts arriving change what cards measure.
-  document.fonts?.ready.then(() => { place(true); fit() })
+  document.fonts?.ready.then(arrange)
 
-  place(true)
-  fit()
+  // A board can be loaded before its pane has any room (a tab not shown yet, a pane still opening): arranging for
+  // that would lay everything out for a sliver. It waits for room, and is arranged again whenever the pane changes
+  // size — unless the user has moved the view since, which is then left where they put it.
+  let arrangedFor = null
+  function arrange() {
+    if (innerWidth < 160 || innerHeight < 160) return
+    arrangedFor = innerWidth + 'x' + innerHeight
+    place(true)
+    fit()
+  }
+  let resized
+  addEventListener('resize', () => {
+    clearTimeout(resized)
+    resized = setTimeout(() => {
+      if (arrangedFor === innerWidth + 'x' + innerHeight) return
+      if (!arrangedFor || !moved) arrange()
+    }, 120)
+  })
+  arrange()
 </script>
 </html>
 `

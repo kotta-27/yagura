@@ -4,9 +4,11 @@
 import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import type { FunctionalComponent } from 'vue'
 import Icon from './Icon.vue'
-import { parsePatch, pieces, rowsOf } from '../diff'
+import { hiddenBefore, leadOf, parsePatch, pieces, rowsOf } from '../diff'
+import { piecesOf, tokenize } from '../highlight'
+import type { Tok } from '../highlight'
 import type { DiffLine, FileDiff, Hunk, Row } from '../diff'
-import { attachReview, baselinesNear, leaves, mayTakeFocus, state } from '../store'
+import { attachReview, baselinesNear, mayTakeFocus, onScreen, state } from '../store'
 import type { DiffScope, Pane, ReviewComment } from '../store'
 
 const props = defineProps<{ pane: Pane; focused: boolean }>()
@@ -66,6 +68,43 @@ function take(patch: string) {
   }
   files.value = parsed
   current.value = Math.min(current.value, Math.max(0, hunkCount.value - 1))
+  void colour(parsed)
+}
+
+// ── colours ─────────────────────────────────────────────────
+
+// Each line's colours, filled in file by file after the patch is shown (until then, lines are in the text's colour).
+const colours = new WeakMap<DiffLine, Tok[]>()
+/** Bumped as a file's colours come in, so the lines are drawn again. */
+const painted = ref(0)
+let colouring = 0
+
+/**
+ * Colours the files of a patch. Each hunk's two sides are read as runs of lines (the old side: its
+ * unchanged and deleted lines; the new: unchanged and added), so what spans lines comes out right.
+ * Files folded for their size are left plain. A newer patch stops the run.
+ */
+async function colour(list: FileDiff[]) {
+  const run = ++colouring
+  for (const f of list) {
+    if (f.binary || sizeOf(f) > BIG) continue
+    let any = false
+    for (const x of f.hunks) {
+      const olds = x.lines.filter((l) => l.type !== 'add')
+      const news = x.lines.filter((l) => l.type !== 'del')
+      const [a, b] = await Promise.all([tokenize(f.path, olds.map((l) => l.text)), tokenize(f.path, news.map((l) => l.text))])
+      if (run !== colouring) return
+      if (!a || !b) break
+      const keep = (l: DiffLine, toks: Tok[] | undefined) => {
+        // Only colours that spell the line exactly (they always should).
+        if (toks && toks.map((t) => t.text).join('') === l.text) colours.set(l, toks)
+      }
+      olds.forEach((l, i) => l.type === 'del' && keep(l, a[i]))
+      news.forEach((l, i) => keep(l, b[i]))
+      any = true
+    }
+    if (any) painted.value++
+  }
 }
 
 async function load() {
@@ -104,11 +143,7 @@ async function load() {
   }
 }
 
-const visible = computed(() => {
-  const s = state.spaces[state.active]
-  const t = s?.tabs[s.active]
-  return !!t && leaves(t.layout).includes(props.pane.id) && (!t.zoom || t.focus === props.pane.id)
-})
+const visible = computed(() => onScreen(props.pane.id))
 
 /** Looks again every few seconds while shown; slower when the repository is slow to answer. */
 function watchFiles() {
@@ -181,18 +216,34 @@ function toggle(f: FileDiff) {
 }
 
 const rows = (hunk: Hunk): Row[] => rowsByHunk.get(hunk)?.[split.value ? 'split' : 'stacked'] ?? []
+/** What a hunk's bar says: the unchanged lines left out above it, else where it starts. */
+function gapText(f: FileDiff, i: number): string {
+  const n = hiddenBefore(f.hunks, i)
+  if (n) return `⋯ ${n} unchanged ${n === 1 ? 'line' : 'lines'}`
+  const first = f.hunks[i].lines[0]
+  return `Line ${first?.new ?? first?.old ?? 1}`
+}
 const STATUS = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R' }
 const nameOf = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/') + 1)
 
-/** The text of a line, with the part that differs from its counterpart marked. */
-const Code: FunctionalComponent<{ line: DiffLine }> = ({ line }) => {
+/**
+ * The text of a line, with the part that differs from its counterpart marked. Wrapped, the rest
+ * hangs deeper than the line's own indent, so it never reads as a line of its own.
+ */
+const Code: FunctionalComponent<{ line: DiffLine; paint: number }> = ({ line }) => {
   const m = markByLine.get(line)
-  if (!m) return h('span', { class: 'code' }, line.text)
+  const attrs = { class: 'code', style: { '--lead': `${leadOf(line.text)}ch` } }
+  const toks = colours.get(line)
+  if (toks) {
+    const style = (t: Tok) => ({ color: t.color, fontStyle: t.italic ? 'italic' : undefined, fontWeight: t.bold ? 600 : undefined })
+    return h('span', attrs, piecesOf(toks, m?.[0] ?? 0, m?.[1] ?? 0).map((p) => h(p.mark ? 'mark' : 'span', { style: style(p) }, p.text)))
+  }
+  if (!m) return h('span', attrs, line.text)
   const [before, changed, after] = pieces(line.text, m[0], m[1])
-  return h('span', { class: 'code' }, [before, h('mark', changed), after])
+  return h('span', attrs, [before, h('mark', changed), after])
 }
-Code.props = ['line']
+Code.props = ['line', 'paint']
 
 function absOf(f: FileDiff): string | null {
   if (scope.value !== 'agent') return `${info.root}/${f.path}`
@@ -444,22 +495,22 @@ watch(
             <p v-if="f.binary" class="plain">Binary or too large (contents not shown)</p>
             <p v-else-if="!f.hunks.length" class="plain">{{ f.status === 'renamed' ? 'Renamed only' : 'No content changes (mode change or empty file)' }}</p>
             <div v-for="(x, xi) in f.hunks" :key="xi" class="hunk" :class="{ on: hunkStart[fi] + xi === current }" :data-h="hunkStart[fi] + xi" @mousedown="current = hunkStart[fi] + xi">
-              <div class="range">
-                <span>{{ x.range }}</span><span class="context">{{ x.context }}</span>
+              <div class="range" :title="x.range">
+                <span class="gap">{{ gapText(f, xi) }}</span><span v-if="x.context" class="context">{{ x.context }}</span>
               </div>
               <template v-for="(r, ri) in rows(x)" :key="ri">
                 <div v-if="split" class="row two">
                   <template v-if="r.left">
                     <span class="no" :class="r.left.type">{{ r.left.old }}</span>
                     <div class="cell" :class="r.left.type">
-                      <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, r.left)">+</button><Code :line="r.left" />
+                      <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, r.left)">+</button><Code :line="r.left" :paint="painted" />
                     </div>
                   </template>
                   <template v-else><span class="no none" /><div class="cell none" /></template>
                   <template v-if="r.right">
                     <span class="no" :class="r.right.type">{{ r.right.new }}</span>
                     <div class="cell" :class="r.right.type">
-                      <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, r.right)">+</button><Code :line="r.right" />
+                      <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, r.right)">+</button><Code :line="r.right" :paint="painted" />
                     </div>
                   </template>
                   <template v-else><span class="no none" /><div class="cell none" /></template>
@@ -468,7 +519,7 @@ watch(
                   <span class="no" :class="(r.right ?? r.left)!.type">{{ r.left?.old }}</span>
                   <span class="no" :class="(r.right ?? r.left)!.type">{{ r.right?.new }}</span>
                   <div class="cell signed" :class="(r.right ?? r.left)!.type">
-                    <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, (r.right ?? r.left)!)">+</button><Code :line="(r.right ?? r.left)!" />
+                    <button class="plus" title="Comment on this line" aria-label="Comment on this line" @click="write(f.path, (r.right ?? r.left)!)">+</button><Code :line="(r.right ?? r.left)!" :paint="painted" />
                   </div>
                 </div>
 
@@ -780,6 +831,9 @@ b {
 .file > header + .hunk .range {
   border-top: 0;
 }
+.range .gap {
+  color: var(--dim);
+}
 .range .context {
   color: var(--faint);
   overflow: hidden;
@@ -840,15 +894,26 @@ b {
 .cell.signed.del::before {
   content: '−';
 }
+/* Changed lines keep the text's own colour (red text on red reads poorly); a stripe on the left says which they are. */
 .cell.add {
+  color: var(--text);
   background: var(--add-bg);
+  box-shadow: inset 3px 0 color-mix(in srgb, var(--green) 70%, transparent);
 }
 .cell.del {
+  color: var(--text);
   background: var(--del-bg);
+  box-shadow: inset 3px 0 color-mix(in srgb, var(--red) 70%, transparent);
+}
+/* A wrapped line: its rest starts 4 columns deeper than the line's own indent. */
+.code {
+  display: block;
+  padding-left: calc(var(--lead, 0ch) + 4ch);
+  text-indent: calc(-1 * (var(--lead, 0ch) + 4ch));
 }
 .cell.none,
 .no.none {
-  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(var(--wash-rgb), 0.022) 5px 6px), var(--ink);
+  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(var(--wash-rgb), 0.06) 5px 6px), var(--ink);
 }
 .cell :deep(mark) {
   color: inherit;

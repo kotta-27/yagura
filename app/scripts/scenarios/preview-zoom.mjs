@@ -18,6 +18,8 @@ export const workspace = (cwd) => {
 
 export default async ({ page, assert, main, wait, dir }) => {
   const press = (id) => main(({ Menu }, x) => Menu.getApplicationMenu().getMenuItemById(x).click(), id)
+  // From 100%, whatever zoom the check started the window at (--zoom): this scenario zooms it itself.
+  await press('zoom-reset')
 
   /** How much red and blue show in the pane's leftmost and rightmost strips, as the window really draws it. */
   const edges = async (name) => {
@@ -71,5 +73,12 @@ export default async ({ page, assert, main, wait, dir }) => {
   const big = await edges('zoom-in')
   assert.ok(big.z > 1.1, 'the window is zoomed in')
   assert.ok(big.right > 0, 'zoomed in: the page reaches the right edge of the pane (no gap)')
+
+  // Its CSS width stays the screen's, though a file:// page is zoomed along with the window (it was 1280 / 1.2).
+  const cssWidth = () => main(({ webContents }) => webContents.getAllWebContents().find((w) => w.getType() === 'webview').executeJavaScript('innerWidth'))
+  assert.equal(await cssWidth(), 1280, 'zoomed in: the page is still laid out 1280 wide')
+  await press('zoom-out')
+  await wait(700)
+  assert.equal(await cssWidth(), 1280, 'after another zoom: still 1280')
   await press('zoom-reset')
 }

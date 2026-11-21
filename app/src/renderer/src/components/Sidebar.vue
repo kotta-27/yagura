@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { agentDoing, awaitingSubagents, distinctTitles, fmtElapsed, isBusy, isSubagent, lastRequest, subagentDoing, subagentKind, subagentState, subagentTitle } from '../agent'
 import type { Entry, ToolEntry } from '../agent'
-import { focusPane, leaves, renameSpace, requestCloseSpace, startRenameSpace, state } from '../store'
+import { focusPane, leaves, renameSpace, requestCloseSpace, startRenameSpace, state, waitingIn } from '../store'
 import type { Space, UsageItem } from '../store'
 import { level, resetLabel, timeLeft as leftUntilReset, updatedText, usageName } from '../usage'
 
@@ -105,12 +105,13 @@ const sessionTip = computed(() => {
 const initial = (s: Space) => [...s.name.trim()][0]?.toUpperCase() ?? '·'
 function mark(s: Space) {
   const c = counts(s)
-  return c.waiting ? 'wait' : c.error ? 'err' : c.unread ? 'done' : c.working ? 'work' : ''
+  return c.waiting || waitingIn(s).length ? 'wait' : c.error ? 'err' : c.unread ? 'done' : c.working ? 'work' : ''
 }
 const MARKS = { wait: 'Needs approval', err: 'Error', done: 'Done', work: 'Working', '': '' }
 function tip(s: Space, i: number) {
   const n = rows.value[i]?.filter((r) => r.kind === 'sub').length
-  return [s.name, MARKS[mark(s)], n ? `${n} subagent${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' — ')
+  const needs = waitingIn(s).length
+  return [s.name, MARKS[mark(s)], needs ? `${needs} waiting for you` : '', n ? `${n} subagent${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' — ')
 }
 const fold = () => (state.sidebarFolded = !state.sidebarFolded)
 
@@ -204,8 +205,10 @@ const vSelectAll = {
             <span class="branch" :title="s.branch ?? 'No git branch'">{{ s.branch ?? '—' }}</span>
             <span class="tabs">{{ s.tabs.length }} {{ s.tabs.length === 1 ? 'tab' : 'tabs' }}</span>
           </span>
-          <span v-if="counts(s).waiting || counts(s).working || counts(s).error || counts(s).unread" class="badges">
+          <span v-if="counts(s).waiting || counts(s).working || counts(s).error || counts(s).unread || waitingIn(s).length" class="badges">
             <span v-if="counts(s).waiting" class="badge wait">Needs approval {{ counts(s).waiting }}</span>
+            <!-- what the space's own tools say waits for you (a review to confirm, a decision), whatever the agents are doing -->
+            <span v-if="waitingIn(s).length" class="badge wait needs" :title="waitingIn(s).map((x) => `${x.label}: ${x.needs || 'needs you'}`).join('\n')">Needs you {{ waitingIn(s).length }}</span>
             <span v-if="counts(s).working" class="badge work"><i class="spinner" /> Working {{ counts(s).working }}</span>
             <span v-if="counts(s).unread" class="badge done">Done {{ counts(s).unread }}</span>
             <span v-if="counts(s).error" class="badge err">Error {{ counts(s).error }}</span>
@@ -560,14 +563,15 @@ nav {
   color: var(--text);
   box-shadow: inset 0 0 0 1px var(--line);
 }
+/* The card's whole left edge, following its corners: a bar inset from the top and bottom read as cut short. */
 .space.on::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 9px;
-  bottom: 9px;
-  width: 2px;
-  border-radius: 2px;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: var(--radius) 0 0 var(--radius);
   background: var(--accent);
   box-shadow: 0 0 10px var(--accent);
 }

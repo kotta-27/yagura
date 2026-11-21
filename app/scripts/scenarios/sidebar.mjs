@@ -61,4 +61,11 @@ export default async ({ page, assert, shot, send, wait }) => {
   await card.locator('.sub.task.wait').click()
   await wait(200)
   assert.equal(await page.locator('nav .space.on .name').textContent(), 'yagura', '行を押すとその agent へ')
+  // The open space's mark runs the whole height of its card, top to bottom.
+  const bar = await page.locator('nav .space.on').first().evaluate((el) => {
+    const card = el.getBoundingClientRect(), mark = getComputedStyle(el, '::before')
+    return { card: Math.round(card.height), mark: Math.round(parseFloat(mark.height)), top: mark.top }
+  })
+  assert.ok(bar.mark >= bar.card - 1 && bar.top === '0px', `左の線はカードの高さいっぱい（${JSON.stringify(bar)}）`)
+  await shot('space-mark', await page.locator('nav .space.on').first().boundingBox())
 }

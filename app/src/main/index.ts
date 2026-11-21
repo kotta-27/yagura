@@ -1,9 +1,12 @@
 // yagura app, main process: owns the agent bridge, the terminals and the saved state,
 // so a window can close (or reload) and find everything still running.
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, protocol, shell, webContents } from 'electron'
-import type { MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions, WebContents } from 'electron'
 import { execFileSync, spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { watchStatus } from './status.ts'
+import { sourceOf } from '../shared/pick.ts'
+import type { PickedElement, PickedSource } from '../shared/pick.ts'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
@@ -429,6 +432,42 @@ ipcMain.handle('image:save', (_e, bytes: Uint8Array, ext: string) => {
   return path
 })
 
+/**
+ * Where each picked element is written, looked for in the working folder only (what the page says of its files
+ * is the page's word: nothing outside the folder is read, and only a path and a line go back).
+ */
+ipcMain.handle('pick:sources', (_e, cwd: string, elements: PickedElement[]): (PickedSource | null)[] => {
+  if (typeof cwd !== 'string' || !cwd.startsWith('/') || !Array.isArray(elements)) return []
+  const inside = (rel: string) => {
+    const path = join(cwd, rel)
+    return path.startsWith(cwd + '/') ? path : null
+  }
+  const exists = (rel: string) => {
+    const path = inside(rel)
+    try {
+      return !!path && statSync(path).isFile()
+    } catch {
+      return false
+    }
+  }
+  const read = (rel: string) => {
+    const path = inside(rel)
+    try {
+      // A source file, not a bundle: past this size it is not read for a line.
+      return path && statSync(path).size < 1_000_000 ? readFileSync(path, 'utf8') : null
+    } catch {
+      return null
+    }
+  }
+  return elements.slice(0, 8).map((el) => {
+    try {
+      return sourceOf(el, cwd, exists, read)
+    } catch {
+      return null
+    }
+  })
+})
+
 /** Cuts an area out of a web pane's page (CSS pixels) and saves it. */
 ipcMain.handle('web:capture', async (_e, wcId: number, rect: { x: number; y: number; width: number; height: number }) => {
   const wc = webContents.fromId(wcId)
@@ -453,15 +492,32 @@ ipcMain.handle('web:act', (e, wcId: number, req: BrowserRequest) =>
   actInPage(webContents.fromId(wcId), req, (mark) => !e.sender.isDestroyed() && e.sender.send('web:mark', wcId, mark)),
 )
 
+/**
+ * How much a web pane's page is zoomed, as it is drawn: its pixel ratio against the screen's (the window's,
+ * less the window's own zoom). Asked of the page, as getZoomFactor() gives the window's whether or not the
+ * page follows it. 1 when the page cannot answer (still loading).
+ */
+async function pageZoomOf(wc: WebContents, host: WebContents): Promise<number> {
+  const ratio = (w: WebContents) => Promise.race([w.executeJavaScript('devicePixelRatio') as Promise<number>, new Promise<number>((r) => setTimeout(() => r(NaN), 500))]).catch(() => NaN)
+  const [page, window] = await Promise.all([ratio(wc), ratio(host)])
+  const zoom = (page * host.getZoomFactor()) / window
+  return Number.isFinite(zoom) && zoom > 0.2 && zoom < 5 ? zoom : 1
+}
+
 /** Lays a web pane's page out for another screen than the pane, drawn to scale; null goes back to the pane's own size. */
-ipcMain.on('web:emulate', (e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
+ipcMain.on('web:emulate', async (e, wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => {
   const wc = webContents.fromId(wcId)
   if (!wc || wc.isDestroyed()) return
   if (!view) return wc.disableDeviceEmulation()
-  const size = { width: view.width, height: view.height }
+  // A page may be zoomed along with the window (Chromium keeps one zoom per host: a file:// page follows ⌘+,
+  // a dev server's may not), so each of its CSS pixels takes more than a point: the screen is made that much
+  // wider, and drawn that much smaller, for the page to be laid out at the width asked for (390 stays 390).
+  const pageZoom = await pageZoomOf(wc, e.sender)
+  if (wc.isDestroyed()) return
+  const size = { width: Math.ceil(view.width * pageZoom), height: Math.ceil(view.height * pageZoom) }
   // The pane measured its room in the window's CSS pixels; the page is drawn in screen points. With the
   // window zoomed (⌘+ / ⌘-) those differ, and without this the page overflows the pane or falls short of it.
-  const scale = view.scale * e.sender.getZoomFactor()
+  const scale = (view.scale * e.sender.getZoomFactor()) / pageZoom
   // Always as a window of that size: Electron's "mobile" screen ignores the page's viewport meta
   // here and lays it out 980px wide, which is no phone at all.
   wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: size, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: size, scale })
@@ -476,7 +532,9 @@ ipcMain.handle('git:branch', (_e, cwd: string) => git(cwd, ['branch', '--show-cu
 const refs = new RefLookup((cmd, args, cwd, change) =>
   run(cmd, args, { cwd, env: childEnv(change), timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }).then((r) => ({ ok: r.ok, out: r.out.trim() })),
 )
-ipcMain.handle('gh:ref', (_e, cwd: string, n: number) => (typeof cwd === 'string' && cwd ? refs.get(cwd, Number(n)) : { error: 'No folder' }))
+ipcMain.handle('gh:ref', (_e, cwd: string, n: number, repo?: string) =>
+  typeof cwd === 'string' && cwd ? refs.get(cwd, Number(n), typeof repo === 'string' ? repo : undefined) : { error: 'No folder' },
+)
 
 /** Creates ~/.yagura/worktrees/<repo>/<name> on branch yagura/<name>. */
 ipcMain.handle('git:worktree', async (_e, dir: string, name: string) => {
@@ -845,8 +903,11 @@ app.on('web-contents-created', (_e, wc) => {
 
 app.whenReady().then(() => {
   protocol.handle('yagura-file', (req) => net.fetch(pathToFileURL(decodeURIComponent(new URL(req.url).pathname)).toString()))
+  // A test's instance (npm run check, its window hidden) stays out of the Dock too: they run several at a time,
+  // and a row of yagura icons would come and go there on every check.
+  if (process.env.YAGURA_HIDDEN) app.dock?.hide()
   // Run from the repository, this is node_modules' Electron.app, whose own icon the Dock would show (the built yagura.app has ours).
-  if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../../resources/icon.png'))
+  else if (!app.isPackaged) app.dock?.setIcon(join(__dirname, '../../resources/icon.png'))
   startBridge()
   buildMenu()
   createWindow()
@@ -873,6 +934,13 @@ app.on('second-instance', (_e, _argv, _dir, data) => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+// ── what each repository's own tools say about the folders in use (status.ts), for the status bar and the sidebar ──
+const statusWatch = watchStatus((all) => toWindow('status', all))
+ipcMain.handle('status:watch', (_e, cwds: string[]) => {
+  statusWatch.watch(Array.isArray(cwds) ? cwds : [])
+  return statusWatch.now()
 })
 
 app.on('before-quit', () => {

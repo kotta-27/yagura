@@ -1,11 +1,12 @@
-// The usage limits as the sidebar and the agent panes word them. Times are local, as /usage gives them.
+// The usage limits as the sidebar and the agent panes word them. /usage gives times in a zone it names; the
+// expectations are moments (UTC), so they hold whatever zone the tests run in.
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { level, limitText, rateLimitOf, resetDate, resetLabel, timeLeft, updatedText, usageName } from '../src/renderer/src/usage.ts'
+import { level, limitText, rateLimitOf, resetDate, resetLabel, timeLeft, updatedText, usageName, zoneOf } from '../src/renderer/src/usage.ts'
 
-/** 17 Nov 2026, 17:09 local. */
-const NOW = new Date(2026, 10, 17, 17, 9).getTime()
+/** 17 Nov 2026, 17:09 in Tokyo (UTC+9). */
+const NOW = Date.UTC(2026, 10, 17, 8, 9)
 const item = (resets: string | null, label = 'Current session') => ({ label, pct: 12, resets })
 
 test('names, short', () => {
@@ -15,19 +16,39 @@ test('names, short', () => {
   assert.equal(usageName(item(null, 'Something new')), 'Something new')
 })
 
-test('the reset time, read as local time', () => {
-  assert.deepEqual(resetDate(item('Nov 17 at 8pm (Asia/Tokyo)'), NOW), new Date(2026, 10, 17, 20, 0))
-  assert.deepEqual(resetDate(item('4:30am (Asia/Tokyo)'), NOW), new Date(2026, 10, 17, 4, 30), '日付なしは今日')
-  assert.deepEqual(resetDate(item('Nov 20 at 12pm (UTC)'), NOW), new Date(2026, 10, 20, 12, 0), '正午は 12 時')
-  assert.deepEqual(resetDate(item('Nov 20 at 12am (UTC)'), NOW), new Date(2026, 10, 20, 0, 0), '午前 0 時')
-  assert.deepEqual(resetDate(item('Nov 20, 2027 at 1:59pm (UTC)'), NOW), new Date(2027, 10, 20, 13, 59))
+test('the reset time, read in the zone /usage names', () => {
+  assert.deepEqual(resetDate(item('Nov 17 at 8pm (Asia/Tokyo)'), NOW), new Date(Date.UTC(2026, 10, 17, 11, 0)))
+  assert.deepEqual(resetDate(item('4:30am (Asia/Tokyo)'), NOW), new Date(Date.UTC(2026, 10, 16, 19, 30)), '日付なしは、その時間帯での今日')
+  assert.deepEqual(resetDate(item('Nov 20 at 12pm (UTC)'), NOW), new Date(Date.UTC(2026, 10, 20, 12, 0)), '正午は 12 時')
+  assert.deepEqual(resetDate(item('Nov 20 at 12am (UTC)'), NOW), new Date(Date.UTC(2026, 10, 20, 0, 0)), '午前 0 時')
+  assert.deepEqual(resetDate(item('Nov 20, 2027 at 1:59pm (UTC)'), NOW), new Date(Date.UTC(2027, 10, 20, 13, 59)))
   assert.equal(resetDate(item('soon'), NOW), null)
   assert.equal(resetDate(item(null), NOW), null)
 })
 
+test('the same reset from another zone than the app runs in is the same moment', () => {
+  // 8pm in Tokyo is 1am in Honolulu (UTC-10): the app started there still counts down to the right moment.
+  assert.deepEqual(resetDate(item('Nov 17 at 1am (Pacific/Honolulu)'), NOW), new Date(Date.UTC(2026, 10, 17, 11, 0)))
+  assert.equal(timeLeft(item('Nov 17 at 1am (Pacific/Honolulu)'), NOW), '2h 51m')
+  // "Today" is the named zone's: at 08:09 UTC it is still the 16th in Honolulu.
+  assert.deepEqual(resetDate(item('10pm (Pacific/Honolulu)'), NOW), new Date(Date.UTC(2026, 10, 17, 8, 0)))
+  // Across daylight saving: New York is UTC-4 in July, UTC-5 in November.
+  assert.deepEqual(resetDate(item('Jul 4, 2027 at 9am (America/New_York)'), NOW), new Date(Date.UTC(2027, 6, 4, 13, 0)))
+  assert.deepEqual(resetDate(item('Nov 20 at 9am (America/New_York)'), NOW), new Date(Date.UTC(2026, 10, 20, 14, 0)))
+})
+
+test('a zone that is not named, or not known, falls back to local time', () => {
+  assert.equal(zoneOf('Nov 17 at 8pm (Asia/Tokyo)'), 'Asia/Tokyo')
+  assert.equal(zoneOf('Nov 17 at 8pm'), null)
+  assert.equal(zoneOf('Nov 17 at 8pm (Mars/Olympus)'), null)
+  const local = new Date(NOW)
+  assert.deepEqual(resetDate(item('Nov 17 at 8pm (Mars/Olympus)'), NOW), new Date(local.getFullYear(), 10, 17, 20, 0))
+  assert.deepEqual(resetDate(item('Nov 17 at 8pm'), NOW), new Date(local.getFullYear(), 10, 17, 20, 0))
+})
+
 test('a date in January seen in December is next year\'s', () => {
-  const dec = new Date(2026, 11, 30, 10, 0).getTime()
-  assert.deepEqual(resetDate(item('Jan 2 at 9am (Asia/Tokyo)'), dec), new Date(2027, 0, 2, 9, 0))
+  const dec = Date.UTC(2026, 11, 30, 1, 0)
+  assert.deepEqual(resetDate(item('Jan 2 at 9am (Asia/Tokyo)'), dec), new Date(Date.UTC(2027, 0, 2, 0, 0)))
 })
 
 test('the reset as shown: the time alone today, with the day otherwise', () => {
@@ -35,6 +56,7 @@ test('the reset as shown: the time alone today, with the day otherwise', () => {
   assert.equal(resetLabel(item('Nov 20 at 10pm (Asia/Tokyo)'), NOW), 'Nov 20 10pm')
   assert.equal(resetLabel(item('8pm (Asia/Tokyo)'), NOW), '8pm')
   assert.equal(resetLabel(item(null), NOW), '')
+  assert.equal(resetLabel(item('Nov 16 at 10pm (Pacific/Honolulu)'), NOW), '10pm', 'その時間帯での今日なら時刻だけ')
 })
 
 test('time left, long and short; nothing once past', () => {
@@ -54,11 +76,13 @@ test('colour by how full, and how old the figures are', () => {
 })
 
 test('a limit nearing or reached, in a line; its reset time in ms whatever unit it came in', () => {
+  // A rate limit's reset comes as a moment, shown in the app's own zone: this test is in local time.
+  const now = new Date(2026, 10, 17, 17, 9).getTime()
   const at = new Date(2026, 10, 17, 18, 30).getTime()
   assert.deepEqual(rateLimitOf({ status: 'rejected', kind: 'five_hour', resetsAt: at / 1000 }), { status: 'rejected', kind: 'five_hour', resetsAt: at })
   assert.deepEqual(rateLimitOf({ resetsAt: at }), { status: 'allowed', kind: null, resetsAt: at })
   assert.deepEqual(rateLimitOf({ resetsAt: 'never' }), { status: 'allowed', kind: null, resetsAt: null })
-  assert.equal(limitText({ status: 'rejected', kind: 'five_hour', resetsAt: at }, NOW), '5-hour limit reached · resets 6:30 PM')
-  assert.equal(limitText({ status: 'allowed_warning', kind: 'seven_day', resetsAt: null }, NOW), 'Close to the weekly limit')
-  assert.match(limitText({ status: 'allowed_warning', kind: 'mystery', resetsAt: at + 2 * 86_400_000 }, NOW), /^Close to the usage limit · resets Thu 6:30 PM$/)
+  assert.equal(limitText({ status: 'rejected', kind: 'five_hour', resetsAt: at }, now), '5-hour limit reached · resets 6:30 PM')
+  assert.equal(limitText({ status: 'allowed_warning', kind: 'seven_day', resetsAt: null }, now), 'Close to the weekly limit')
+  assert.match(limitText({ status: 'allowed_warning', kind: 'mystery', resetsAt: at + 2 * 86_400_000 }, now), /^Close to the usage limit · resets Thu 6:30 PM$/)
 })

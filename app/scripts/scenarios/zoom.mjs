@@ -11,6 +11,8 @@ export default async ({ page, assert, shot, main, wait, dir }) => {
   const kept = () => JSON.parse(readFileSync(join(dir, 'state', 'app-window.json'), 'utf8')).zoom
   const cols = () => page.locator('.xterm-rows > div').first().evaluate((el) => el.textContent.length).catch(() => 0)
 
+  // From 100%, whatever zoom the check started the window at (--zoom): this scenario zooms it itself.
+  await press('zoom-reset')
   await wait(800)
   const widthBefore = await page.evaluate(() => innerWidth)
   await press('zoom-in')

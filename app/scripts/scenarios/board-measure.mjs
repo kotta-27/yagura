@@ -5,6 +5,9 @@ import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { workspace as ws } from '../check.mjs'
 
+// What the whiteboard tool tells the agent about each, as it would right after drawing it.
+const { BOARD_CHECK, boardReport } = await import('../../../bridge/src/board-check.ts')
+
 export const manual = true
 export const workspace = (cwd) => ws([{ name: 'demo', tabs: [['agent', 'web']] }], {}, cwd)
 
@@ -39,6 +42,8 @@ export default async ({ send, main, wait, dir }) => {
     await wait(1500)
     const m = await inPage(MEASURE)
     console.log(`    ${f.padEnd(18)} ${JSON.stringify(m)}`)
+    const told = boardReport(await inPage(BOARD_CHECK))
+    console.log(told.split('\n').map((l) => `      ${l}`).join('\n'))
     const png = await main(async ({ webContents }) => (await webContents.getAllWebContents().find((w) => w.getType() === 'webview').capturePage()).toPNG().toString('base64'))
     writeFileSync(join(dir, f.replace('.html', '.png')), Buffer.from(png, 'base64'))
   }

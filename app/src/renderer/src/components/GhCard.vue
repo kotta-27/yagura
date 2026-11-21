@@ -1,13 +1,16 @@
 <script setup lang="ts">
 // The card for `#123` in a conversation (markdown.ts makes those links): hovered or focused, the
 // link asks for this popover by `interestfor`, and the card shows the issue or pull request of the
-// pane's repository — state, title, author. Clicked, the link opens it on GitHub.
+// pane's repository (or of the one the link names, `owner/name#123`) — state, title, author.
+// Clicked, the link opens it on GitHub.
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { flash, state } from '../store'
 import type { RefResult } from '../../../main/github'
 
 const api = window.yagura
 const n = ref(0)
+/** The repository the hovered link names, if it names one. */
+const named = ref('')
 const info = ref<RefResult | null>(null)
 
 /**
@@ -27,12 +30,13 @@ function folderOf(link: Element): string {
 function lookUp(link: Element): Promise<RefResult> {
   const cwd = folderOf(link)
   const num = Number(link.getAttribute('data-ref'))
+  const repo = link.getAttribute('data-repo') || undefined
   // A page from before this was added, or (after a build, reloaded) a newer page on a main process from before it.
   if (!api.ghRef) return Promise.resolve({ error: RESTART })
-  const key = `${cwd}\n${num}`
+  const key = `${cwd}\n${repo ?? ''}\n${num}`
   let answer = known.get(key)
   if (!answer) {
-    answer = api.ghRef(cwd, num).catch((e: unknown) => ({ error: /No handler registered/.test(String(e)) ? RESTART : `Couldn't read #${num}` }))
+    answer = api.ghRef(cwd, num, repo).catch((e: unknown) => ({ error: /No handler registered/.test(String(e)) ? RESTART : `Couldn't read #${num}` }))
     known.set(key, answer)
     void answer.then((r) => {
       if ('error' in r) known.delete(key)
@@ -49,6 +53,7 @@ async function onInterest(e: Event) {
   if (!link?.matches('a.gh-ref')) return
   const ask = ++asked
   n.value = Number(link.getAttribute('data-ref'))
+  named.value = link.getAttribute('data-repo') ?? ''
   info.value = null
   const r = await lookUp(link)
   if (ask === asked) info.value = r
@@ -97,7 +102,7 @@ const when = computed(() => {
       <div class="hint">Click to open on GitHub</div>
     </template>
     <div v-else-if="info && 'error' in info" class="meta">{{ info.error }}</div>
-    <div v-else class="meta">#{{ n }} · Loading…</div>
+    <div v-else class="meta">{{ named }}#{{ n }} · Loading…</div>
   </div>
 </template>
 

@@ -20,8 +20,14 @@ import { homedir, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
-import { boardHtml, boardSlug } from "./board.ts";
+import { BOARD_LAYOUTS, boardHtml, boardSlug } from "./board.ts";
+import { Quiet } from "./quiet.ts";
 import { BOARD_GUIDE, partsBoard, partsReference } from "./board-parts.ts";
+import { boardReport } from "./board-check.ts";
+import type { BoardFindings } from "./board-check.ts";
+import { Claims, clashReason } from "./claims.ts";
+import { OPINION_SCHEMA, REPLY_SCHEMA, STANCES, openingPrompt, readOpinion, readReply, rebuttalPrompt, systemPrompt, verdictOf } from "./council.ts";
+import type { Opinion, Stance } from "./council.ts";
 import { MAX_VISITS, MAX_WAIT } from "./protocol.ts";
 import type { BrowserReply, BrowserRequest, Command, WebRect } from "./protocol.ts";
 
@@ -88,6 +94,8 @@ type Session = {
 };
 
 const sessions = new Map<string, Session>();
+/** How long each session has worked without a word to the user (quiet.ts). */
+const quiet = new Map<string, Quiet>();
 let reqSeq = 0;
 
 const MEDIA_TYPES: Record<string, string> = {
@@ -212,7 +220,10 @@ function forward(id: string, msg: SDKMessage) {
     case "assistant": {
       const sub = msg.parent_tool_use_id;
       for (const b of msg.message.content) {
-        if (b.type === "text") emit({ ev: "text", id, text: b.text, sub });
+        if (b.type === "text") {
+          emit({ ev: "text", id, text: b.text, sub });
+          if (!sub && b.text.trim()) quiet.get(id)?.said(Date.now());
+        }
         else if (b.type === "thinking") emit({ ev: "thinking", id, text: b.thinking, sub });
         else if (b.type === "tool_use") emit({ ev: "tool_use", id, toolUseId: b.id, name: b.name, input: b.input, sub, at: Date.now() });
       }
@@ -407,9 +418,15 @@ const CARD = z.object({
   y: z.number().optional(),
   w: z.number().min(120).max(1600).optional().describe("Width in px; leave out to fit the content"),
   color: z.enum(["yellow", "blue", "green", "pink", "purple", "gray", "white"]).optional(),
+  group: z.string().max(60).optional().describe("Layouts groups, lanes and grid: the column, lane or section the card is in"),
+  when: z.string().max(40).optional().describe("Layout timeline: when it happened or happens, shown on the axis"),
 });
 
-function whiteboardTool(id: string) {
+/** How long the whiteboard tool waits for the app to measure the board it drew. */
+const BOARD_CHECK_TIMEOUT = 15_000;
+
+/** `check`: the host measures the board in its preview (the app does; the terminal version shows no boards). */
+function whiteboardTool(id: string, check: boolean) {
   return tool(
     "whiteboard",
     "Draws a whiteboard in the pane beside this conversation (the preview), to explain something visually instead of with long text: " +
@@ -422,23 +439,39 @@ function whiteboardTool(id: string) {
       name: z.string().min(1).max(80).describe("The board's title; the same name updates the same board"),
       cards: z.array(CARD).min(1).max(40),
       links: z.array(z.object({ from: z.string(), to: z.string(), label: z.string().max(80).optional() })).max(80).optional(),
+      layout: z.enum(BOARD_LAYOUTS).optional().describe("How the cards are laid out, by what the board holds (see the description); auto when left out"),
       theme: z
         .enum(["note", "ink", "draft"])
         .optional()
         .describe("Only when the user asks for a look: note = sticky notes on paper (default), ink = dark panels like yagura itself, draft = a drafting sheet. The user's own choice on the board wins"),
     },
-    async ({ name, cards, links, theme }) => {
+    async ({ name, cards, links, layout, theme }) => {
       const slug = boardSlug(name);
       const dir = join(STATE_DIR, "boards", id.replace(/[^\w-]/g, ""));
       mkdirSync(dir, { recursive: true });
       const path = join(dir, `${slug}.html`);
-      writeFileSync(path, boardHtml({ title: name, cards, links }, `${id}/${slug}`, theme));
+      // Pages that loaded before this are older drawings.
+      const drawnAt = Date.now();
+      writeFileSync(path, boardHtml({ title: name, cards, links, layout }, `${id}/${slug}`, theme));
       emit({ ev: "preview", id, url: path, width: null, board: true });
       const unknown = (links ?? []).flatMap((l) => [l.from, l.to]).filter((c) => !cards.some((k) => k.id === c));
       const note = unknown.length ? ` Links to cards that are not on the board were left out: ${[...new Set(unknown)].join(", ")}.` : "";
-      return { content: [{ type: "text", text: `Drew "${name}" (${cards.length} card${cards.length === 1 ? "" : "s"}) in the pane beside the conversation: ${path}.${note}` }] };
+      const checked = check ? `\n\n${await checkBoard(id, drawnAt)}` : "";
+      return { content: [{ type: "text", text: `Drew "${name}" (${cards.length} card${cards.length === 1 ? "" : "s"}) in the pane beside the conversation: ${path}.${note}${checked}` }] };
     },
   );
+}
+
+/** How the board just drawn shows in the preview, measured there by the app: what to fix, or that nothing needs it. */
+async function checkBoard(id: string, drawnAt: number): Promise<string> {
+  const r = await askBrowser(id, { action: "board_check", after: drawnAt }, BOARD_CHECK_TIMEOUT);
+  const text = r.content[0]?.type === "text" ? r.content[0].text : "";
+  if (r.isError) return `The board was not checked: ${text}.`;
+  try {
+    return boardReport(JSON.parse(text) as BoardFindings);
+  } catch {
+    return "The board was not checked: the preview's answer could not be read.";
+  }
 }
 
 /** How each part of a board is written; asked for once before drawing, so the tool's own description stays short. */
@@ -471,7 +504,7 @@ function previewServer(id: string, browser: boolean) {
     name: "yagura",
     version: "1.0.0",
     tools: [
-      whiteboardTool(id),
+      whiteboardTool(id, browser),
       whiteboardPartsTool(id),
       ...(browser ? browserTools(id) : []),
       tool(
@@ -494,6 +527,70 @@ function previewServer(id: string, browser: boolean) {
 
 // Keeps each file as it was before the session first edits it, so a host can show what
 // the agent changed even outside a git repository. `dir` is where the copies go.
+/** After each of the agent's own tool calls: a reminder to tell the user where the work is, once it has been quiet a while. */
+function quietHooks(id: string): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  quiet.set(id, new Quiet(Date.now()));
+  return {
+    PostToolUse: [
+      {
+        hooks: [
+          async (input) => {
+            // A subagent's tools are its own work, not a silence towards the user.
+            if ((input as { agent_id?: string }).agent_id) return {};
+            const text = quiet.get(id)?.tool(Date.now());
+            return text ? { hookSpecificOutput: { hookEventName: "PostToolUse" as const, additionalContext: text } } : {};
+          },
+        ],
+      },
+    ],
+  };
+}
+
+// ── two agents, one file: the second is told before it overwrites the first ──
+
+/** Which agent edited which file lately, across every session this bridge runs. */
+const claims = new Claims();
+/** What each agent was last asked, in a line: how another agent is told who it is. */
+const asked = new Map<string, string>();
+const noteAsked = (id: string, text: string | undefined) => {
+  const line = (text ?? "").split("\n").find((l) => l.trim())?.trim();
+  if (line) asked.set(id, line.length > 80 ? `${line.slice(0, 80)}…` : line);
+};
+
+/** Before an edit: held back once when another agent edited the file within the last minutes (claims.ts). */
+function claimHooks(id: string): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  return {
+    PreToolUse: [
+      {
+        matcher: "Edit|Write|MultiEdit|NotebookEdit",
+        hooks: [
+          async (input) => {
+            const args = ((input as { tool_input?: unknown }).tool_input ?? {}) as Record<string, unknown>;
+            const path = String(args.file_path ?? args.notebook_path ?? "");
+            if (!path) return {};
+            const now = Date.now();
+            const clash = claims.check(id, path, now);
+            if (clash) {
+              const who = `pane ${clash.by}${asked.has(clash.by) ? `, asked ${JSON.stringify(asked.get(clash.by))}` : ""}`;
+              emit({ ev: "clash", id, path, by: clash.by });
+              return { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: clashReason(path, who, now - clash.at) } };
+            }
+            claims.note(id, path, now);
+            return {};
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** Several sets of hooks as one: the hooks of an event run in the order given. */
+function mergeHooks(...sets: Partial<Record<HookEvent, HookCallbackMatcher[]>>[]) {
+  const out: Partial<Record<HookEvent, HookCallbackMatcher[]>> = {};
+  for (const set of sets) for (const [ev, list] of Object.entries(set) as [HookEvent, HookCallbackMatcher[]][]) out[ev] = [...(out[ev] ?? []), ...list];
+  return out;
+}
+
 function baselineHooks(id: string, dir: string): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
   const seen = new Set<string>();
   mkdirSync(dir, { recursive: true });
@@ -548,6 +645,13 @@ function baselineHooks(id: string, dir: string): Partial<Record<HookEvent, HookC
 const REVIEW_IN_SUBAGENT = `# Code review
 When asked to review code (a pull request, a diff, a branch or files, including through the code-review skill or /code-review), don't review it in this conversation. Start a subagent with the Agent tool instead: give it the target (the PR's URL or number, the branch, or the files), the goal and anything the user asked to focus on, have it use the code-review skill if it is available, and tell it to report findings rather than edit files or post comments. When it reports, relay its findings, saying which you would act on. Review in this conversation only when the user asks for that.`;
 
+/**
+ * yagura links `#123` to the issue or pull request of the repository of the agent's folder, and
+ * `owner/name#123` to that repository's: so a number of another repository is written with its name.
+ */
+const ISSUE_REFS = `# Issue and pull request numbers
+Write an issue or pull request of the repository you are working in as #123. Write one of any other repository (one you looked at with --repo or in another folder, an upstream or a dependency) as owner/name#123, never as a bare #123: the conversation links #123 to the working repository's number.`;
+
 function spawn(c: Extract<Command, { cmd: "spawn" }>) {
   const inbox = new Inbox();
   const pending = new Map<string, Pending>();
@@ -560,14 +664,15 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
       permissionMode: c.mode ?? "default",
       includePartialMessages: true,
       promptSuggestions: true,
-      systemPrompt: { type: "preset", preset: "claude_code", append: REVIEW_IN_SUBAGENT },
+      systemPrompt: { type: "preset", preset: "claude_code", append: `${REVIEW_IN_SUBAGENT}\n\n${ISSUE_REFS}` },
       // Questions come back as plain text; the TUI has no picker for them yet.
       disallowedTools: ["AskUserQuestion"],
       // Clicking and typing go through approval like any other tool: the page may be signed in somewhere.
       ...(c.preview
         ? { mcpServers: { yagura: previewServer(c.id, !!c.browser) }, allowedTools: ["mcp__yagura__preview", "mcp__yagura__whiteboard", "mcp__yagura__whiteboard_parts", ...(c.browser ? QUIET_BROWSER_TOOLS : [])] }
         : {}),
-      ...(c.baseline ? { hooks: baselineHooks(c.id, c.baseline) } : {}),
+      // The clash check first: an edit it holds back has no snapshot taken for it.
+      hooks: mergeHooks(quietHooks(c.id), claimHooks(c.id), c.baseline ? baselineHooks(c.id, c.baseline) : {}),
       canUseTool: (toolName, input, opts) =>
         new Promise<PermissionResult>((resolve) => {
           const reqId = `p${++reqSeq}`;
@@ -601,6 +706,7 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
     .then((r) => emit({ ev: "session_ready", id: c.id, models: r.models, commands: r.commands }))
     .catch((err) => emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) }));
   if (c.prompt) {
+    noteAsked(c.id, c.prompt);
     inbox.push(userMessage(c.prompt, c.images));
     emit({ ev: "status", id: c.id, state: "running" });
   }
@@ -626,6 +732,8 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
       emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) });
     } finally {
       sessions.delete(c.id);
+      quiet.delete(c.id);
+      claims.forget(c.id);
     }
   })();
 }
@@ -716,6 +824,97 @@ const SUMMARY_PROMPT =
   "What to go by, in this order: the agent's own reply to the request, which says what it is about to do; " +
   "then the request and any picture attached to it (a screenshot often carries the meaning of a short request); " +
   "the earlier context only to resolve what a request refers back to (対応して, つづき, yes) — it is about earlier work, so never label that work otherwise.";
+
+// ── councils: one question, a few members with a stance each (council.ts) ──
+
+/** Councils under way, by the pane that shows them: stopping one ends its members' sessions. */
+const councils = new Map<string, AbortController>();
+/** What a member may use: it reads to check what it says, and changes nothing. */
+const COUNCIL_TOOLS = ["Read", "Grep", "Glob"];
+/** Turns a member may take to read the project before it has to answer. */
+const COUNCIL_TURNS = 14;
+
+/** One member's answer to a prompt, in the form the schema asks for; null when it gave none. */
+async function ask(stance: Stance, prompt: string, schema: Record<string, unknown>, c: Extract<Command, { cmd: "council" }>, stop: AbortController): Promise<unknown> {
+  let answer: unknown = null;
+  for await (const msg of query({
+    prompt,
+    options: {
+      cwd: c.cwd,
+      model: c.model ?? process.env.YAGURA_MODEL,
+      systemPrompt: systemPrompt(stance),
+      tools: COUNCIL_TOOLS,
+      allowedTools: COUNCIL_TOOLS,
+      maxTurns: COUNCIL_TURNS,
+      persistSession: false,
+      settingSources: [],
+      outputFormat: { type: "json_schema", schema },
+      abortController: stop,
+    },
+  })) {
+    if (msg.type === "assistant") {
+      // What it is reading, so the pane shows it is at work and on what.
+      for (const b of msg.message.content) {
+        // (Its answer is itself given through a tool, which is no reading.)
+        if (b.type !== "tool_use" || !COUNCIL_TOOLS.includes(b.name)) continue;
+        const input = b.input as Record<string, unknown>;
+        emit({ ev: "council", id: c.id, at: "reading", member: stance.id, tool: b.name, what: String(input.file_path ?? input.pattern ?? "") });
+      }
+    }
+    if (msg.type === "result" && msg.subtype === "success") answer = msg.structured_output ?? null;
+  }
+  return answer;
+}
+
+/**
+ * Runs a council: every member answers alone, then each reads the others and answers again, then the votes
+ * are counted. The pane hears of each step as a "council" event: start, thinking / said / failed per member
+ * and round, and the verdict. A member that fails is left out of the rest.
+ */
+async function runCouncil(c: Extract<Command, { cmd: "council" }>) {
+  councils.get(c.id)?.abort();
+  const stop = new AbortController();
+  councils.set(c.id, stop);
+  const tell = (e: Record<string, unknown>) => !stop.signal.aborted && emit({ ev: "council", id: c.id, ...e });
+  tell({ at: "start", question: c.question, members: STANCES.map(({ id, name, shape }) => ({ id, name, shape })) });
+  /** One round: each member's answer, or null where it failed. */
+  const round = <T>(at: "opening" | "rebuttal", members: Stance[], one: (s: Stance) => Promise<T | null>) =>
+    Promise.all(
+      members.map(async (s) => {
+        tell({ at, member: s.id, state: "thinking" });
+        try {
+          const said = await one(s);
+          if (said) tell({ at, member: s.id, state: "said", opinion: said });
+          else tell({ at, member: s.id, state: "failed", message: "It gave no answer in the form asked for" });
+          return [s, said] as const;
+        } catch (err) {
+          tell({ at, member: s.id, state: "failed", message: err instanceof Error ? err.message : String(err) });
+          return [s, null] as const;
+        }
+      }),
+    );
+  try {
+    const first = new Map<Stance, Opinion>();
+    for (const [s, o] of await round("opening", STANCES, async (s) => readOpinion(await ask(s, openingPrompt(c.question), OPINION_SCHEMA, c, stop)))) if (o) first.set(s, o);
+    if (stop.signal.aborted) return;
+    const sat = [...first.keys()];
+    const final: Record<string, Opinion> = {};
+    // Alone, a member has nobody to answer: its first answer stands.
+    if (sat.length < 2) for (const [s, o] of first) final[s.id] = o;
+    else {
+      const replies = await round("rebuttal", sat, async (s) => {
+        const others = sat.filter((o) => o !== s).map((o) => ({ stance: o, opinion: first.get(o)! }));
+        return readReply(await ask(s, rebuttalPrompt(c.question, s, first.get(s)!, others), REPLY_SCHEMA, c, stop), first.get(s)!, others.map((o) => o.stance.id));
+      });
+      // A member whose second answer failed keeps its first.
+      for (const [s, r] of replies) final[s.id] = r ?? first.get(s)!;
+    }
+    if (stop.signal.aborted) return;
+    tell({ at: "verdict", verdict: verdictOf(final), sat: sat.length });
+  } finally {
+    if (councils.get(c.id) === stop) councils.delete(c.id);
+  }
+}
 
 async function summarize(c: Extract<Command, { cmd: "summarize" }>) {
   const parts = [`Request:\n${c.text}`];
@@ -960,11 +1159,19 @@ async function handle(c: Command) {
   if (c.cmd === "spawn") return spawn(c);
   if (c.cmd === "usage") return refreshUsage();
   if (c.cmd === "summarize") return void summarize(c);
+  if (c.cmd === "council") return void runCouncil(c).catch((err) => emit({ ev: "council", id: c.id, at: "error", message: err instanceof Error ? err.message : String(err) }));
+  if (c.cmd === "council_stop") {
+    councils.get(c.id)?.abort();
+    councils.delete(c.id);
+    return void emit({ ev: "council", id: c.id, at: "stopped" });
+  }
   if (c.cmd === "browser_result") return browserCalls.get(c.reqId)?.(c);
   const s = sessions.get(c.id);
   if (!s) return emit({ ev: "error", id: c.id, message: "no such session" });
   switch (c.cmd) {
     case "send":
+      quiet.get(c.id)?.said(Date.now());
+      noteAsked(c.id, c.text);
       s.inbox.push(userMessage(c.text, c.images));
       emit({ ev: "status", id: c.id, state: "running" });
       return;

@@ -4,6 +4,12 @@ import type { RefResult } from '../main/github'
 import type { AppCommand, BrowserReply, BrowserRequest } from '../../../bridge/src/protocol.ts'
 import type { PageMark } from '../main/browser'
 
+import type { StatusItem } from '../shared/status.ts'
+import type { PickedElement, PickedSource } from '../shared/pick.ts'
+
+/** By working folder: where its status is kept, and what it says. */
+export type FolderStatus = Record<string, { root: string; items: StatusItem[] }>
+
 const on = (channel: string, fn: (...args: any[]) => void) => {
   const handler = (_e: unknown, ...args: unknown[]) => fn(...args)
   ipcRenderer.on(channel, handler)
@@ -33,6 +39,8 @@ const api = {
   onPtyExit: (fn: (id: string) => void) => on('pty:exit', fn),
 
   saveImage: (bytes: Uint8Array, ext: string): Promise<string> => ipcRenderer.invoke('image:save', bytes, ext),
+  /** Where each picked element is written, in the working folder (shared/pick.ts): null where the page does not say. */
+  pickSources: (cwd: string, elements: PickedElement[]): Promise<(PickedSource | null)[]> => ipcRenderer.invoke('pick:sources', cwd, elements),
   captureWeb: (wcId: number, rect: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke('web:capture', wcId, rect),
   actWeb: (wcId: number, req: BrowserRequest): Promise<BrowserReply> => ipcRenderer.invoke('web:act', wcId, req),
   emulateWeb: (wcId: number, view: { width: number; height: number; scale: number; mobile: boolean } | null) => ipcRenderer.send('web:emulate', wcId, view),
@@ -41,7 +49,7 @@ const api = {
 
   gitBranch: (cwd: string): Promise<string | null> => ipcRenderer.invoke('git:branch', cwd),
   /** Issue or pull request #n of the folder's GitHub repository (title, state, URL), or why not. */
-  ghRef: (cwd: string, n: number): Promise<RefResult> => ipcRenderer.invoke('gh:ref', cwd, n),
+  ghRef: (cwd: string, n: number, repo?: string): Promise<RefResult> => ipcRenderer.invoke('gh:ref', cwd, n, repo),
   gitWorktree: (dir: string, name: string) => ipcRenderer.invoke('git:worktree', dir, name),
   diffGit: (cwd: string, scope: 'work' | 'last'): Promise<{ repo: boolean; root: string; patch: string; note: string }> => ipcRenderer.invoke('diff:git', cwd, scope),
   diffFiles: (cwd: string, pairs: { path: string; snapshot: string | null }[]): Promise<{ repo: boolean; root: string; patch: string; note: string }> =>
@@ -63,6 +71,9 @@ const api = {
   onOpenSpace: (fn: (cwd: string) => void) => on('open-space', fn),
   onFullscreen: (fn: (full: boolean) => void) => on('fullscreen', fn),
   onZoom: (fn: (factor: number) => void) => on('zoom', fn),
+  /** What repositories' tools say about these working folders (shared/status.ts): now, and whenever it changes. */
+  watchStatus: (cwds: string[]): Promise<FolderStatus> => ipcRenderer.invoke('status:watch', cwds),
+  onStatus: (fn: (all: FolderStatus) => void) => on('status', fn),
   /** Where an agent clicks, types or presses a key in a web pane's page, as it does (see PageMark in browser.ts). */
   onWebMark: (fn: (wcId: number, mark: PageMark) => void) => on('web:mark', fn),
 }

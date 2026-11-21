@@ -110,7 +110,7 @@ Only changes to the main process, the preload script or the bridge need the app 
 | `⌘R` / `⌘[` `⌘]` / `⌘L` | Preview: reload / back, forward / address field (yagura itself reloads with `⌥⇧⌘R`) |
 | `⇧⌘S` | Select an area in the preview (on release, the image is attached to the agent's input) |
 | `⇧⌘M` | Cycle the preview's screen size (fit → phone → tablet → PC …) |
-| `⇧⌘G` | Open Changes (the diff) on the right |
+| `⇧⌘G` | Open Changes (the diff) on the right: as a tab of the preview when the tab has one |
 | `⌘K` | Find panes, spaces and actions by name (agents by what you last asked them; ones needing you first) |
 | `⌘J` | Go to the next agent that needs you (waiting for approval, then done and unseen) |
 | `⌘B` | Fold / unfold the sidebar (folded, it becomes a strip of space initials, status marks and the usage ring) |
@@ -159,6 +159,19 @@ Clicking and area selection keep working, and the screen width is included in wh
 Asking the agent to "preview it at desktop size" opens it at that width.
 Phone and tablet sizes are just windows of that width: touch input and mobile user agents are not emulated.
 
+### Pointing at something in the preview
+
+`⇧⌘S` (or "Select area" in the preview's bar) lets you point at what you see: hover and click takes one element, dragging
+takes an area. A picture of it is attached to the agent's input together with where it is in the page, the elements in
+it (a selector and the text of each) and the HTML of the first, so "make this smaller" needs no describing.
+
+When the page says which component drew an element, the note also says where it is written:
+`#send — "Send" → src/components/AppButton.vue:6 (AppButton, in ChatBox < AskView < App)`. A Vue app served for
+development says so (a build for release does not); a mark a development tool leaves on elements
+(`data-v-inspector="file:line:col"`) is read as it is. The file is looked for in the space's folder only: one the page
+names by another path (a dev server in a container names its own) is found by how the path ends. The line is the place in
+that file where the element's tag, id, classes and text agree best, and is left out when nothing tells the places apart.
+
 ### Agents using the preview
 
 An agent can use the page in the preview of its tab: read it (the elements it can act on, numbered, and the text),
@@ -195,9 +208,17 @@ code, inline SVG diagrams, mock-ups of screens — with arrows between them. Dra
 (an update), the cards you moved stay where you put them; "Rearrange" puts them back. Cards are built from ready-made parts, so boards look alike whoever draws them: notes and callouts, tables, big numbers and bars,
 charts (lines, columns, a whole split into its parts, sparklines, heat maps — each written as a table), sequence diagrams,
 layers, trees, timelines and schedules, choices with pros and cons and 2×2 grids, and screen mock-ups with their controls
-(ask "show me the whiteboard parts" to see them all on a board). "Theme" on the board switches its look, for every board: Note (sticky notes on paper), Ink (dark panels, like yagura itself)
+(ask "show me the whiteboard parts" to see them all on a board).
+A board is laid out to suit what it holds, not always as cards and arrows: a flow along its arrows (the default); a note
+read top to bottom (`doc`); columns under headings for options, categories or a kanban (`groups`); swimlanes for who does
+what (`lanes`); tiles of one size for a cheat sheet (`grid`); a mind map round a central card (`mindmap`); and events
+along a time axis (`timeline`). Lanes, mind maps and timelines turn to run downwards when the pane is too narrow for them
+across; a note keeps to the pane's width and is read at full size, its wider diagrams drawn smaller in their cards. "Theme" on the board switches its look, for every board: Note (sticky notes on paper), Ink (dark panels, like yagura itself)
 or Draft (a drafting sheet). Boards are files
 (`~/.yagura/boards/<pane>/<name>.html`), so they open in any browser too. The tool needs no approval.
+Right after drawing, yagura measures the board as the preview shows it and tells the agent what shows badly — cards on
+cards, arrow labels that cannot be read, arrows behind cards, text squeezed a character or two to a line, content cut off
+at a card's edge — so the agent can draw it again before you have to point it out.
 
 ### Previewing claude.ai pages (Claude Design and others)
 
@@ -213,7 +234,9 @@ and clicking such a link in the conversation opens it in the preview beside it. 
 merged or closed, the repository and number, the title, the author and when it was last updated. Clicking it opens it
 on GitHub. The number is looked up in the repository of the agent's folder (the default `gh repo set-default` chose,
 else the `upstream` remote, else `origin`) with the [GitHub CLI](https://cli.github.com), which must be installed and
-signed in (`gh auth login`); an ssh alias in the remote (`git@github-work:…`) is followed to its host. Only github.com
+signed in (`gh auth login`); an ssh alias in the remote (`git@github-work:…`) is followed to its host. A number of
+another repository is written as GitHub writes it, `owner/name#123`, and is looked up there (on the host of the agent's
+folder, else github.com); agents yagura starts are told to write it so. Only github.com
 and hosts gh is signed in to are asked, and only a page on that host is opened. Numbers inside code, inside a link's text,
 or stuck to letters or in a path or query (`abc#1`, `page/#2`, `?x=#3`, `#1a2b3c`) are left alone.
 
@@ -265,6 +288,14 @@ what you saw, as in Claude Code.
 `@` completes file names from the pane's folder (`Tab` / `Enter` inserts, `Esc` closes).
 With git it uses `git ls-files` (untracked files included, ignored ones excluded); without git it walks the folder.
 
+### While an agent works
+
+The line under a working agent says what it is doing: the tool running, or between tools the one it ran last
+("Thinking… after Bash npm test"), with the time, the number of tool calls, and — once it has gone 30 seconds without a
+word to you — how long it has been quiet. An agent that works 40 seconds and three tool calls without writing to you is
+reminded, with its next tool result, to say in a line or two what it has found and what it will do next (or a choice it
+is making), so you can stop it early. `YAGURA_NUDGE_SECONDS` changes the 40 seconds; 0 turns the reminder off.
+
 ### Tool calls, folded
 
 Two or more tool calls in a row (reading, searching, commands, web, …) fold into one line such as "Read 2 files, searched for 1 pattern, ran 2 shell commands",
@@ -289,10 +320,89 @@ saying which it would act on, so the review's reading stays out of the conversat
 Running subagents are also listed in the sidebar under their space (task, elapsed time, what it's doing now; the color changes when waiting for approval).
 You can follow them from another tab or space; clicking a row goes to the agent's pane. Finished subagents drop off the list.
 
+### Status from a repository's tools
+
+yagura does not decide what a repository's work has to pass; the repository does, with its own hooks, checks and reviews.
+yagura shows where a working folder stands in them and whether it waits for you, by reading what those tools write.
+
+A tool writes one small JSON file per thing it reports to `.yagura/status/<id>.json` in the working folder (a worktree has
+its own; add `.yagura/` to your global gitignore):
+
+```json
+{ "version": 1, "label": "Self-review", "state": "passed", "detail": "2 rounds",
+  "needs": "Confirm: is the retry limit right?", "head": "<commit it is about>", "open": "tmp/review.md" }
+```
+
+| Field | |
+|---|---|
+| `version`, `label`, `state` | Required. `version` is `1`. `state` is `running`, `waiting` (for you), `passed`, `failed` or `idle` |
+| `detail` | A few words more: `2 rounds`, `1 failed` |
+| `needs` | What you are asked to do or decide. With it the item counts as waiting for you, whatever its state |
+| `progress` | `{ "done": 12, "total": 49 }`, drawn as a bar while `running` |
+| `pid` | The process doing a `running` thing: gone without a final state, the item is no longer shown |
+| `head` | The commit a result is about: once the folder is on another commit it is shown as out of date and asks for nothing |
+| `until` | A time (ms since the epoch) after which it is not shown: for results that only matter for a while |
+| `open` | A file (from the working folder) or URL that says more: clicking the item opens it in the pane beside the conversation |
+
+Where it shows: the status bar lists the items of the focused pane's folder (a pane in a subfolder shows the nearest
+folder above it that has `.yagura/status`), what waits for you first; the sidebar marks each space that has something
+waiting for you (`Needs you 2`), so with many spaces open you see where to go. A folder that writes nothing takes no part
+and shows nothing. A file that does not follow the contract is shown as `<id>: unreadable` with the reason, so whoever
+wrote it finds out. Write the file whole (write a temporary file, then rename it).
+
+yagura only reads these files. An item that asks something of you has a `Reply` button beside it: it quotes what is asked
+into the input of the folder's agent and goes there, so you answer the agent, which runs the repository's tools and has
+them record the answer. Nothing is written back to `.yagura/status/` by yagura.
+
+yagura's own checks use it: `npm run check` writes `.yagura/status/check.json` (`Check 12/49 · 1 failed`).
+
+### Team pane (who is doing what)
+
+> Frozen: Team and Council are kept but offered in no menu unless `config.json` has `"labs": ["team", "council"]`.
+> They were built before it was settled that yagura shows what a repository's own tools do rather than adding
+> agent mechanisms of its own, and that what is shown beside a conversation goes into one pane. They go if they stay unused.
+
+A Team pane (with `labs`: `⌘T` then `m`, or `⇄` on any pane) shows the space's agents as figures in a small town of bricks, seen from
+above at an angle. Each folder is a plot with a house: its sign names the folder and its window is lit while someone works
+there. The files agents edited are bricks stacked beside the house, the latest on top, in the colour of the agent that
+edited them, and red (`clash`) when more than one agent edited the file within 30 minutes. Each agent stands on the plot of
+the file it touched last and walks over when it moves on. Above it: its name and what it is doing; beside its head `!` when
+it needs your approval, `✓` when it finished unseen, `z` when resting. The list beside (or under) the town has the same per
+agent: state, elapsed time, files edited. Clicking a figure, its name or a row goes to that agent.
+
+Agents are also kept from overwriting each other: before an agent edits a file that another agent of the same yagura edited
+within the last 10 minutes, the edit is held back once and the agent is told who edited it and when, to read the file again
+and, if both need the same part, to ask that agent (`SendMessage`) or you. Its next edit of that file goes through.
+
+### Council pane (a question, three stances)
+
+A Council pane (with `labs`: `⌘T` then `c`, or `⇄` on any pane) puts one question to three members that each look at it from a stance of
+their own: **Cautious** (what could break, what it costs later), **Bold** (what acting now is worth, the smallest version that
+helps) and **User's side** (how it looks to the people who use it). Ask something that can be answered for or against —
+"Should we ship the Team pane as it is?", "Is it right to keep this in the bridge?" — and press `Enter`.
+
+Each member reads the project (it can read and search, and change nothing) and answers alone, without seeing the others;
+then each reads the others' answers and answers again, rebutting what does not hold or changing its vote. The votes are then
+counted: for, against, or for on a condition. A vote counts only if one of its reasons names something that can be checked
+(a file and line, a quoted fact); the others are shown as "Not counted". You decide: the council shows where the stances
+agree, where they stay apart, and what each rests on.
+
+On the floor each member is a flat shape of its own — Cautious round, Bold spiky, User's side wavy — that stirs while it
+thinks (with what it is reading under its name), says how it votes, and reaches an arm out to the member it rebuts. The count
+is at the middle; under the floor is a card per member with its claim, its reasons and their evidence, its rebuttals, and its
+vote before and after when it changed. A council is six sessions (three members, two rounds) in the space's folder, with the
+model new agents use; `Stop` ends one under way. What was said stays with the pane.
+
 ### Changes pane (reviewing diffs)
 
 Reads the diff file by file and hunk by hunk in one stream: side by side when there's room, unified when narrow (`s` toggles).
-It follows file changes within a few seconds.
+It follows file changes within a few seconds. Code is coloured by [Shiki](https://shiki.style) in the theme's own colours
+(TypeScript, JavaScript, Vue, Ruby, ERB, Python, Go, Rust, Clojure, CSS, YAML, Markdown and more; files too large to show unfolded stay plain).
+Between hunks a bar says how many unchanged lines are left out, and a wrapped line's rest hangs deeper than its indent.
+
+`⇧⌘G` (or Changes in the status bar) opens it on the right without changing the layout when the tab has a preview: it becomes
+a tab beside the preview's pages. The page behind stays the one agents, `⇧⌘P` and Select area act on; a page tab, or an agent
+showing a page, brings the page back. With no preview, it opens split off to the right of the focused pane.
 
 | View | What it shows |
 |---|---|
@@ -373,15 +483,34 @@ For checking changes without touching the workspace in use. Separate instances k
 | `npm test` | `app/` | Unit tests for how agent panes are built from bridge events (`applyEvent`) |
 | `npm run check` | `app/` | Builds, then runs `scripts/scenarios/*.mjs` one by one in separate instances (no window shown). Prints screenshot paths |
 | `npm run check -- tabs spaces` | `app/` | Only the named scenarios. `--show` shows the window, `--keep` leaves it open afterwards, `--no-build` skips the build |
+| `npm run check -- --for=src/renderer/src/team.ts` | `app/` | Only the scenarios recorded to run these source files (comma-separated); `--changed` takes what git says has changed. A file that reaches every scenario, or that the record does not know, runs them all |
+| `npm run check:map` | `app/` | Records which source files each scenario runs (`scripts/scenario-map.json`), from the page's JS coverage. Run it after adding scenarios or source files |
+| `npm run check:skewed` | `app/` | The same with the window zoomed (one `⌘+`) and the clock in another time zone, for what only shows away from the usual setup. `--zoom=N` and `--tz=Area/City` set either alone |
 | `npm run sandbox` | `app/` | Opens a separate instance to try things by hand. With a scenario name (`-- subagents`) it starts in that scenario's state |
 | `npm run reload` | `app/` | Reloads the UI of the app running in development mode (`yagura-app --dev`) |
 | `npm run probe -- "prompt"` | `bridge/` | Runs one agent turn through the bridge and prints the events the app would get, shortened. Takes `--model`, `--cwd`, `--raw` (calls Claude for real) |
+| `npm run probe -- --council --cwd .. "Should we …?"` | `bridge/` | Runs a council on the question through the bridge and prints each member's answers and the verdict (six sessions, for real) |
+
+While a run goes, the yagura in use shows how far it has come in its status bar (`Check 12/49 · 1 failed`, then the result for ten minutes):
+an agent or its verifier may be running the scenarios in the background. It is written as any repository's tools would write it
+("Status from a repository's tools").
 
 A scenario is a file with `export default async (t) => {}`. `t` has `page` (Playwright), `send(ev)` (feeds a bridge event to the window),
 `menu(action, arg)` (does what a menu shortcut does), `fullScreen(on)`, `shot(name)`, `saved()` / `config()` (the saved state) and `assert`.
 The starting state comes from `export const workspace` (build it with `workspace()` from `check.mjs`), `export const config` and `export const files`.
 Scenarios that need a visible window (full screen, for one) set `export const visible = true`; ones that call Claude for real set
 `export const live = true` and run only when named.
+
+### Agents working on yagura
+
+`.claude/settings.json` runs `.claude/hooks/verify.ts` for agents (Claude Code) working in this repository. It notes the
+files an agent changes and the checks it runs, and before the agent ends its turn it holds it back once if a change has not
+been checked: `npm test` and `npm run typecheck` for `app/src` and `app/tests`, `npm run check` for the screen and the
+scenarios, `npx tsc` for the bridge, and saying that yagura needs a restart for changes to `main`, `preload` or the bridge.
+
+The checks themselves can be handed to the `verifier` subagent (`.claude/agents/verifier.md`): it runs what the changed files
+call for, opens the screenshots the scenarios took, and reports only what failed or looks wrong, so the agent that made the
+change neither waits for the runs nor judges its own work.
 
 ## Acknowledgements
 

@@ -4,12 +4,14 @@
 // when the layout around it changes.
 import { computed, ref } from 'vue'
 import AgentPane from './AgentPane.vue'
+import CouncilPane from './CouncilPane.vue'
 import DiffPane from './DiffPane.vue'
 import Icon from './Icon.vue'
+import TeamPane from './TeamPane.vue'
 import TermPane from './TermPane.vue'
 import WebPane from './WebPane.vue'
 import { isBusy } from '../agent'
-import { arrange, focusPane, KIND_NAMES, leaves, movePane, paneToNewTab, requestClose, requestReplace, state } from '../store'
+import { arrange, focusPane, KIND_NAMES, leaves, movePane, offered, paneToNewTab, requestClose, requestReplace, state } from '../store'
 import { clampRatio, dropAt, landingOf } from '../layout'
 import type { Dir, Drop, Layout, Split } from '../layout'
 import type { PaneType, Rect, Tab } from '../store'
@@ -63,7 +65,7 @@ function startDrag(e: MouseEvent, d: { node: Split; area: Rect }) {
 // its place (the two change places) when dropped on its middle. A layer over the tab takes
 // the pointer meanwhile, so pages and shells under it do not.
 
-const KINDS: PaneType[] = ['agent', 'term', 'web', 'diff']
+const KINDS: PaneType[] = ['agent', 'term', 'web', 'diff', 'team', 'council']
 
 const moving = ref<{ id: string; tab: Tab; area: DOMRect; x: number; y: number; drop: Drop | null } | null>(null)
 
@@ -145,7 +147,7 @@ function headline(id: string) {
               <div :id="`kinds-${r.id}`" popover class="menu">
                 <div class="menu-title">Show here</div>
                 <button
-                  v-for="k in KINDS"
+                  v-for="k in KINDS.filter((x) => offered(x) || x === state.panes[r.id].type)"
                   :key="k"
                   class="item"
                   :class="{ now: state.panes[r.id].type === k }"
@@ -166,6 +168,8 @@ function headline(id: string) {
               <AgentPane v-if="state.panes[r.id].type === 'agent'" :pane="state.panes[r.id]" :focused="t.focus === r.id && si === state.active && ti === s.active" />
               <TermPane v-else-if="state.panes[r.id].type === 'term'" :pane="state.panes[r.id]" :focused="t.focus === r.id && si === state.active && ti === s.active" />
               <DiffPane v-else-if="state.panes[r.id].type === 'diff'" :pane="state.panes[r.id]" :focused="t.focus === r.id && si === state.active && ti === s.active" />
+              <TeamPane v-else-if="state.panes[r.id].type === 'team'" :pane="state.panes[r.id]" :focused="t.focus === r.id && si === state.active && ti === s.active" />
+              <CouncilPane v-else-if="state.panes[r.id].type === 'council'" :pane="state.panes[r.id]" :focused="t.focus === r.id && si === state.active && ti === s.active" />
               <WebPane v-else :pane="state.panes[r.id]" :focused="t.focus === r.id && si === state.active && ti === s.active" />
             </div>
           </section>

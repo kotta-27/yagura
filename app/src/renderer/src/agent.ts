@@ -158,6 +158,8 @@ export interface Agent {
   streaming: string
   pending: Permission[]
   activity: string | null
+  /** When the agent last wrote to the user (or the turn began): how long it has worked without a word. */
+  saidAt: number | null
   turnStarted: number | null
   /** The latest thing the agent made or runs that a web pane can show. */
   preview: { kind: 'url' | 'file'; value: string } | null
@@ -188,6 +190,8 @@ export interface Agent {
   todos: Todo[]
   /** The request being named, until the agent's first reply has named it again (not kept). */
   naming: { text: string; images: string[]; context?: string; turn: number } | null
+  /** The message just sent, as typed, until the agent answers it: stopped before then, it goes back to the input (not kept). */
+  unanswered?: { text: string; attachments: Attachment[] } | null
 }
 
 export interface Todo {
@@ -226,6 +230,7 @@ export function newAgent(id: string, cwd: string, model: string, mode: string): 
     streaming: '',
     pending: [],
     activity: null,
+    saidAt: null,
     turnStarted: null,
     preview: null,
     touched: null,
@@ -243,6 +248,7 @@ export function newAgent(id: string, cwd: string, model: string, mode: string): 
     summary: null,
     todos: [],
     naming: null,
+    unanswered: null,
   }
 }
 
@@ -408,7 +414,24 @@ const RESTORED = 'Previous conversation above (before the app quit)'
 
 const shellRun = (a: Agent, runId: string) => a.entries.find((e): e is ShellEntry => e.kind === 'shell' && e.runId === runId)
 
+/** Events by which the agent has started on the message: past them, stopping does not give it back. */
+const ANSWERS = new Set(['delta', 'text', 'thinking', 'tool_use', 'permission', 'result', 'closed', 'error', 'restored'])
+
+/**
+ * Puts the message the agent had not yet answered back into the input, ahead of anything typed since,
+ * so that stopping it leaves it to be edited and sent again. Says whether there was one.
+ */
+export function takeBackUnanswered(a: Agent): boolean {
+  const m = a.unanswered
+  if (!m) return false
+  a.unanswered = null
+  a.input = [m.text, a.input].filter((s) => s.trim()).join('\n')
+  a.attachments = [...m.attachments, ...a.attachments]
+  return true
+}
+
 export function applyEvent(a: Agent, ev: any) {
+  if (ANSWERS.has(ev.ev)) a.unanswered = null
   switch (ev.ev) {
     case 'session_ready':
       if (ev.models?.length) a.models = ev.models
@@ -427,6 +450,7 @@ export function applyEvent(a: Agent, ev: any) {
       a.entries.push({ kind: 'user', text: ev.text, notes: ev.notes ?? [], images: ev.images ?? [], reviews: ev.reviews ?? [] })
       // The commands run before it went along with it.
       a.shellNotes = []
+      a.saidAt = Date.now()
       // A new request: the name and the to-dos of the last one no longer say what it is doing.
       a.summary = null
       a.suggestion = null
@@ -463,7 +487,10 @@ export function applyEvent(a: Agent, ev: any) {
       if (a.phase !== 'waiting') a.phase = 'responding'
       break
     case 'text': {
-      if (!ev.sub) a.streaming = ''
+      if (!ev.sub) {
+        a.streaming = ''
+        if (String(ev.text ?? '').trim()) a.saidAt = Date.now()
+      }
       listFor(a, ev.sub).push({ kind: 'assistant', text: ev.text, sub: ev.sub ?? null })
       // A page it published and names is something to look at beside the conversation.
       const page = ev.sub ? null : findArtifactUrl(String(ev.text ?? ''))
@@ -817,51 +844,7 @@ export function fmtElapsed(secs: number): string {
  * Runs in a web pane's page: the elements a picked area is about. The outermost ones
  * mostly inside it, or else what sits at its centre and what holds all of it.
  */
-export const DESCRIBE_SELECTION = `(r) => {
-  const pathOf = (el) => {
-    const parts = [];
-    for (let e = el; e && e !== document.body && parts.length < 4; e = e.parentElement) {
-      if (e.id) { parts.unshift('#' + CSS.escape(e.id)); break; }
-      let part = e.tagName.toLowerCase();
-      const cls = [...e.classList].filter((c) => !/^[_-]|[0-9a-f]{6}/.test(c)).slice(0, 2);
-      if (cls.length) part += cls.map((c) => '.' + CSS.escape(c)).join('');
-      const sib = e.parentElement ? [...e.parentElement.children].filter((s) => s.tagName === e.tagName) : [];
-      if (sib.length > 1) part += ':nth-of-type(' + (sib.indexOf(e) + 1) + ')';
-      parts.unshift(part);
-    }
-    return parts.join(' > ') || el.tagName.toLowerCase();
-  };
-  const visible = (el) => { const st = getComputedStyle(el); return st.display !== 'none' && st.visibility !== 'hidden'; };
-  const inside = [...document.body.querySelectorAll('*')].filter((el) => {
-    if (!visible(el)) return false;
-    const b = el.getBoundingClientRect();
-    if (b.width < 2 || b.height < 2) return false;
-    const ix = Math.max(0, Math.min(b.right, r.x + r.width) - Math.max(b.left, r.x));
-    const iy = Math.max(0, Math.min(b.bottom, r.y + r.height) - Math.max(b.top, r.y));
-    return ix * iy >= 0.6 * b.width * b.height;
-  });
-  const set = new Set(inside);
-  let picked = inside.filter((el) => { for (let p = el.parentElement; p; p = p.parentElement) if (set.has(p)) return false; return true; });
-  if (picked.length === 0) {
-    const center = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    let holder = center;
-    while (holder && holder !== document.body) {
-      const b = holder.getBoundingClientRect();
-      if (b.left <= r.x && b.top <= r.y && b.right >= r.x + r.width && b.bottom >= r.y + r.height) break;
-      holder = holder.parentElement;
-    }
-    picked = [center, holder].filter((e, i, a) => !!e && a.indexOf(e) === i);
-  }
-  return picked.slice(0, 8).map((el) => {
-    const b = el.getBoundingClientRect();
-    return {
-      box: { x: b.left, y: b.top, width: b.width, height: b.height },
-      selector: pathOf(el),
-      text: (el.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 120),
-      html: el.outerHTML.replace(/\\s+/g, ' ').slice(0, 400),
-    };
-  });
-}`
+export { DESCRIBE_SELECTION } from '../../shared/pick.ts'
 
 /** Runs in a web pane's page: the box of the element under a point, for the hover highlight. */
 export const ELEMENT_BOX_AT = `(x, y) => {

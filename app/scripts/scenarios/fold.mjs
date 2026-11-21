@@ -1,6 +1,5 @@
 // Folding the sidebar: nothing invisible keeps a drag region over the rail (the window server
 // would take those clicks), in a window and in full screen.
-export const visible = true
 
 export default async ({ page, assert, shot, menu, wait, fullScreen }) => {
   await page.keyboard.press('Escape')

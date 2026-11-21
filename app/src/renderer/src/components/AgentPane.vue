@@ -74,6 +74,11 @@ function toBottom() {
 // soon as it is shown, and whenever its size changes.
 const sized = new ResizeObserver(() => stick && scroller.value?.clientHeight && toBottom())
 onBeforeUnmount(() => sized.disconnect())
+// A picture (a tool's screenshot, an image the user sent) has its height only once it has loaded — after the view
+// followed what came in, and a screenshot comes as a tool's result, which adds no line to follow at all.
+function onLoaded(e: Event) {
+  if (stick && e.target instanceof HTMLImageElement) toBottom()
+}
 function toLatest() {
   const el = scroller.value!
   stick = true
@@ -108,6 +113,9 @@ const pendingFrom = computed(() => {
   return p.fromSub ? 'subagent' : ''
 })
 
+/** Seconds without a word from the agent after which the status line says so. */
+const QUIET_AFTER_S = 30
+
 const working = computed(() => {
   const a = agent.value
   if (!a || !a.asked || !isBusy(a)) return null
@@ -124,6 +132,13 @@ const working = computed(() => {
   } else if (running?.kind === 'tool') {
     verb = `Running ${toolLabel(running.name)}…`
     detail = toolSummary(running.name, running.input, a.cwd, state.home)
+  } else if (a.phase !== 'starting') {
+    // Between tools, what it last did: "Thinking…" alone says nothing about where the work is.
+    const last = [...a.entries].reverse().find((e) => e.kind === 'tool' && !e.sub)
+    if (last?.kind === 'tool' && a.entries.indexOf(last) > a.entries.findLastIndex((e) => e.kind === 'user')) {
+      const what = toolSummary(last.name, last.input, a.cwd, state.home)
+      detail = `after ${toolLabel(last.name)}${what ? ' ' + what : ''}`
+    }
   }
   if (a.stopping) {
     verb = 'Stopping…'
@@ -134,7 +149,9 @@ const working = computed(() => {
   while (from > 0 && a.entries[from - 1].kind !== 'user') from--
   let tools = 0
   eachTool(a.entries.slice(from), () => tools++)
-  return { verb, detail, tools, elapsed: fmtElapsed((state.now - (a.turnStarted ?? state.now)) / 1000) }
+  // Working a while without a word to the user: said, so it is plain (and the agent is asked to say something, by the bridge).
+  const silent = a.saidAt && a.phase !== 'responding' ? (state.now - a.saidAt) / 1000 : 0
+  return { verb, detail, tools, elapsed: fmtElapsed((state.now - (a.turnStarted ?? state.now)) / 1000), quiet: silent >= QUIET_AFTER_S ? fmtElapsed(silent) : '' }
 })
 
 function showImage(path: string, label?: string) {
@@ -455,6 +472,11 @@ function onDrop(e: DragEvent) {
   input.value?.focus()
 }
 
+// Asked for by name (a reply to something the folder's tools asked): the pane may be the focused one already.
+watch(
+  () => state.inputFocus,
+  (f) => f?.id === props.pane.id && nextTick(() => input.value?.focus()),
+)
 watch(
   () => [props.focused, state.overlay] as const,
   ([focused, overlay]) => focused && !overlay && nextTick(() => mayTakeFocus() && input.value?.focus()),
@@ -483,7 +505,7 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
 
 <template>
   <div v-if="agent" class="agent" :class="{ dropping }" @dragover.prevent="dropping = true" @dragleave="dropping = false" @drop.prevent="onDrop" @click="refocus">
-    <div ref="scroller" class="scroll" @scroll="onScroll" @wheel.passive="onWheel" @click="onLink">
+    <div ref="scroller" class="scroll" @scroll="onScroll" @wheel.passive="onWheel" @click="onLink" @load.capture="onLoaded">
       <div v-if="!agent.entries.length" class="hello">
         <div class="lantern" :class="agent.phase" />
         <p v-if="agent.phase === 'starting'" class="state shimmer">Starting Claude Code…</p>
@@ -550,12 +572,13 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
       <div v-if="agent.streaming" class="said-by-agent md selectable streaming" v-html="render(agent.streaming)" />
 
       <div v-if="working" class="working">
-        <span class="star">✻</span>
+        <span class="cells" aria-hidden="true"><i v-for="k in 9" :key="k" :style="{ '--diagonal': ((k - 1) % 3) + Math.floor((k - 1) / 3) }" /></span>
         <div>
           <div><span class="shimmer">{{ working.verb }}</span><span v-if="working.detail" class="detail">{{ working.detail }}</span></div>
           <div class="sub">
             <span class="time">{{ working.elapsed }}</span>
             <span v-if="working.tools">{{ working.tools }} {{ working.tools === 1 ? 'tool' : 'tools' }}</span>
+            <span v-if="working.quiet" class="quiet" title="Time since the agent last wrote to you">no message for {{ working.quiet }}</span>
             <span v-if="!agent.stopping"><kbd>Esc</kbd> to interrupt</span>
           </div>
         </div>
@@ -1036,27 +1059,33 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
   gap: 8px;
   margin: 12px 0 6px 0;
 }
-.star {
+/* A 3×3 of cells lit by a ripple running corner to corner, one diagonal after the next. */
+.cells {
   flex: none;
   display: grid;
-  place-items: center;
+  grid-template-columns: repeat(3, 4px);
+  gap: 2px;
+  place-content: center;
   width: 20px;
   height: 20px;
-  color: var(--accent);
-  font-size: 15px;
-  line-height: 1;
-  animation: breathe 1.5s ease-in-out infinite;
-  text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7);
 }
-@keyframes breathe {
+.cells i {
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--accent);
+  /* Negative, so every cell is already under way when the line appears. */
+  animation: cell 1.4s ease-in-out calc(var(--diagonal) * 0.12s - 1.4s) infinite;
+}
+@keyframes cell {
   0%,
   100% {
-    transform: scale(0.7);
-    opacity: 0.45;
+    opacity: 0.2;
+    scale: 0.6;
   }
-  50% {
-    transform: scale(1.1);
+  30% {
     opacity: 1;
+    scale: 1;
   }
 }
 .working .detail {
@@ -1071,6 +1100,9 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
   color: var(--faint);
   font-size: 11.5px;
   margin-top: 1px;
+}
+.working .quiet {
+  color: var(--warn);
 }
 .working .time {
   font-family: var(--mono);

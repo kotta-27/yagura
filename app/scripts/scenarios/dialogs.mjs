@@ -3,7 +3,7 @@ import { workspace as ws } from '../check.mjs'
 
 export const workspace = (cwd) => ws([{ name: 'a', tabs: [['web']] }, { name: 'b', tabs: [['web']] }], {}, cwd)
 
-export default async ({ page, assert, shot }) => {
+export default async ({ page, assert, shot, eventually }) => {
   const open = () => page.locator('dialog[open]').count()
   const openSettings = () => page.locator('.sidebar .full footer button', { hasText: 'Settings' }).click()
 
@@ -24,7 +24,8 @@ export default async ({ page, assert, shot }) => {
   await page.waitForTimeout(250)
   assert.equal(await open(), 0, '外側をクリックすると閉じる')
   // Closed, it is gone: nothing of it takes clicks where it was (a theme card once did).
-  assert.equal(await page.locator('dialog').evaluate((d) => getComputedStyle(d).display), 'none')
+  // (It fades out first: looked at until it is gone.)
+  await eventually(async () => assert.equal(await page.locator('dialog').evaluate((d) => getComputedStyle(d).display), 'none'))
   const hit = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('dialog'), [card.x + card.width / 2, card.y + card.height / 2])
   assert.equal(hit, false, '閉じたダイアログの場所を押しても中身に当たらない')
 
