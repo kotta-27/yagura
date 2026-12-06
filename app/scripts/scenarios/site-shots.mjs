@@ -1,13 +1,14 @@
 // Screenshots of the app for the landing page (site/shots/). The conversation is made up;
 // nothing is sent to Claude. Run by name: npm run check -- site-shots
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { workspace as ws } from '../check.mjs'
 
 export const manual = true
-// The site is black, white and one acid green: the app's Mono theme sits in it best.
-export const config = { theme: 'mono' }
+// The site is a night sky in blue-black: the app's Slate theme sits in it best.
+export const config = { theme: 'slate' }
 
 
 const OUT = new URL('../../../site/shots/', import.meta.url).pathname
@@ -25,6 +26,8 @@ export const workspace = (cwd) => {
   })
   server.on('error', (e) => (serverError = e))
   server.listen(PORT)
+  // A run that fails before the end must not be kept alive by it.
+  server.unref()
   const w = ws(
     [
       { name: 'yagura', branch: 'main', tabs: [['agent', 'diff'], ['agent']], tabNames: ['native select'] },
@@ -194,6 +197,8 @@ export default async ({ page, send, wait, main, cwd, dir, menu }) => {
   }
   // The changes pane reads the agent's edits when asked again.
   await page.locator('.slot:visible button[title*="Refresh"]').first().click().catch(() => {})
+  // The pointer off the button, so its tooltip is not in the picture.
+  await page.mouse.move(120, 400)
   await wait(1500)
   await tidy()
   await wait(300)
@@ -216,25 +221,91 @@ export default async ({ page, send, wait, main, cwd, dir, menu }) => {
   await grab('preview')
 
   // 5. part of the page dragged over, then handed to the agent: the last row of cards and the bar on top of it
-  await page.locator('.slot:visible button', { hasText: /Select area/ }).click()
+  // Recorded as it goes, for the site's moving picture (shots/point.gif): frames of the window right of the
+  // sidebar, ten a second, with a pointer drawn in (a capture of the page has none).
+  const frames = join(dir, 'frames')
+  rmSync(frames, { recursive: true, force: true })
+  mkdirSync(frames)
+  let shot = 0
+  const SIDE = 236
+  const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  const frame = async (hold = 1) => {
+    await tidy()
+    const png = await main(async ({ BrowserWindow }, r) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage(r)).toPNG().toString('base64'), { x: SIDE, y: 0, width: size.width - SIDE, height: size.height })
+    for (let i = 0; i < hold; i++) writeFileSync(join(frames, `f${String(shot++).padStart(3, '0')}.png`), Buffer.from(png, 'base64'))
+  }
+  await page.evaluate(() => {
+    const c = document.createElement('div')
+    c.id = 'drawn-pointer'
+    c.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;width:22px;height:22px;filter:drop-shadow(0 1px 2px #000a)'
+    c.innerHTML = '<svg viewBox="0 0 22 22" width="22" height="22"><path d="M3 2l14 8.2-6.3 1.3 3.9 6.6-2.5 1.4-3.8-6.6L4 17.2z" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/></svg>'
+    document.body.append(c)
+  })
+  const pointer = (on) => page.evaluate((on) => (document.getElementById('drawn-pointer').style.display = on ? '' : 'none'), on)
+  let at = [SIDE + 300, 420]
+  /** The pointer, real and drawn, to a place in a few eased steps: a frame at each. */
+  const glide = async (x, y, steps = 6) => {
+    const [x0, y0] = at
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps
+      const e = t * t * (3 - 2 * t)
+      at = [x0 + (x - x0) * e, y0 + (y - y0) * e]
+      await page.mouse.move(at[0], at[1])
+      await page.evaluate(([px, py]) => (document.getElementById('drawn-pointer').style.translate = `${px - 3}px ${py - 2}px`), at)
+      await wait(40)
+      await frame()
+    }
+  }
+  await glide(at[0], at[1], 1)
+  await frame(5)
+  const button = await page.locator('.slot:visible button', { hasText: /Select area/ }).boundingBox()
+  await glide(button.x + button.width / 2, button.y + button.height / 2, 7)
+  await frame(2)
+  await page.mouse.down()
+  await page.mouse.up()
   await wait(300)
+  await frame(3)
   const layer = await page.locator('.slot:visible .pick').boundingBox()
   const k = layer.width / 390
-  await page.mouse.move(layer.x + 8 * k, layer.y + 545 * k)
+  await glide(layer.x + 8 * k, layer.y + 545 * k, 7)
+  await frame(2)
   await page.mouse.down()
-  await page.mouse.move(layer.x + 382 * k, layer.y + 838 * k, { steps: 8 })
+  await glide(layer.x + 382 * k, layer.y + 838 * k, 13)
   await wait(250)
+  await frame(5)
+  await pointer(false)
   await tidy()
   await grab('pick')
+  await pointer(true)
   await page.mouse.up()
-  await wait(1800)
-  await page.locator('.slot:visible textarea').first().fill('The bar still covers the last row here — pad the grid by its height')
+  // The picture is cut out and lands in the agent's input.
+  for (let i = 0; i < 10; i++) {
+    await wait(140)
+    await frame()
+  }
+  const line = 'The bar still covers the last row here — pad the grid by its height'
+  const input = page.locator('.slot:visible textarea').first()
+  const field = await input.boundingBox()
+  await glide(field.x + 150, field.y + field.height / 2, 6)
+  for (let n = 4; n < line.length + 4; n += 4) {
+    await input.fill(line.slice(0, n))
+    await frame()
+  }
   await wait(300)
+  await frame(22)
+  await pointer(false)
   await tidy()
   await grab('picked')
+  await page.evaluate(() => document.getElementById('drawn-pointer').remove())
+  try {
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '10', '-i', join(frames, 'f%03d.png'), '-vf', 'scale=1120:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle', '-loop', '0', join(OUT, 'point.gif')])
+    console.log(`    site/shots/point.gif (${shot} frames)`)
+  } catch (e) {
+    console.log(`    point.gif not made (ffmpeg: ${e.message.split('\n')[0]}); the frames are in ${frames}`)
+  }
 
   // 6. a pane dragged onto another's lower edge
-  const from = await page.locator('.slot:visible header .title', { hasText: /^agent$/ }).first().boundingBox()
+  const from = await page.locator('.slot:visible header .title', { hasText: /^agent$/i }).first().boundingBox()
   const to = await page.locator('.slot:visible').nth(1).boundingBox()
   await page.mouse.move(from.x + 10, from.y + 5)
   await page.mouse.down()

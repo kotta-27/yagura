@@ -3,298 +3,885 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>yagura — watch your agents</title>
-<meta name="description" content="yagura is a workspace for running coding agents: spaces, tabs and panes for Claude, your shell, a live preview and the diff — and one sidebar that knows who is running, who needs you, and what's left of your five hours." />
-<meta name="theme-color" content="#000000" />
+<title>yagura — keep watch over your Claude agents</title>
+<meta name="description" content="yagura is an agentic development environment for Claude: run several agents side by side, see who needs you, and check their work — previews, diffs, approvals — in one place." />
+<meta name="theme-color" content="#060912" />
 <link rel="icon" href="favicon.svg" type="image/svg+xml" />
 <meta property="og:type" content="website" />
-<meta property="og:title" content="yagura — watch your agents" />
-<meta property="og:description" content="A workspace for running coding agents: spaces, tabs and panes for Claude, your shell, a live preview and the diff — and one sidebar that knows who needs you." />
+<meta property="og:title" content="yagura — keep watch over your Claude agents" />
+<meta property="og:description" content="An agentic development environment for Claude: run several agents side by side, see who needs you, and check their work in one place." />
 <meta property="og:image" content="og.png" />
-<meta property="og:image:width" content="1200" />
-<meta property="og:image:height" content="630" />
-<meta name="twitter:card" content="summary_large_image" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=Major+Mono+Display&display=swap" rel="stylesheet" />
-<link href="https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@700&text=%E6%AB%93&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="style.css" />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Shippori+Mincho+B1:wght@500;700;800&display=swap" rel="stylesheet" />
+<style>
+/* ── the night, the paper, the lantern ─────────────────────── */
+:root {
+  --night: #060912;
+  --deep: #0b1226;
+  --washi: #ece5d3;
+  --soft: #b9b3a3;
+  --dim: #7d7969;
+  --line: rgb(236 229 211 / 0.14);
+  --line-strong: rgb(236 229 211 / 0.32);
+  --lime: #c6ff00;
+  --amber: #ffb000;
+  --red: #ff6b57;
+  --serif: 'Shippori Mincho B1', 'Hiragino Mincho ProN', 'Yu Mincho', serif;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  --pad: clamp(20px, 5vw, 72px);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  overflow-x: clip;
+  background: var(--night);
+  color: var(--washi);
+  font-family: var(--mono);
+  font-size: 15px;
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+/* Paper grain over everything. */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  opacity: 0.11;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+::selection { background: var(--lime); color: #000; }
+a { color: inherit; }
+img { display: block; max-width: 100%; height: auto; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 800; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+p { margin: 0; text-wrap: pretty; }
+kbd {
+  font: 500 0.82em var(--mono);
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  color: var(--washi);
+  white-space: nowrap;
+}
+.label {
+  font: 500 11px var(--mono);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.lime { color: var(--lime); }
+.amber { color: var(--amber); }
+:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
+
+/* ── the bar ───────────────────────────────────────────────── */
+.bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 14px var(--pad);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  background: linear-gradient(rgb(6 9 18 / 0.86), rgb(6 9 18 / 0));
+}
+.bar .mark { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 800 19px var(--serif); letter-spacing: 0.02em; }
+.bar .mark svg { width: 24px; height: 24px; }
+.bar nav { margin-left: auto; display: flex; gap: clamp(14px, 2.4vw, 30px); align-items: center; padding: 9px 18px; background: rgb(6 9 18 / 0.72); border: 1px solid var(--line); backdrop-filter: blur(10px); }
+.bar nav a { text-decoration: none; color: var(--washi); transition: color 0.2s; }
+.bar nav a:hover { color: var(--washi); }
+.bar nav .gh { color: var(--washi); border-bottom: 1px solid var(--lime); padding-bottom: 1px; }
+@media (max-width: 640px) { .bar nav a:not(.gh) { display: none; } }
+
+/* ── the hero: a town at night, the tower above it ─────────── */
+.hero {
+  position: relative;
+  min-height: max(100svh, 660px);
+  overflow: clip;
+  isolation: isolate;
+  background:
+    radial-gradient(120% 70% at 76% 42%, rgb(40 62 120 / 0.42), transparent 62%),
+    linear-gradient(#04060c 0%, #070c1c 46%, #101b38 82%, #172447 100%);
+}
+.scene { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+.scene .star { fill: var(--washi); animation: twinkle 5s ease-in-out infinite; }
+@keyframes twinkle { 50% { opacity: 0.25; } }
+.scene .mist { animation: drift 46s linear infinite alternate; }
+@keyframes drift { to { transform: translateX(-90px); } }
+.scene .house .body { fill: #04060b; stroke: rgb(236 229 211 / 0.1); stroke-width: 1; }
+.scene .house .pane { fill: rgb(236 229 211 / 0.07); }
+.scene .agent { cursor: pointer; }
+.scene .agent .win { transition: fill 0.4s; }
+.scene .agent[data-state='work'] .win { fill: var(--lime); animation: breathe 2.6s ease-in-out infinite; }
+.scene .agent[data-state='wait'] .win { fill: var(--amber); animation: ring 0.9s steps(2, jump-none) infinite; }
+.scene .agent[data-state='done'] .win { fill: var(--washi); }
+.scene .agent .halo { opacity: 0; transition: opacity 0.4s; }
+.scene .agent.on .halo { opacity: 0.42; }
+.scene .agent[data-state='work'] .halo { fill: var(--lime); }
+.scene .agent[data-state='wait'] .halo { fill: var(--amber); }
+.scene .agent[data-state='done'] .halo { fill: var(--washi); }
+@keyframes breathe { 50% { opacity: 0.55; } }
+@keyframes ring { 50% { opacity: 0.35; } }
+.scene #beam { fill: url(#beam-fill); mix-blend-mode: screen; }
+.scene .lantern { fill: var(--lime); filter: drop-shadow(0 0 14px var(--lime)); animation: breathe 3.4s ease-in-out infinite; }
+.scene .tower { fill: none; stroke: #020308; stroke-linecap: square; }
+.scene .tower-solid { fill: #020308; }
+
+.hero-copy {
+  position: relative;
+  padding: clamp(92px, 14svh, 190px) var(--pad) 0;
+  max-width: min(720px, 50vw);
+}
+.hero-copy .label { color: var(--soft); display: flex; align-items: center; gap: 12px; }
+.hero-copy .label::before { content: ''; width: 34px; height: 1px; background: var(--lime); }
+.hero h1 {
+  margin-top: 22px;
+  font-size: clamp(64px, min(11.2vw, 19svh), 176px);
+  line-height: 0.92;
+  letter-spacing: -0.035em;
+}
+.hero h1 .dot { color: var(--lime); }
+.hero h1 span { display: block; animation: rise 1s cubic-bezier(0.2, 0.7, 0.1, 1) both; }
+.hero h1 span:nth-child(2) { animation-delay: 0.12s; }
+@keyframes rise { from { opacity: 0; transform: translateY(0.35em); } }
+.lede {
+  margin-top: clamp(16px, 3svh, 30px);
+  max-width: 31em;
+  font: 500 clamp(16px, 1.4vw, 20px) / 1.6 var(--serif);
+  color: var(--washi);
+  animation: rise 1s 0.3s cubic-bezier(0.2, 0.7, 0.1, 1) both;
+}
+.ctas { margin-top: clamp(18px, 3.4svh, 34px); display: flex; flex-wrap: wrap; gap: 14px; animation: rise 1s 0.42s cubic-bezier(0.2, 0.7, 0.1, 1) both; }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 22px;
+  font: 700 13px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  border: 1px solid var(--line-strong);
+  color: var(--washi);
+  background: rgb(6 9 18 / 0.5);
+  backdrop-filter: blur(6px);
+  transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+.btn:hover { transform: translate(-2px, -2px); border-color: var(--washi); box-shadow: 4px 4px 0 var(--line-strong); }
+.btn.primary { background: var(--lime); border-color: var(--lime); color: #050700; }
+.btn.primary:hover { box-shadow: 4px 4px 0 rgb(198 255 0 / 0.35); }
+
+/* The tag hung from the tower: what the lantern is on. */
+.tag {
+  position: absolute;
+  left: 42%;
+  top: clamp(150px, 26svh, 260px);
+  width: clamp(236px, 21vw, 330px);
+  padding: 14px 16px 14px 18px;
+  background: rgb(4 6 11 / 0.74);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--lime);
+  backdrop-filter: blur(8px);
+  font-size: 12.5px;
+  line-height: 1.55;
+  transition: border-color 0.3s;
+}
+.tag[data-state='wait'] { border-left-color: var(--amber); }
+.tag[data-state='done'] { border-left-color: var(--washi); }
+.tag .top { display: flex; justify-content: space-between; gap: 12px; color: var(--dim); font-size: 11px; letter-spacing: 0.08em; }
+.tag .task { margin-top: 5px; font: 700 17px/1.35 var(--serif); }
+.tag .state { margin-top: 6px; display: grid; grid-template-columns: 8px 1fr; align-items: start; gap: 4px 10px; color: var(--soft); }
+.tag .state i { margin-top: 0.55em; }
+.tag .state i { width: 8px; height: 8px; background: var(--lime); flex: none; }
+.tag[data-state='wait'] .state i { background: var(--amber); }
+.tag[data-state='done'] .state i { background: var(--washi); }
+.tag button {
+  grid-column: 2;
+  justify-self: start;
+  margin-top: 4px;
+  font: 700 11px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #1a1000;
+  background: var(--amber);
+  border: 0;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.tag button[hidden] { display: none; }
+.tag .sum { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line); color: var(--dim); font-size: 11px; letter-spacing: 0.04em; }
+
+.vertical {
+  position: absolute;
+  right: clamp(12px, 2.2vw, 34px);
+  top: 96px;
+  writing-mode: vertical-rl;
+  font: 500 13px var(--serif);
+  letter-spacing: 0.5em;
+  color: var(--soft);
+}
+.vertical small { font: 400 10px var(--mono); letter-spacing: 0.28em; color: var(--dim); margin-top: 18px; }
+/* Narrow: the words first, then the tag, then the tower over its town. */
+@media (max-width: 760px) {
+  .hero { display: flex; flex-direction: column; min-height: 0; background: linear-gradient(#04060c 0%, #070c1c 40%, #101b38 86%, #172447 100%); }
+  .hero-copy { max-width: none; padding-top: 104px; }
+  .hero h1 { font-size: clamp(60px, 19vw, 110px); }
+  .tag { position: relative; left: auto; top: auto; margin: 34px var(--pad) 0; width: auto; }
+  .scene { position: relative; order: 3; z-index: 0; height: 112vw; margin-top: 10px; }
+  .vertical { display: none; }
+}
+
+/* ── sections ──────────────────────────────────────────────── */
+section { position: relative; padding: clamp(84px, 13vw, 180px) var(--pad); }
+.wrap { max-width: 1240px; margin: 0 auto; }
+.rule { border: 0; border-top: 1px solid var(--line); margin: 0; }
+.kicker { display: flex; align-items: baseline; gap: 16px; }
+.kicker::after { content: ''; flex: 1; border-top: 1px solid var(--line); transform: translateY(-4px); }
+h2 { font-size: clamp(38px, 5.6vw, 84px); line-height: 1.02; letter-spacing: -0.025em; }
+
+/* Things come up out of the dark as they enter the view. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .up { animation: up linear both; animation-timeline: view(); animation-range: entry 0% entry 38%; }
+    @keyframes up { from { opacity: 0; transform: translateY(46px); } }
+  }
+}
+
+/* ── the three duties ──────────────────────────────────────── */
+.duties { background: linear-gradient(#172447, var(--night) 340px); }
+.duties .intro { display: grid; grid-template-columns: 1fr minmax(0, 30em); gap: 32px 64px; align-items: end; margin-top: 30px; }
+.duties .intro p { font: 500 18px/1.7 var(--serif); color: var(--soft); }
+.duty {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(28px, 5vw, 80px);
+  align-items: center;
+  margin-top: clamp(90px, 12vw, 170px);
+}
+.duty.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.duty.flip .words { order: 2; }
+.duty .words > p.glyph {
+  margin-top: 0;
+  max-width: none;
+  font: 800 clamp(120px, 15vw, 220px) / 0.86 var(--serif);
+  color: transparent;
+  -webkit-text-stroke: 1px var(--line-strong);
+  margin-left: -0.06em;
+  user-select: none;
+}
+.duty .glyph b { font-weight: 800; color: var(--lime); -webkit-text-stroke: 0; font-size: 0.13em; letter-spacing: 0.3em; margin-left: 1em; vertical-align: 5.2em; font-family: var(--mono); text-transform: uppercase; }
+.duty h3 { margin-top: 28px; font-size: clamp(27px, 3vw, 42px); line-height: 1.14; }
+.duty .words > p { margin-top: 18px; color: var(--soft); max-width: 34em; }
+.duty ul { list-style: none; margin: 24px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.duty li { padding: 11px 0 11px 26px; border-bottom: 1px solid var(--line); position: relative; font-size: 13.5px; color: var(--washi); }
+.duty li::before { content: ''; position: absolute; left: 4px; top: 1.45em; width: 8px; height: 8px; background: var(--lime); }
+.duty li.amber-dot::before { background: var(--amber); }
+.duty li span { color: var(--dim); }
+
+.shot { position: relative; margin: 0; }
+.shot::before { content: ''; position: absolute; inset: 14px -14px -14px 14px; border: 1px solid var(--line-strong); z-index: -1; }
+.flip .shot::before { inset: 14px 14px -14px -14px; }
+.shot .frame { border: 1px solid var(--line-strong); background: #000; overflow: hidden; }
+.shot img { width: 100%; transition: transform 1.2s cubic-bezier(0.2, 0.7, 0.1, 1); }
+.shot:hover img { transform: scale(1.025); }
+.shot figcaption { margin-top: 26px; font-size: 11px; letter-spacing: 0.1em; color: var(--dim); text-transform: uppercase; display: flex; gap: 10px; }
+.shot figcaption::before { content: '▲'; color: var(--lime); font-size: 8px; transform: translateY(1px); }
+.shot.pair { display: grid; }
+.shot.pair .frame + .frame { width: 58%; margin: -22% 0 0 auto; transform: translateX(6%); box-shadow: 0 30px 80px #000; }
+@media (max-width: 900px) {
+  .duties .intro, .duty, .duty.flip { grid-template-columns: minmax(0, 1fr); }
+  .duty.flip .words { order: 0; }
+}
+
+/* ── built on Claude ───────────────────────────────────────── */
+.sdk { background: var(--deep); border-block: 1px solid var(--line); overflow: clip; }
+.sdk::before {
+  content: '櫓';
+  position: absolute;
+  right: -0.08em;
+  top: -0.2em;
+  font: 800 min(62vw, 880px) / 1 var(--serif);
+  color: rgb(236 229 211 / 0.028);
+  pointer-events: none;
+}
+.sdk h2 { max-width: 12em; margin-top: 30px; }
+.sdk .say { margin-top: 26px; max-width: 37em; font: 500 18px/1.7 var(--serif); color: var(--soft); }
+.versus { margin-top: clamp(48px, 6vw, 84px); display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid var(--line); }
+.versus > div { padding: clamp(20px, 3vw, 40px); min-width: 0; display: flex; flex-direction: column; }
+.versus > div + div { border-left: 1px solid var(--line); background: rgb(4 6 11 / 0.5); }
+.versus h3 { font: 500 11px var(--mono); letter-spacing: 0.22em; text-transform: uppercase; color: var(--dim); }
+.versus h3 b { color: var(--washi); font-weight: 700; }
+.raw {
+  margin: 22px 0 0;
+  font: 400 12px/1.65 var(--mono);
+  color: var(--dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  filter: blur(0.5px);
+  mask-image: linear-gradient(#000 60%, transparent);
+  flex: 1;
+}
+.cards { margin-top: 22px; display: grid; gap: 12px; }
+.card { border: 1px solid var(--line); background: var(--night); font-size: 12.5px; }
+.card header { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.card header i { width: 8px; height: 8px; background: var(--lime); flex: none; }
+.card header .t { color: var(--dim); margin-left: auto; font-size: 11px; white-space: nowrap; }
+.card.ask { border-color: rgb(255 176 0 / 0.55); }
+.card.ask header i { background: var(--amber); }
+.card .diff { margin: 0; padding: 8px 0; font: 400 12px/1.7 var(--mono); overflow-x: auto; }
+.card .diff span { display: block; padding: 0 12px; white-space: pre; }
+.card .diff .del { background: rgb(255 107 87 / 0.13); color: #ffb3a8; }
+.card .diff .add { background: rgb(198 255 0 / 0.1); color: #e2ff8a; }
+.card .keys { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 9px 12px; border-top: 1px solid var(--line); color: var(--soft); font-size: 11.5px; }
+.card .line { padding: 9px 12px; color: var(--soft); }
+.card .line b { color: var(--washi); font-weight: 500; }
+.versus .note { margin-top: auto; padding-top: 20px; color: var(--dim); font-size: 12px; }
+@media (max-width: 820px) {
+  .versus { grid-template-columns: minmax(0, 1fr); }
+  .versus > div + div { border-left: 0; border-top: 1px solid var(--line); }
+}
+
+/* ── the rest, as a ledger ─────────────────────────────────── */
+.ledger h2 { margin-top: 30px; }
+.ledger ol { list-style: none; margin: clamp(40px, 5vw, 70px) 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(28px, 5vw, 80px); counter-reset: n; border-top: 1px solid var(--line-strong); }
+.ledger li { counter-increment: n; display: grid; grid-template-columns: 3.4em 1fr; align-content: start; padding: 22px 0; border-bottom: 1px solid var(--line); transition: background 0.3s; }
+.ledger li:hover { background: linear-gradient(90deg, rgb(198 255 0 / 0.05), transparent 70%); }
+.ledger li::before { content: counter(n, decimal-leading-zero); font: 500 11px var(--mono); letter-spacing: 0.14em; color: var(--lime); padding-top: 7px; }
+.ledger h3 { font-size: 21px; line-height: 1.3; }
+.ledger li p { grid-column: 2; margin-top: 6px; color: var(--soft); font-size: 13.5px; }
+@media (max-width: 820px) { .ledger ol { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── install ───────────────────────────────────────────────── */
+.install { background: linear-gradient(var(--night), #0d1730); border-top: 1px solid var(--line); }
+.install .grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(28px, 5vw, 80px); align-items: start; margin-top: 30px; }
+.install .grid > div > p { margin-top: 22px; color: var(--soft); max-width: 30em; }
+.needs { list-style: none; padding: 0; margin: 26px 0 0; font-size: 13px; }
+.needs li { padding: 9px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 8.5em 1fr; gap: 10px; color: var(--soft); }
+.needs li b { color: var(--dim); font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; font-size: 11px; padding-top: 2px; }
+.term { border: 1px solid var(--line-strong); background: #03050a; box-shadow: 14px 14px 0 rgb(198 255 0 / 0.09); }
+.term header { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 11px; letter-spacing: 0.12em; color: var(--dim); text-transform: uppercase; }
+.term button { margin-left: auto; font: 700 11px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; background: none; color: var(--lime); border: 1px solid rgb(198 255 0 / 0.4); padding: 4px 10px; cursor: pointer; }
+.term button:hover { background: var(--lime); color: #000; }
+.term pre { margin: 0; padding: 18px 18px 22px; font: 400 13px/1.9 var(--mono); overflow-x: auto; color: var(--washi); }
+.term pre .c { color: var(--dim); }
+.term pre .p { color: var(--lime); user-select: none; }
+@media (max-width: 900px) { .install .grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── the foot ──────────────────────────────────────────────── */
+footer { padding: 54px var(--pad) 44px; border-top: 1px solid var(--line); background: #0d1730; }
+footer .wrap { display: grid; grid-template-columns: auto 1fr auto; gap: 28px 40px; align-items: end; }
+footer .big { font: 800 84px/0.9 var(--serif); }
+footer p { color: var(--dim); font-size: 12px; max-width: 46em; }
+footer p + p { margin-top: 8px; }
+footer nav { display: flex; gap: 22px; font-size: 12px; }
+@media (max-width: 760px) { footer .wrap { grid-template-columns: 1fr; } }
+
+/* index.html?og at 1200×630 is the picture for links (og.png): the poster alone. */
+.og .bar nav, .og .ctas, .og .tag, .og .vertical, .og .lede { display: none; }
+.og .hero { min-height: 100svh; }
+.og .hero-copy { padding-top: 150px; max-width: 56vw; }
+.og .hero-copy .label { font-size: 14px; }
+.og .hero h1 { font-size: 168px; }
+.og *, .og *::before { animation: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  html { scroll-behavior: auto; }
+}
+</style>
 </head>
 <body>
 
-<!-- the window's title line -->
 <header class="bar">
-  <a class="who" href="#top"><span class="lamp"></span>yagura <span class="dim">— ~/work — zsh</span></a>
+  <a class="mark" href="#top" aria-label="yagura">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="#ece5d3" stroke-width="1.6" stroke-linecap="square"><path d="M8 10.5h16L16 4.5z"/><path d="M11 14.5v13M21 14.5v13M11 15l10 6M21 15l-10 6M11 21l10 6.5M21 21l-10 6.5"/><path d="M6 28h20"/></g><rect x="13.5" y="10.8" width="5" height="3.6" fill="#c6ff00"/></svg>
+    yagura
+  </a>
   <nav>
-    <a href="#tour"><b>t</b>our</a>
-    <a href="#log"><b>l</b>og</a>
-    <a href="#doors"><b>d</b>oors</a>
-    <a href="#faq"><b>f</b>aq</a>
-    <a href="#install"><b>i</b>nstall</a>
-    <a href="https://github.com/kotta-27/yagura" class="ext">github ↗</a>
+    <a href="#duties">The watch</a>
+    <a href="#sdk">On Claude</a>
+    <a href="#more">More</a>
+    <a href="#install">Install</a>
+    <a class="gh" href="https://github.com/kotta-27/yagura">GitHub ↗</a>
   </nav>
 </header>
 
 <main id="top">
 
-<!-- ── hero ───────────────────────────────────────────── -->
-<section class="hero">
+<!-- ── hero ─────────────────────────────────────────────────── -->
+<section class="hero" id="hero" style="padding:0">
+  <svg class="scene" id="scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" role="img" aria-label="A fire watchtower against the moon, above a town at night. Lit windows are agents at work; an amber one is waiting for you.">
+    <defs>
+      <radialGradient id="moon-fill" cx="42%" cy="38%" r="70%">
+        <stop offset="0" stop-color="#f6f0de" />
+        <stop offset="0.7" stop-color="#e2d9bf" />
+        <stop offset="1" stop-color="#c9bf9f" />
+      </radialGradient>
+      <radialGradient id="moon-glow">
+        <stop offset="0.55" stop-color="#e9e1c9" stop-opacity="0.22" />
+        <stop offset="1" stop-color="#e9e1c9" stop-opacity="0" />
+      </radialGradient>
+      <linearGradient id="beam-fill" gradientUnits="userSpaceOnUse" x1="1200" y1="366" x2="600" y2="800">
+        <stop offset="0" stop-color="#c6ff00" stop-opacity="0.5" />
+        <stop offset="1" stop-color="#c6ff00" stop-opacity="0.04" />
+      </linearGradient>
+      <linearGradient id="mist-fill" x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0" stop-color="#27407e" stop-opacity="0" />
+        <stop offset="1" stop-color="#27407e" stop-opacity="0.5" />
+      </linearGradient>
+      <filter id="soft"><feGaussianBlur stdDeviation="9" /></filter>
+    </defs>
+
+    <g id="stars"></g>
+    <circle cx="1200" cy="350" r="430" fill="url(#moon-glow)" />
+    <circle cx="1200" cy="350" r="246" fill="url(#moon-fill)" />
+    <!-- two bands of cloud across the moon, as in a print -->
+    <g fill="#070c1c" opacity="0.9">
+      <rect x="890" y="450" width="360" height="17" rx="8.5" /><rect x="930" y="463" width="150" height="15" rx="7.5" />
+      <rect x="1290" y="244" width="250" height="15" rx="7.5" /><rect x="1310" y="256" width="110" height="14" rx="7" />
+    </g>
+    <rect class="mist" x="-100" y="640" width="1900" height="260" fill="url(#mist-fill)" />
+
+    <g id="far"></g>
+    <polygon id="beam" points="1200,362 1200,362 1200,370 1200,370" />
+
+    <!-- the tower -->
+    <g class="tower" stroke-width="7">
+      <path d="M1120 900L1160 430M1280 900L1240 430" stroke-width="9" />
+      <path d="M1133 745H1267M1146 590H1254" />
+      <path d="M1120 900L1267 745M1280 900L1133 745M1133 745L1254 590M1267 745L1146 590M1146 590L1240 430M1254 590L1160 430" stroke-width="4" />
+      <path d="M1200 900V430" stroke-width="3" />
+      <!-- the ladder -->
+      <path d="M1188 900V430M1212 900V430" stroke-width="2" />
+      <path d="M1188 870h24M1188 840h24M1188 810h24M1188 780h24M1188 715h24M1188 685h24M1188 655h24M1188 625h24M1188 560h24M1188 530h24M1188 500h24M1188 470h24" stroke-width="2" />
+      <!-- the cabin: posts and rail -->
+      <path d="M1140 418V340M1260 418V340M1170 418V386M1230 418V386" stroke-width="5" />
+      <path d="M1132 386H1268" stroke-width="5" />
+    </g>
+    <rect class="tower-solid" x="1122" y="416" width="156" height="16" />
+    <path class="tower-solid" d="M1090 344Q1150 330 1200 282Q1250 330 1310 344L1316 336L1310 356H1090L1084 336Z" />
+    <path class="tower-solid" d="M1196 262h8v24h-8z" />
+    <circle class="tower-solid" cx="1200" cy="258" r="6" />
+    <!-- the bell, and the lantern beside it -->
+    <path class="tower-solid" d="M1228 358h18v6q0 12 5 18h-28q5-6 5-18z" />
+    <rect class="lantern" x="1188" y="356" width="24" height="26" />
+
+    <g id="town"></g>
+    <rect x="0" y="894" width="1600" height="6" fill="#04060b" />
+  </svg>
+
   <div class="hero-copy">
-    <p class="prompt"><span class="ps">~/work $</span> <span id="typed"></span><i class="cursor"></i></p>
-    <h1><span class="sr">watch your agents.</span><span aria-hidden="true"><span class="word" id="word">watch</span><br />your<br /><span class="acid">agents</span>.</span></h1>
+    <p class="label">An agentic development environment for Claude</p>
+    <h1><span>Keep</span><span>watch<i class="dot" style="font-style:normal">.</i></span></h1>
     <p class="lede">
-      yagura: spaces, tabs and panes for claude, your shell, a live preview and the diff.
-      one sidebar knows <span class="hl">who is running</span>, <span class="hl amber">who needs you</span>, and <span class="hl white">what's left of the five hours</span>.
+      Your agents work through the night. yagura is the tower above them: see who is running and
+      who needs you, read what they changed, point at what's wrong — and send them back to work.
     </p>
     <div class="ctas">
-      <a class="key-btn acid-btn" href="#install"><kbd>i</kbd> install</a>
-      <a class="key-btn" href="#tour"><kbd>t</kbd> see how it goes</a>
+      <a class="btn primary" href="#install">Install</a>
+      <a class="btn" href="#duties">What the watch does</a>
     </div>
   </div>
 
-  <div class="station" aria-label="A watchtower drawn in characters, beside the agents it watches">
-<pre class="tower" aria-hidden="true">
-              <span class="flag">▲</span>
-             /_\
-        ____/___\____
-        \  [ <span class="lantern">(◉)</span> ]  /<span class="beam">  ·  ·  ·  ·  ·  ·  ·  ·  ·  ·</span>
-         \_________/
-          |\     /|
-          | \   / |
-          |  \ /  |
-          |   ╳   |
-          |  / \  |
-          | /   \ |
-          |/_____\|
-          |\     /|
-          | \   / |
-          |  \ /  |
-          |   ╳   |
-          |  / \  |
-         /|_/___\_|\
-    ▁▁▁▁/___________\▁▁▁▁</pre>
+  <aside class="tag" id="tag" data-state="work" aria-live="polite">
+    <div class="top"><span id="tag-space">yagura</span><span id="tag-time">12m</span></div>
+    <p class="task" id="tag-task">Native select picker</p>
+    <div class="state"><i></i><span id="tag-state">Working — Edit src/style.css</span><button type="button" id="tag-allow" hidden>Allow <u>y</u></button></div>
+    <p class="sum" id="tag-sum">Move over the town. The lantern follows.</p>
+  </aside>
 
-    <div class="board" role="table" aria-label="Agents">
-      <div class="board-top"><span>┤ watch ├</span><span id="board-sum"></span></div>
-      <div class="row head" role="row"><span>space</span><span>agent</span><span>state</span><span>time</span></div>
-      <div id="rows"></div>
-      <div class="limit"><span class="dim">5h</span> <span id="limit-bar"></span> <span id="limit-pct">46%</span> <span class="dim">resets in</span> <span id="limit-left">3h07m</span></div>
-    </div>
-  </div>
-  <pre class="town" id="town" aria-hidden="true"></pre>
+  <p class="vertical" aria-hidden="true">火の見櫓<small>HINOMI-YAGURA — THE FIRE WATCH</small></p>
 </section>
 
-<!-- ── the tour: one evening, step by step ─────────── -->
-<section class="tour" id="tour">
-  <p class="win-cap"><span class="ps">~/work $</span> yagura-app . <span class="dim"># one evening with it, step by step</span></p>
-  <div class="tour-grid">
-    <ol class="steps">
-      <li class="step" data-shot="hero" data-r="0.4,4.5,15.5,54" data-tag="open">
-        <p class="no"><b>01</b> open</p>
-        <h3>Open a folder. It's a space.</h3>
-        <p>Type <code>yagura-app</code> in any folder. A space holds tabs; a tab splits into panes — an agent, a shell, the preview, the diff. Each folder you open gets its own row in the sidebar.</p>
-      </li>
-      <li class="step" data-shot="hero" data-r="0.4,8.7,15.2,22;17.4,9.4,39.3,4.4" data-tag="ask">
-        <p class="no"><b>02</b> ask</p>
-        <h3>Ask. It names the task.</h3>
-        <p>Write what you want the way you'd say it. Within two seconds the sidebar has a name for it — read from your words, the screenshot you attached and the agent's first reply — and the step it's on, underneath.</p>
-      </li>
-      <li class="step" data-shot="hero" data-r="17.4,21.8,39.3,26" data-tag="work">
-        <p class="no"><b>03</b> let it work</p>
-        <h3>Watch it work, untangled.</h3>
-        <p>Reads, searches and commands in a row fold into one line. Each subagent gets a card: what it's on, tools, tokens, time — and a line that changes as it goes.</p>
-      </li>
-      <li class="step amber" data-shot="hero" data-r="0.4,16.4,15.2,4.6;17.2,72.4,39.8,14.6" data-tag="approve">
-        <p class="no"><b>04</b> approve</p>
-        <h3>When it needs you, it's amber.</h3>
-        <p>Its row turns amber and a notification finds you, whatever app you're in. <kbd>⌘J</kbd> goes straight to the one waiting.</p>
-        <p class="try">Try it — press <button type="button" class="key" data-allow>y</button> to allow.</p>
-      </li>
-      <li class="step" data-shot="preview" data-r="58.2,4.6,41.4,91.8" data-tag="preview">
-        <p class="no"><b>05</b> look</p>
-        <h3>Look at what it built.</h3>
-        <p>localhost, a file or a claude.ai artifact, beside the conversation at phone, tablet or desktop width. The agent can open it there itself to check its own work.</p>
-      </li>
-      <li class="step" data-shot="pick" data-max="1.5" data-r="67,66.3,23.7,29.3" data-alt="picked" data-alt-r="17.2,73.4,39.8,22.3" data-tag="pick">
-        <p class="no"><b>06</b> point</p>
-        <h3>Point at it — don't describe it.</h3>
-        <p>Drag over what's wrong, or click an element (<kbd>⇧⌘S</kbd>). It lands in the agent's input, and you add one line. What the agent reads:</p>
-<pre class="reads">Area selected on localhost:4173 (attached image)
-Elements in the area:
-- <b>.grid > .card:nth-child(3)</b> — "Cerrado, Brazil"
-- <b>.bar</b> — "2 bags · every 2 weeks"</pre>
-        <p class="phase"><span data-phase="0">1 drag over it</span> <span data-phase="1">2 it's in the input</span></p>
-      </li>
-      <li class="step" data-shot="hero" data-r="58.2,12.6,41.3,49.6" data-tag="diff">
-        <p class="no"><b>07</b> read</p>
-        <h3>Read the change. Hand back notes.</h3>
-        <p>Everything the agents edited, against what was there before — with or without git. Comment on lines; <kbd>⌘↩</kbd> sends them back as one message.</p>
-      </li>
-      <li class="step" data-shot="drag" data-r="16.6,5,41.2,3.4;58.1,50.7,41.6,46" data-tag="arrange">
-        <p class="no"><b>08</b> arrange</p>
-        <h3>Make room where you need it.</h3>
-        <p>Drag a pane by its header onto any edge of another, and it goes there. <kbd>⌘D</kbd> splits, <kbd>⇧⌥⌘</kbd> with an arrow moves the pane, <kbd>⌘K</kbd> finds any pane or space by name — agents by what you last asked them.</p>
-      </li>
-      <li class="step" data-shot="hero" data-r="0.4,78.7,15.2,17" data-tag="limit">
-        <p class="no"><b>09</b> pace</p>
-        <h3>Keep an eye on the five hours.</h3>
-        <p>The limit you'll hit first is the biggest number in the sidebar, counting down to the reset. Fold the sidebar and it stays, as a ring.</p>
-      </li>
-    </ol>
+<!-- ── the three duties ─────────────────────────────────────── -->
+<section class="duties" id="duties">
+  <div class="wrap">
+    <p class="label kicker">The watch</p>
+    <div class="intro">
+      <h2 class="up">A watch has<br />three duties.</h2>
+      <p class="up">An editor is a place to write code. yagura is a place to have it written: you don't type the change here. You see it, check it, and point.</p>
+    </div>
 
-    <div class="screen-wrap">
-      <figure class="screen">
-        <figcaption class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span>yagura — ~/work/yagura</span><span class="dim" id="tour-n">01/09 open</span></figcaption>
-        <div class="viewport">
-          <div class="zoom" id="zoom">
-            <img data-shot="hero" class="on" src="shots/hero.jpg" alt="The yagura window: three spaces in the sidebar, an agent asking to run a command, and the diff of what it changed" width="2400" height="1524" />
-            <img data-shot="preview" src="shots/preview.jpg" alt="The storefront space: the agent beside a phone-width preview" width="2400" height="1524" loading="lazy" />
-            <img data-shot="pick" src="shots/pick.jpg" alt="Dragging over the last row of products in the preview" width="2400" height="1524" loading="lazy" />
-            <img data-shot="picked" src="shots/picked.jpg" alt="The selection attached to the agent's input with one line written under it" width="2400" height="1524" loading="lazy" />
-            <img data-shot="drag" src="shots/drag.jpg" alt="A pane dragged onto the lower edge of the preview: Place below" width="2400" height="1524" loading="lazy" />
-            <svg class="dim-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path id="tour-dim" fill-rule="evenodd" /></svg>
-            <div id="tour-spots"></div>
-          </div>
-          <p class="stamp" id="tour-stamp" role="status"></p>
-        </div>
+    <article class="duty">
+      <div class="words up">
+        <p class="glyph" aria-hidden="true">見<b>See</b></p>
+        <h3>Who is working. Who is waiting. What's left.</h3>
+        <p>Every agent in every folder, in one sidebar. Each one gets a name for its task within seconds, and the step it's on underneath.</p>
+        <ul>
+          <li>Tool calls fold into a line; each subagent gets a card with its task, tools, tokens and time</li>
+          <li class="amber-dot">An agent that needs you turns amber and a notification finds you. <kbd>⌘J</kbd> goes straight to it</li>
+          <li>Your 5-hour limit, counting down to its reset <span>— the weekly ones beside it</span></li>
+        </ul>
+      </div>
+      <figure class="shot up">
+        <div class="frame"><img src="shots/hero.jpg" width="2960" height="1880" alt="The yagura window: three spaces in the sidebar, an agent asking to run a command, and the diff of what it changed" /></div>
+        <figcaption>Three spaces, one waiting for an answer</figcaption>
       </figure>
-      <div class="dots" id="tour-dots"></div>
+    </article>
+
+    <article class="duty flip">
+      <div class="words up">
+        <p class="glyph" aria-hidden="true">確<b>Check</b></p>
+        <h3>The page it built. The lines it changed.</h3>
+        <p>What an agent says it did and what it did are two things. Both are one keystroke away, beside the conversation.</p>
+        <ul>
+          <li>A live preview in real Chromium <span>— localhost, a file, at phone, tablet or desktop width. Agents open it themselves to check their own work</span></li>
+          <li>Changes, four ways: uncommitted, the last commit, the pull request this branch would make, or only what agents edited <span>— with or without git</span></li>
+          <li class="amber-dot">Approvals show the diff they ask for, not a file name</li>
+        </ul>
+      </div>
+      <figure class="shot pair up">
+        <div class="frame"><img src="shots/changes.jpg" width="2960" height="1880" loading="lazy" alt="The Changes pane: a diff side by side, with syntax colours" /></div>
+        <div class="frame"><img src="shots/preview.jpg" width="2960" height="1880" loading="lazy" alt="An agent beside a phone-width preview of the storefront it is building" /></div>
+        <figcaption>The diff, and the page it made</figcaption>
+      </figure>
+    </article>
+
+    <article class="duty">
+      <div class="words up">
+        <p class="glyph" aria-hidden="true">指<b>Point</b></p>
+        <h3>Don't describe what's wrong. Point at it.</h3>
+        <p>The agent doesn't have to guess which element you mean, or search for where it lives. You add one line; it goes straight to the fix.</p>
+        <ul>
+          <li>Drag over the preview, or click an element: the agent gets the picture, the selector and the place in the source <span>— nothing to describe, nothing to look up</span></li>
+          <li>Comment on the line of a diff you mean; <kbd>⌘↩</kbd> sends them all back as one review <span>— no "in the second function, where it…"</span></li>
+          <li>What you checked is where you answer <span>— no screenshot to take, paste and explain</span></li>
+        </ul>
+      </div>
+      <figure class="shot up">
+        <div class="frame">
+          <picture>
+            <source srcset="shots/picked.jpg" media="(prefers-reduced-motion: reduce)" width="2960" height="1880" />
+            <img src="shots/point.gif" width="1120" height="846" loading="lazy" alt="Select area is pressed, the pointer drags over the last row of products in the preview, the selection lands in the agent's input, and one line is written under it" />
+          </picture>
+        </div>
+        <figcaption>Drag over it, and it's in the input</figcaption>
+      </figure>
+    </article>
+  </div>
+</section>
+
+<!-- ── built on Claude ──────────────────────────────────────── -->
+<section class="sdk" id="sdk">
+  <div class="wrap">
+    <p class="label kicker">On Claude</p>
+    <h2 class="up">Built on Claude, not around it.</h2>
+    <p class="say up">
+      Most agent workspaces put a terminal in a window and guess at what the characters mean.
+      yagura speaks to Claude through the Agent SDK, so it knows what is happening — and can draw it.
+      It works with one agent, and goes all the way down.
+    </p>
+
+    <div class="versus up">
+      <div>
+        <h3>What a terminal in a window sees</h3>
+<pre class="raw" aria-hidden="true">\e[2K\e[1G\e[38;5;244m⏺\e[0m Update(src/cart.js)\e[0K
+\e[2m  ⎿  Updated src/cart.js with 3 additions and 1 rem\e[0m
+\e[48;5;52m  14 -    items.value = await fetchItems()\e[0m\e[0K
+\e[48;5;22m  14 +    try {\e[0m\e[0K\e[48;5;22m  15 +      items.value =
+\e[?25l\e[2K\e[1G\e[38;5;214m✻\e[0m Churning… (41s · ↑ 2.1k tokens)\e[0K
+\e[2K\e[1G╭─────────────────────────────────────────╮
+│ Do you want to run this command?\e[0K     │
+│ ❯ 1. Yes  2. Yes, and don't ask again  3│
+\e[?2004h\e[?1004h\e[6n\e[2K\e[1G\e[38;5;244m⏺\e[0m Task(Find every
+\e[2m  ⎿  Read 14 files, searched 3 patterns…\e[0m\e[0K
+\e[?25h\e[2K\e[1G\e[38;5;244m⏺\e[0m Bash(npm run check -- settings)\e[0K
+\e[2m  ⎿  Running…\e[0m\e[0K\e[1A\e[2K\e[1G\e[38;5;214m✢\e[0m Herding… (3s)
+\e[2K\e[1G│ ❯ 1. Yes                                │\e[0K
+│   2. Yes, and don't ask again for npm ru│
+│   3. No, and tell Claude what to do diff│
+\e[2K\e[1G╰─────────────────────────────────────────╯
+\e[?2004l\e[?1004l\e[2K\e[1G\e[38;5;244m⏺\e[0m Read(src/components/Sel</pre>
+        <p class="note">Characters. Is it waiting? Scrape the screen and hope.</p>
+      </div>
+      <div>
+        <h3>What <b>yagura</b> sees</h3>
+        <div class="cards">
+          <div class="card">
+            <header><i></i>Edit src/cart.js <span class="lime">+3</span> <span style="color:var(--red)">−1</span><span class="t">take back</span></header>
+            <div class="diff"><span class="del">14 −   items.value = await fetchItems()</span><span class="add">14 +   try {</span><span class="add">15 +     items.value = await fetchItems()</span><span class="add">16 +   } catch (e) { error.value = e.message }</span></div>
+          </div>
+          <div class="card">
+            <header><i></i>Explore · Find every use of the old Select<span class="t">14 tools · 21k · 41s</span></header>
+            <p class="line"><b>Read</b> src/components/Select.vue</p>
+          </div>
+          <div class="card ask">
+            <header><i></i>Bash wants to run<span class="t amber">needs you</span></header>
+            <p class="line"><b>npm run check -- settings</b></p>
+            <div class="keys"><span><kbd>y</kbd> allow</span><span><kbd>a</kbd> always, in this project</span><span><kbd>n</kbd> deny</span><span><kbd>e</kbd> say what to do instead</span></div>
+          </div>
+        </div>
+        <p class="note">Events. An edit is a diff, a subagent is a card, a question is a question.</p>
+      </div>
     </div>
   </div>
 </section>
 
-<!-- ── the name ───────────────────────────────────────── -->
-<section class="name" id="name">
-  <div class="kanji reveal" aria-hidden="true">
-    <span class="glyph">櫓</span>
-    <span class="ruby">ya · gu · ra</span>
-  </div>
-  <div class="story reveal">
-    <h2>what is "yagura"<span class="acid">?</span></h2>
-    <p>A <b>yagura</b> is a timber tower. Towns in Japan built them taller than the roofs — the <i>hinomi-yagura</i>, the fire watch — and someone sat up there through the night. When they saw smoke, they rang the bell, and the town came to that one street.</p>
-    <p>They didn't put out every fire themselves. They saw it first, and said where.</p>
-    <p>That's the job here. Your agents are the town: busy, mostly fine on their own. yagura is the tower — high enough to see all of them at once, and it rings when one needs you.</p>
-    <dl class="map">
-      <dt>the town</dt><dd>your spaces, one for each folder</dd>
-      <dt><i class="lit">▪</i> a lit window</dt><dd>an agent at work</dd>
-      <dt><i class="ask">▪</i> the bell</dt><dd>amber, a notification, and <kbd>⌘J</kbd> to go there</dd>
-    </dl>
-    <p class="aside">The word also names a castle's corner turret, and the stage the drummers climb at a summer festival.</p>
-  </div>
-</section>
-
-<!-- ── a night, as a log ──────────────────────────────── -->
-<section class="log" id="log">
-  <p class="prompt"><span class="ps">~/work $</span> tail -f ~/.yagura/watch.log</p>
-  <ol id="watchlog" class="lines">
-    <li data-t="22:00:04" data-l="info">yagura      request   "Replace the custom drop-down with a native &lt;select&gt;"</li>
-    <li data-t="22:00:06" data-l="info">yagura      named     Native select picker</li>
-    <li data-t="22:01:12" data-l="info">yagura      tools     Read 2 files, searched for 1 pattern, ran 1 shell command</li>
-    <li data-t="22:01:40" data-l="info">yagura      edit      src/style.css +17 −5</li>
-    <li data-t="22:03:55" data-l="info">yagura      subagent  Explore · Find every use of the old Select</li>
-    <li data-t="22:04:02" data-l="info">yagura      subagent  Plan · Plan the move to &lt;dialog&gt;</li>
-    <li data-t="22:05:10" data-l="info">storefront  request   "The checkout bar covers the last row on phones"</li>
-    <li data-t="22:05:11" data-l="info">storefront  preview   localhost:4173 @ 390px</li>
-    <li data-t="22:06:40" data-l="info">storefront  pick      Selection 1 → agent   .card ×2, .bar</li>
-    <li data-t="22:09:31" data-l="warn">yagura      approval  Bash npm run check -- settings   ← needs you</li>
-    <li data-t="22:09:44" data-l="ok">yagura      allowed   y</li>
-    <li data-t="22:20:02" data-l="ok">storefront  done      Checkout bar overlap on phones</li>
-    <li data-t="00:30:00" data-l="info">you         window    closed — 3 agents still running</li>
-    <li data-t="03:07:00" data-l="info">usage       5h        46% · resets 05:49</li>
-    <li data-t="06:12:18" data-l="ok">api         done      Per-key rate limit on /search   (unseen)</li>
-  </ol>
-</section>
-
-<!-- ── two doors, as two panes ────────────────────────── -->
-<section class="doors" id="doors">
-  <div class="panes">
-    <article class="pane reveal">
-      <p class="ph">0: yagura-app</p>
-      <h2>the app</h2>
-      <p>Electron and Vue. Real Chromium for previews; the platform's own select, dialog and popover underneath.</p>
-      <pre><span class="ps">$</span> yagura-app
-<span class="k">⌘T</span>   new tab      <span class="k">⌘D</span>  split
-<span class="k">⇧⌘G</span>  the diff     <span class="k">⌘K</span>  go anywhere</pre>
-    </article>
-    <article class="pane reveal">
-      <p class="ph">1: yagura</p>
-      <h2>the terminal</h2>
-      <p>A Rust server holds the PTYs; attach and detach like tmux. Pages stream in at up to 30 fps over the kitty image protocol.</p>
-      <pre><span class="ps">$</span> yagura
-<span class="k">⌃Q t</span>  new tab     <span class="k">⌃Q |</span>  split
-<span class="k">⌃Q o</span>  preview     <span class="k">⌃Q d</span>  detach</pre>
-    </article>
-  </div>
-  <p class="status"><span class="acid-bg">[yagura]</span> 0:app* 1:tui <span class="grow"></span> "watch station" 22:09</p>
-</section>
-
-<!-- ── questions ──────────────────────────────────────── -->
-<section class="faq" id="faq">
-  <h2 class="reveal">questions<span class="acid">?</span></h2>
-  <div class="qs reveal">
-    <details name="faq" open>
-      <summary>How is it different from Claude Code?</summary>
-      <p>It runs Claude through the Claude Agent SDK — the engine under Claude Code — and adds what's around it: many agents side by side, a sidebar that says who needs you, the preview and the diff. Want Claude Code itself too? Open a shell pane and run <code>claude</code> in it.</p>
-    </details>
-    <details name="faq">
-      <summary>What does it cost?</summary>
-      <p>Nothing on top. Agents use the Claude account you've signed in to with Claude Code, and count against its usage limits — that's why the five hours sit at the top of the sidebar.</p>
-    </details>
-    <details name="faq">
-      <summary>Where does my code go?</summary>
-      <p>Only to Claude, the way it does with Claude Code. yagura itself runs on your Mac and sends nothing anywhere else; conversations are kept in <code>~/.yagura/transcripts/</code>. The preview loads the pages you point it at.</p>
-    </details>
-    <details name="faq">
-      <summary>What if I close the window, or quit?</summary>
-      <p>Close the window and the agents keep working; the app stays in the Dock until you quit. Quit, and nothing is lost: the next message you send resumes the session.</p>
-    </details>
-    <details name="faq">
-      <summary>Which model does it use?</summary>
-      <p>The one you choose, per agent, with <code>/model</code>. The names in the sidebar come from a small, fast model (Haiku), so they cost next to nothing.</p>
-    </details>
-    <details name="faq">
-      <summary>Windows or Linux?</summary>
-      <p>Not yet. The app and the terminal version are only tried on macOS.</p>
-    </details>
+<!-- ── the ledger ───────────────────────────────────────────── -->
+<section class="ledger" id="more">
+  <div class="wrap">
+    <p class="label kicker">Also from up here</p>
+    <h2 class="up">The rest of<br />the view.</h2>
+    <ol>
+      <li class="up"><h3>Spaces, tabs, splits</h3><p>A space for each folder, tabs inside it, panes inside those: agent, shell, preview, changes. Drag a pane by its header onto any edge of another.</p></li>
+      <li class="up"><h3>It outlives the window</h3><p>Close the window and everything keeps running. Quit the app, and the next launch shows each conversation as it was — send a message and the same session resumes.</p></li>
+      <li class="up"><h3>Worktree spaces</h3><p>Give a space a git worktree and a branch of its own, so two agents in one repository don't write over each other.</p></li>
+      <li class="up"><h3>Whiteboards</h3><p>Ask for a plan, a comparison or a chart, and the agent draws it on a board in a preview tab instead of a wall of text.</p></li>
+      <li class="up"><h3>A council of three</h3><p>Put a question to three stances — cautious, bold, and the one who asks what the user wants. Each reads the project alone and answers without seeing the others.</p></li>
+      <li class="up"><h3>Who is doing what</h3><p>The team pane lays out every agent and subagent across your spaces: what each is on, and for how long.</p></li>
+      <li class="up"><h3>Status from your own tools</h3><p>A script in your repository can write one small JSON file, and its state — running, passed, failed, waiting for you — shows in the status bar.</p></li>
+      <li class="up"><h3>Go anywhere</h3><p><kbd>⌘K</kbd> finds any pane, space or action by name. Agents are found by what you last asked them, the ones that need you first.</p></li>
+      <li class="up"><h3>Issues and pull requests</h3><p>A number such as #123 in the conversation is a link with a card: title, state and checks, read with your own <code>gh</code>.</p></li>
+      <li class="up"><h3>And in the terminal</h3><p>The same workspace as a Rust TUI: attach and detach like tmux, with page previews streamed in over the kitty image protocol.</p></li>
+    </ol>
   </div>
 </section>
 
-<!-- ── install ────────────────────────────────────────── -->
+<!-- ── install ──────────────────────────────────────────────── -->
 <section class="install" id="install">
-  <h2 class="reveal">install<span class="acid">.</span></h2>
-  <ul class="needs reveal">
-    <li><span>macos</span></li>
-    <li><span>node 22.18+</span></li>
-    <li><span>claude code, signed in</span> <span class="dim">run <code>claude</code> once</span></li>
-    <li><span>rust</span> <span class="dim">only for the terminal version</span></li>
-  </ul>
-  <div class="script reveal">
-    <button class="copy" type="button" data-copy="script">copy</button>
-<pre id="script"><span class="c"># the bridge, shared by both</span>
-git clone https://github.com/kotta-27/yagura &amp;&amp; cd yagura
-(cd bridge &amp;&amp; npm install)
+  <div class="wrap">
+    <p class="label kicker">Install</p>
+    <div class="grid">
+      <div class="up">
+        <h2>Climb up.</h2>
+        <p>yagura builds from its source on your own machine. Agents run on the Claude Code account you're already signed in to, and its usage limits — nothing else to pay for, no account to make.</p>
+        <ul class="needs">
+          <li><b>System</b><span>macOS</span></li>
+          <li><b>Node</b><span>22.18 or later</span></li>
+          <li><b>Claude Code</b><span>installed and signed in (<code>claude</code> once in a terminal)</span></li>
+          <li><b>Rust</b><span>only for the terminal version</span></li>
+        </ul>
+      </div>
+      <div class="term up">
+        <header>zsh<button type="button" id="copy">Copy</button></header>
+<pre id="cmds"><span class="p">$ </span>git clone https://github.com/kotta-27/yagura &amp;&amp; cd yagura
+<span class="p">$ </span>(cd bridge &amp;&amp; npm install)
+<span class="p">$ </span>cd app &amp;&amp; npm install &amp;&amp; npm run dist
+<span class="p">$ </span>ln -s "$PWD/bin/yagura-app" ~/.local/bin/
 
-<span class="c"># the app, opened from any folder with `yagura-app`</span>
-(cd app &amp;&amp; npm install)
-ln -s "$PWD/app/bin/yagura-app" ~/.local/bin/
-
-<span class="c"># or the terminal</span>
-cd tui &amp;&amp; cargo build --release &amp;&amp; ./target/release/yagura</pre>
+<span class="c"># then, in any folder: a space opens for it</span>
+<span class="p">$ </span>yagura-app</pre>
+      </div>
+    </div>
   </div>
-  <p class="fine reveal">uses the claude account already signed in on your machine · no new account · <code>mkdir -p ~/.local/bin</code> first if it isn't there</p>
 </section>
 
 </main>
 
-<footer class="foot">
-<pre aria-hidden="true">  /\
- /__\     櫓  yagura (やぐら) — a watchtower
- |\/|         for coding agents.
- |/\|
-/|  |\    built on the claude agent sdk</pre>
-  <p>[process completed]</p>
+<footer>
+  <div class="wrap">
+    <div class="big" aria-hidden="true">櫓</div>
+    <div>
+      <p>A <i>yagura</i> is a timber tower. Towns in Japan built them taller than the roofs, and someone sat up there through the night. They didn't put out every fire themselves. They saw it first, and said where.</p>
+      <p>An independent project, not affiliated with Anthropic. Claude is a trademark of Anthropic, PBC.</p>
+    </div>
+    <nav><a href="https://github.com/kotta-27/yagura">GitHub</a><a href="#top">Top ↑</a></nav>
+  </div>
 </footer>
 
-<script src="main.js"></script>
+<script>
+if (location.search === '?og') document.documentElement.classList.add('og')
+// The town under the tower: houses drawn from a seed, a few of them agents. The lantern's beam
+// turns to the agent nearest the pointer, and the tag says what that one is doing.
+const NS = 'http://www.w3.org/2000/svg'
+const el = (name, attrs, parent) => {
+  const n = document.createElementNS(NS, name)
+  for (const k in attrs) n.setAttribute(k, attrs[k])
+  parent?.append(n)
+  return n
+}
+// The same town every visit.
+let seed = 20261207
+const rand = (a = 1, b) => {
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  const r = ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  return b === undefined ? r * a : a + r * (b - a)
+}
+
+const scene = document.getElementById('scene')
+const LANTERN = [1200, 368]
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+const narrow = matchMedia('(max-width: 760px)')
+const frame = () => scene.setAttribute('viewBox', narrow.matches ? '830 40 740 860' : '0 0 1600 900')
+narrow.addEventListener('change', frame)
+frame()
+
+for (let i = 0; i < 90; i++) {
+  const s = el('rect', { class: 'star', x: rand(1600), y: rand(560), width: rand(1, 2.4), height: rand(1, 2.4), opacity: rand(0.25, 0.9) }, document.getElementById('stars'))
+  s.style.animationDelay = `${-rand(5)}s`
+}
+
+// A far row of roofs, fainter, for depth.
+for (let x = -30; x < 1620; ) {
+  const w = rand(50, 110)
+  const h = rand(70, 150)
+  el('path', { d: `M${x} 900V${900 - h}L${x + w / 2} ${900 - h - rand(14, 30)}L${x + w} ${900 - h}V900Z`, fill: '#0b1226', opacity: 0.85 }, document.getElementById('far'))
+  x += w + rand(-6, 10)
+}
+
+const AGENTS = [
+  { at: 120, space: 'docs', task: 'Rewrite the install guide', state: 'done', doing: 'Done — unseen', mins: 38 },
+  { at: 300, space: 'storefront', task: 'Checkout bar overlap on phones', state: 'work', doing: 'Working — Preview localhost:4173 at 390px', mins: 7 },
+  { at: 480, space: 'api', task: 'Per-key rate limit on /search', state: 'work', doing: 'Working — Bash npm test', mins: 21 },
+  { at: 670, space: 'yagura', task: 'Native select picker', state: 'wait', doing: 'Needs you — Bash npm run check -- settings', mins: 12 },
+  { at: 850, space: 'yagura', task: 'Explore · every use of the old Select', state: 'work', doing: 'Working — Read src/components/Select.vue', mins: 3 },
+  { at: 1010, space: 'infra', task: 'Pin the base image digest', state: 'done', doing: 'Done — 2 files changed', mins: 54 },
+  { at: 1390, space: 'mobile', task: 'Flaky login test on CI', state: 'work', doing: 'Working — Grep "retry" in e2e/', mins: 16 },
+  { at: 1530, space: 'mobile', task: 'Bump the SDK to 5.2', state: 'wait', doing: 'Needs you — Edit package.json', mins: 2 },
+]
+
+const town = document.getElementById('town')
+const houses = []
+for (let x = -24; x < 1620; ) {
+  const w = rand(58, 124)
+  const h = rand(48, 118)
+  const roof = rand(16, 34)
+  const g = el('g', { class: 'house' }, town)
+  el('path', { class: 'body', d: `M${x} 901V${900 - h}H${x - 7}L${x + w / 2} ${900 - h - roof}L${x + w + 7} ${900 - h}H${x + w}V901Z` }, g)
+  if (rand() > 0.45) el('rect', { class: 'pane', x: x + w * rand(0.18, 0.62), y: 900 - h + rand(12, 26), width: 8, height: 10 }, g)
+  houses.push({ g, x, w, h, mid: x + w / 2 })
+  x += w + rand(-4, 8)
+}
+// Each agent moves into the house nearest its place (never one behind the tower).
+for (const a of AGENTS) {
+  const free = houses.filter((h) => !h.agent && (h.mid < 1095 || h.mid > 1305))
+  const home = free.reduce((best, h) => (Math.abs(h.mid - a.at) < Math.abs(best.mid - a.at) ? h : best))
+  home.agent = a
+  a.x = home.mid
+  a.y = 900 - home.h + 22
+  a.g = home.g
+  home.g.classList.add('agent')
+  home.g.dataset.state = a.state
+  home.g.querySelector('.pane')?.remove()
+  el('circle', { class: 'halo', cx: a.x, cy: a.y, r: 24, filter: 'url(#soft)' }, home.g)
+  el('rect', { class: 'win', x: a.x - 6, y: a.y - 8, width: 12, height: 16 }, home.g)
+  home.g.querySelector('.win').style.animationDelay = `${-rand(2.6)}s`
+  // A wider place to point at than the window itself.
+  el('rect', { x: home.x - 8, y: 900 - home.h - 40, width: home.w + 16, height: home.h + 40, fill: 'transparent' }, home.g)
+  home.g.addEventListener('click', () => (a.state === 'wait' ? allow(a) : look(a)))
+}
+
+// ── the tag ──
+const tag = document.getElementById('tag')
+const $ = (id) => document.getElementById(id)
+let active = null
+const NAMES = { work: 'working', wait: 'needs you', done: 'done' }
+function summary() {
+  const n = (s) => AGENTS.filter((a) => a.state === s).length
+  return ['work', 'wait', 'done'].map((s) => `${n(s)} ${NAMES[s]}`).join(' · ')
+}
+function show(a) {
+  tag.dataset.state = a.state
+  $('tag-space').textContent = a.space
+  $('tag-time').textContent = `${a.mins}m`
+  $('tag-task').textContent = a.task
+  $('tag-state').textContent = a.doing
+  $('tag-allow').hidden = a.state !== 'wait'
+  $('tag-sum').textContent = summary()
+}
+function look(a) {
+  if (active === a) return
+  active?.g.classList.remove('on')
+  active = a
+  a.g.classList.add('on')
+  show(a)
+  aim(a.x, a.y)
+}
+function allow(a) {
+  a.state = 'work'
+  a.doing = a.doing.replace('Needs you', 'Allowed — running')
+  a.g.dataset.state = 'work'
+  active?.g.classList.remove('on')
+  active = null
+  look(a)
+  // The town doesn't stay quiet for long: someone else asks.
+  setTimeout(() => {
+    const next = AGENTS.filter((b) => b.state === 'work' && b !== a)[Math.floor(Math.random() * 3)]
+    if (!next) return
+    next.state = 'wait'
+    next.doing = 'Needs you — Bash git push origin main'
+    next.g.dataset.state = 'wait'
+    if (active === next) show(next)
+    else $('tag-sum').textContent = summary()
+  }, 7000)
+}
+$('tag-allow').addEventListener('click', () => active?.state === 'wait' && allow(active))
+addEventListener('keydown', (e) => {
+  if (e.key === 'y' && !e.metaKey && !e.ctrlKey && active?.state === 'wait' && scrollY < innerHeight * 0.6) allow(active)
+})
+
+// ── the beam ──
+const beam = document.getElementById('beam')
+const grad = document.getElementById('beam-fill')
+let cur = [600, 800]
+let goal = [600, 800]
+let moving = false
+function draw() {
+  const [x, y] = cur
+  const [lx, ly] = LANTERN
+  // Wider where it lands than where it leaves.
+  const len = Math.hypot(x - lx, y - ly) || 1
+  const nx = (-(y - ly) / len) * 30
+  const ny = ((x - lx) / len) * 30
+  beam.setAttribute('points', `${lx},${ly - 5} ${x + nx},${y + ny} ${x - nx},${y - ny} ${lx},${ly + 5}`)
+  grad.setAttribute('x2', x)
+  grad.setAttribute('y2', y)
+}
+function step() {
+  cur = [cur[0] + (goal[0] - cur[0]) * 0.09, cur[1] + (goal[1] - cur[1]) * 0.09]
+  draw()
+  if (Math.abs(goal[0] - cur[0]) + Math.abs(goal[1] - cur[1]) > 0.5) requestAnimationFrame(step)
+  else moving = false
+}
+function aim(x, y) {
+  goal = [x, y]
+  if (reduced) {
+    cur = goal
+    return draw()
+  }
+  if (!moving) {
+    moving = true
+    requestAnimationFrame(step)
+  }
+}
+
+// ── pointing, and a slow sweep when nobody is ──
+const inView = () => {
+  const [x0, , w] = scene.getAttribute('viewBox').split(' ').map(Number)
+  return AGENTS.filter((a) => a.x > x0 + 20 && a.x < x0 + w - 20)
+}
+let lastMove = 0
+document.getElementById('hero').addEventListener('pointermove', (e) => {
+  lastMove = performance.now()
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(scene.getScreenCTM().inverse())
+  look(inView().reduce((best, a) => (Math.abs(a.x - p.x) < Math.abs(best.x - p.x) ? a : best)))
+})
+look(AGENTS.find((a) => a.state === 'wait' && inView().includes(a)) ?? inView()[0])
+$('tag-sum').textContent = `${summary()} — move over the town`
+if (!reduced) {
+  setInterval(() => {
+    if (performance.now() - lastMove < 6000 || document.hidden || scrollY > innerHeight * 0.7) return
+    const seen = inView()
+    look(seen[(seen.indexOf(active) + 1) % seen.length])
+  }, 3400)
+}
+
+// ── copy the commands ──
+$('copy').addEventListener('click', async (e) => {
+  const text = $('cmds').innerText.split('\n').map((l) => l.replace(/^\$ /, '')).join('\n')
+  await navigator.clipboard.writeText(text)
+  e.target.textContent = 'Copied'
+  setTimeout(() => (e.target.textContent = 'Copy'), 1600)
+})
+</script>
 </body>
 </html>
