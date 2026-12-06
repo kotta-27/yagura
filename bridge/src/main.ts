@@ -768,6 +768,15 @@ export function describeAlways(updates: PermissionUpdate[] | undefined): string 
 let usageInbox: Inbox | null = null;
 let usageQuery: Query | null = null;
 let usageAskedAt = 0;
+/** When /usage was last sent, and last answered: a session that stops answering is replaced. */
+let usageSentAt = 0;
+let usageAnsweredAt = 0;
+
+function dropUsageSession() {
+  usageQuery?.close();
+  usageInbox = null;
+  usageQuery = null;
+}
 
 function parseUsage(text: string) {
   const items = [];
@@ -779,21 +788,32 @@ function parseUsage(text: string) {
 }
 
 function refreshUsage() {
+  // Asks left unanswered for over two minutes: the session is stuck, so start another.
+  if (usageInbox && usageSentAt - usageAnsweredAt > 120_000) dropUsageSession();
   if (!usageInbox) {
     const inbox = new Inbox();
     usageInbox = inbox;
-    usageQuery = query({
+    usageAnsweredAt = Date.now();
+    const q = query({
       prompt: inbox,
       options: { cwd: homedir(), persistSession: false },
     });
+    usageQuery = q;
+    // Once the session ends, however it ends, the next ask starts another (unless one already has).
+    const ended = () => {
+      if (usageInbox === inbox) {
+        usageInbox = null;
+        usageQuery = null;
+      }
+    };
     (async () => {
       let described = false;
-      for await (const msg of usageQuery!) {
+      for await (const msg of q) {
         // The same session tells every pane, before any of its own starts, what models and commands exist.
         if (!described && msg.type === "system" && msg.subtype === "init") {
           described = true;
-          usageQuery!.supportedModels().then((list) => emit({ ev: "models", id: "", list })).catch(() => {});
-          usageQuery!.supportedCommands().then((list) => emit({ ev: "commands", id: "", list })).catch(() => {});
+          q.supportedModels().then((list) => emit({ ev: "models", id: "", list })).catch(() => {});
+          q.supportedCommands().then((list) => emit({ ev: "commands", id: "", list })).catch(() => {});
         }
         // The CLI hands back local command output as a synthetic assistant message.
         let text = "";
@@ -802,13 +822,16 @@ function refreshUsage() {
           for (const b of msg.message.content) if (b.type === "text") text += b.text;
         }
         const items = parseUsage(text);
-        if (items.length) emit({ ev: "usage", items });
+        if (items.length) {
+          usageAnsweredAt = Date.now();
+          emit({ ev: "usage", items });
+        }
       }
-    })().catch(() => {
-      usageInbox = null;
-      usageQuery = null;
-    });
+    })()
+      .catch(() => {})
+      .finally(ended);
   }
+  usageSentAt = Date.now();
   usageInbox.push(userMessage("/usage"));
 }
 
