@@ -95,7 +95,7 @@ export const SCREENS: { name: string; view: Viewport | null }[] = [
 export const screenOf = (width: number): Viewport => SCREENS.find((x) => x.view?.width === width)?.view ?? { width, height: null, mobile: false }
 
 /** Not committed yet / the last commit / what agents edited in this space. */
-export type DiffScope = 'work' | 'last' | 'agent'
+export type DiffScope = 'work' | 'last' | 'pr' | 'agent'
 
 export interface ReviewComment {
   id: number

@@ -17,6 +17,7 @@ const api = window.yagura
 const SCOPES: { id: DiffScope; name: string; hint: string }[] = [
   { id: 'work', name: 'Uncommitted', hint: 'Changes since HEAD, plus new files' },
   { id: 'last', name: 'Last commit', hint: 'What the last commit changed' },
+  { id: 'pr', name: 'Pull request', hint: 'What a pull request from this branch would show: its commits since it left the remote default branch' },
   { id: 'agent', name: 'Agent edits', hint: "Files this space's agents changed with Edit / Write (works without git)" },
 ]
 /** Files longer than this start folded, so one generated file does not bury the rest. */

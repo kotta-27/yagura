@@ -667,11 +667,21 @@ async function pooled<T, R>(items: T[], size: number, fn: (item: T) => Promise<R
 }
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+/** The branch a pull request would go into: the remote's default branch (origin/HEAD), else origin/main or origin/master. */
+async function prBase(root: string): Promise<string | null> {
+  const head = (await gitOut(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']))?.trim()
+  if (head) return head
+  for (const b of ['origin/main', 'origin/master']) {
+    if ((await gitOut(root, ['rev-parse', '--verify', '--quiet', `refs/remotes/${b}`])) !== null) return b
+  }
+  return null
+}
 const MAX_NEW_FILES = 120
 const MAX_NEW_FILE_BYTES = 400 * 1024
 
 /** A repository's changes as one patch: what is not committed yet, or what the last commit did. */
-ipcMain.handle('diff:git', async (_e, cwd: string, scope: 'work' | 'last') => {
+ipcMain.handle('diff:git', async (_e, cwd: string, scope: 'work' | 'last' | 'pr') => {
   const top = await gitOut(cwd, ['rev-parse', '--show-toplevel'])
   if (top === null) return { repo: false, root: cwd, patch: '', note: '' }
   const root = top.trim()
@@ -681,6 +691,18 @@ ipcMain.handle('diff:git', async (_e, cwd: string, scope: 'work' | 'last') => {
     const shown = (await gitOut(root, ['show', '--no-color', '--no-ext-diff', '-M', '--format=%h %s (%an, %ar)', 'HEAD'])) ?? ''
     const cut = shown.indexOf('\n')
     return { repo: true, root, patch: shown.slice(cut + 1), note: shown.slice(0, cut) }
+  }
+  if (scope === 'pr') {
+    if (!head) return { repo: true, root, patch: '', note: 'No commits yet' }
+    const base = await prBase(root)
+    if (!base) return { repo: true, root, patch: '', note: 'No remote default branch to compare with (origin/main or origin/master)' }
+    // As a pull request shows it: the branch's commits since it left the base, not what the base gained since.
+    const patch = (await gitOut(root, ['diff', '--no-color', '--no-ext-diff', '-M', `${base}...HEAD`])) ?? ''
+    const ahead = Number((await gitOut(root, ['rev-list', '--count', `${base}..HEAD`]))?.trim() ?? 0)
+    const behind = Number((await gitOut(root, ['rev-list', '--count', `HEAD..${base}`]))?.trim() ?? 0)
+    const count = (n: number, what: string) => `${n} commit${n === 1 ? '' : 's'} ${what}`
+    const note = `Against ${base} as last fetched · ${count(ahead, 'ahead')}${behind ? ` · ${count(behind, 'behind')}` : ''}`
+    return { repo: true, root, patch, note }
   }
   const tracked = (await gitOut(root, ['diff', '--no-color', '--no-ext-diff', '-M', head ? 'HEAD' : EMPTY_TREE])) ?? ''
   const listed = ((await gitOut(root, ['ls-files', '--others', '--exclude-standard', '-z'])) ?? '').split('\0').filter(Boolean)

@@ -408,6 +408,7 @@ showing a page, brings the page back. With no preview, it opens split off to the
 |---|---|
 | Uncommitted | Changes since `HEAD`, plus new files (up to 120 files / 400 KB) |
 | Last commit | What the last commit changed |
+| Pull request | What a pull request from this branch would show: its commits since it left the remote's default branch (`origin/HEAD`, else `origin/main` or `origin/master`), as last fetched. Uncommitted changes are not included |
 | Agent edits | Files the space's agents changed with Edit / Write, against copies taken before their first edit. Works without git (changes made through Bash aren't caught; the copies last until the agent's pane closes) |
 
 Hover a line and press `+` (or `c`) to comment; "Send to agent" (`⌘Enter`) attaches all comments to the input of the agent in the same tab.
