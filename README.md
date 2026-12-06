@@ -517,3 +517,7 @@ change neither waits for the runs nor judges its own work.
 
 Passing pixels through shared memory, and asking the terminal on connect which transfer to use, follow
 [terminal-browser](https://github.com/zenbu-labs/terminal-browser) (MIT License, Copyright 2026 Zenbu Labs, Inc.).
+
+## License
+
+[MIT](LICENSE).
