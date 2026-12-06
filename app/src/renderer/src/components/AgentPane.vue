@@ -752,7 +752,6 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
   gap: 3px;
 }
 .scroll > * {
-  max-width: 920px;
   flex: none;
 }
 
