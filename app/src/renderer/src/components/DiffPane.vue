@@ -438,7 +438,7 @@ watch(
         {{ files.length }} {{ files.length === 1 ? 'file' : 'files' }} <b class="add">+{{ totals.add }}</b> <b class="del">−{{ totals.del }}</b>
       </span>
       <button class="btn ghost small" :title="split ? 'Unified view (s)' : 'Side-by-side view (s)'" @click="pane.split = !split">
-        <Icon :name="split ? 'splitCol' : 'splitRow'" :size="12" /> {{ split ? 'Unified' : 'Side by side' }}
+        <Icon :name="split ? 'splitCol' : 'splitRow'" :size="12" /><template v-if="width >= 640"> {{ split ? 'Unified' : 'Side by side' }}</template>
       </button>
       <button class="btn ghost small icon" title="Refresh (r)" aria-label="Refresh" @click="load()"><i v-if="info.busy" class="spinner" /><Icon v-else name="reload" :size="12" /></button>
     </div>
@@ -590,7 +590,9 @@ b {
   white-space: nowrap;
   min-width: 0;
 }
+/* The views keep their names whole: in a narrow pane the totals and the layout button's word give way. */
 .scopes {
+  flex: none;
   display: flex;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
@@ -617,6 +619,7 @@ b {
   font-size: 11.5px;
   color: var(--dim);
   font-family: var(--mono);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
