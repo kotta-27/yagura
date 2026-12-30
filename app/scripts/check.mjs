@@ -124,7 +124,9 @@ async function launch(name, scenario, show, real = scenario.live) {
     writeFileSync(join(state, 'app-workspace.json'), JSON.stringify(ws))
     // An agent pane with a conversation on file waits for a message before it starts a session.
     for (const p of Object.values(ws.panes)) {
-      if (p.type === 'agent') writeFileSync(join(state, 'transcripts', `${p.id}.jsonl`), JSON.stringify({ ev: 'user', id: p.id, text: '（シナリオの会話）', notes: [], reviews: [], images: [] }) + '\n')
+      // `export const kept = [event, …]` adds to what is on file.
+      const kept = [{ ev: 'user', text: '（シナリオの会話）', notes: [], reviews: [], images: [] }, ...(scenario.kept ?? [])]
+      if (p.type === 'agent') writeFileSync(join(state, 'transcripts', `${p.id}.jsonl`), kept.map((ev) => JSON.stringify({ ...ev, id: p.id }) + '\n').join(''))
     }
   }
   // ⌘+ / ⌘- are kept as a level (each press is half of one; a level is 1.2×) and the window starts at it.

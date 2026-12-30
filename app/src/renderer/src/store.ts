@@ -1042,6 +1042,8 @@ export async function init() {
         agent.commands = state.commands
         for (const ev of s.dormant[pane.id]) applyEvent(agent, ev)
         applyEvent(agent, { ev: 'restored' })
+        // The models on offer are today's, not those of the day it was last open (yagura may have been updated since).
+        agent.models = state.models
         agent.dormant = true
         agent.resuming = false
         state.agents[pane.id] = agent
