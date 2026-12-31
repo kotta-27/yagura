@@ -3,6 +3,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { parseUsage } from '../../bridge/src/usage.ts'
 import { level, limitText, rateLimitOf, resetDate, resetLabel, timeLeft, updatedText, usageName, zoneOf } from '../src/renderer/src/usage.ts'
 
 /** 17 Nov 2026, 17:09 in Tokyo (UTC+9). */
@@ -55,6 +56,7 @@ test('the reset as shown: the time alone today, with the day otherwise', () => {
   assert.equal(resetLabel(item('Nov 17 at 8pm (Asia/Tokyo)'), NOW), '8pm')
   assert.equal(resetLabel(item('Nov 20 at 10pm (Asia/Tokyo)'), NOW), 'Nov 20 10pm')
   assert.equal(resetLabel(item('8pm (Asia/Tokyo)'), NOW), '8pm')
+  assert.equal(resetLabel(item('Jan 1, 2027 at 2pm (Asia/Tokyo)'), NOW), 'Jan 1 2pm', '年は出さない')
   assert.equal(resetLabel(item(null), NOW), '')
   assert.equal(resetLabel(item('Nov 16 at 10pm (Pacific/Honolulu)'), NOW), '10pm', 'その時間帯での今日なら時刻だけ')
 })
@@ -85,4 +87,22 @@ test('a limit nearing or reached, in a line; its reset time in ms whatever unit 
   assert.equal(limitText({ status: 'rejected', kind: 'five_hour', resetsAt: at }, now), '5-hour limit reached · resets 6:30 PM')
   assert.equal(limitText({ status: 'allowed_warning', kind: 'seven_day', resetsAt: null }, now), 'Close to the weekly limit')
   assert.match(limitText({ status: 'allowed_warning', kind: 'mystery', resetsAt: at + 2 * 86_400_000 }, now), /^Close to the usage limit · resets Thu 6:30 PM$/)
+})
+
+test('/usage is read whatever else its lines say', () => {
+  const now = `You are currently using your subscription to power your Claude Code usage
+
+Current session: 5% used · 17m of 5h · resets Dec 31 at 10:10pm (Asia/Tokyo)
+Current week (all models): 4% used · day 7 of 7 · resets Jan 1, 2027 at 2pm (Asia/Tokyo)
+Current week (Fable): 0% used
+
+What's contributing to your limits usage?`
+  assert.deepEqual(parseUsage(now), [
+    { label: 'Current session', pct: 5, resets: 'Dec 31 at 10:10pm (Asia/Tokyo)' },
+    { label: 'Current week (all models)', pct: 4, resets: 'Jan 1, 2027 at 2pm (Asia/Tokyo)' },
+    { label: 'Current week (Fable)', pct: 0, resets: null },
+  ])
+  // As it was worded before.
+  assert.deepEqual(parseUsage('Current session: 34% used · resets Nov 17 at 8pm (Asia/Tokyo)'), [{ label: 'Current session', pct: 34, resets: 'Nov 17 at 8pm (Asia/Tokyo)' }])
+  assert.deepEqual(parseUsage('Nothing to say'), [])
 })

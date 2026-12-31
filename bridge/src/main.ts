@@ -31,6 +31,7 @@ import type { Opinion, Stance } from "./council.ts";
 import { bareModel, isLocal, localModels, modeFor, modelOptions, sameProvider } from "./local.ts";
 import { MAX_VISITS, MAX_WAIT } from "./protocol.ts";
 import type { BrowserReply, BrowserRequest, Command, WebRect } from "./protocol.ts";
+import { parseUsage } from "./usage.ts";
 
 type ImageRef = { path: string; mediaType: string };
 
@@ -794,15 +795,6 @@ function dropUsageSession() {
   usageQuery?.close();
   usageInbox = null;
   usageQuery = null;
-}
-
-function parseUsage(text: string) {
-  const items = [];
-  for (const line of text.split("\n")) {
-    const m = line.match(/^(Current [^:]+):\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets (.+))?$/);
-    if (m) items.push({ label: m[1], pct: Number(m[2]), resets: m[3] ?? null });
-  }
-  return items;
 }
 
 let localSaid = "[]";

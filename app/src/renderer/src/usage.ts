@@ -93,7 +93,8 @@ export function resetDate(u: UsageItem, now: number): Date | null {
 /** When it resets, as /usage says it: "4:30am" today (in the zone it names), else "Nov 20 2pm". */
 export function resetLabel(u: UsageItem, now: number): string {
   if (!u.resets) return ''
-  const s = u.resets.split(' (')[0]
+  // The year, given when it is not this one's, is no news for a limit days away.
+  const s = u.resets.split(' (')[0].replace(/, \d{4}(?= at )/, '')
   const [day, time] = s.split(' at ')
   if (!time) return s
   const zone = zoneOf(u.resets)
