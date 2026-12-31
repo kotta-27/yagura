@@ -1,6 +1,6 @@
 // The window's state: spaces, tabs, the split layout of each tab, and the panes in it.
 import { reactive, toRaw, watch } from 'vue'
-import { applyEvent, requestCount, fileUrl, isBusy, newAgent, PERMISSION_MODES, takeBackUnanswered, toolLabel, toolSummary } from './agent'
+import { applyEvent, canSwitchTo, requestCount, fileUrl, isBusy, isLocalModel, newAgent, permissionModes, permissionName, takeBackUnanswered, toolLabel, toolSummary } from './agent'
 import { cssVars, themeById } from '../../shared/themes'
 import { playDone } from './sound'
 import type { Agent, Attachment, ModelInfo, SlashCommand } from './agent'
@@ -159,6 +159,8 @@ export const state = reactive({
   status: {} as Record<string, { root: string; items: StatusItem[] }>,
   rateLimit: null as RateLimit | null,
   models: [] as ModelInfo[],
+  /** Models on this machine (Ollama's); empty while it is not running. */
+  localModels: [] as ModelInfo[],
   commands: [] as SlashCommand[],
   config: { new_tab: 'agent', agent: { kind: 'claude', model: 'default', mode: 'default' } } as Config,
   overlay: null as Overlay,
@@ -246,6 +248,7 @@ function startAgent(id: string, cwd: string) {
   const agent = newAgent(id, cwd, d.model, d.mode)
   agent.models = state.models
   agent.commands = state.commands
+  if (!permissionModes(agent).includes(agent.permMode)) agent.permMode = 'default'
   state.agents[id] = agent
   // The session opens right away, so Claude is up before the first message.
   void api.agent({ cmd: 'spawn', id, cwd, mode: agent.permMode, model: agent.modelChoice, preview: true, browser: true })
@@ -634,15 +637,20 @@ export function interrupt(agent: Agent) {
 }
 
 export function setMode(agent: Agent, mode?: PermissionMode) {
-  const next = mode ?? PERMISSION_MODES[(PERMISSION_MODES.indexOf(agent.permMode) + 1) % PERMISSION_MODES.length]
+  const modes = permissionModes(agent)
+  if (mode && !modes.includes(mode)) return flash(`${permissionName(mode)} needs Claude: a local model can't use it`, true)
+  const next = mode ?? modes[(modes.indexOf(agent.permMode) + 1) % modes.length]
   agent.permMode = next
   // Before its session is started again, a choice is only remembered; starting applies it.
   if (!agent.dormant) void api.agent({ cmd: 'mode', id: agent.id, mode: next })
 }
 
 export function setModel(agent: Agent, value: string) {
+  if (!canSwitchTo(agent, value)) return flash(isLocalModel(value) ? 'Open a new tab to use a local model: this conversation runs on Claude' : 'Open a new tab to use Claude: this conversation runs on a local model', true)
   agent.modelChoice = value === 'default' ? null : value
   agent.model = value
+  // (The bridge does the same, and brings Auto back if it is Claude's turn again before anything is said.)
+  if (!permissionModes(agent).includes(agent.permMode)) agent.permMode = 'default'
   agent.entries.push({ kind: 'notice', text: `Model: ${value}`, error: false })
   if (!agent.dormant) void api.agent({ cmd: 'model', id: agent.id, model: agent.modelChoice })
 }
@@ -928,6 +936,7 @@ function onBridge(ev: any) {
     }
     return
   }
+  if (ev.ev === 'local_models') return void (state.localModels = ev.list)
   // A council's steps go to the pane that asked.
   if (ev.ev === 'council') {
     const c = state.panes[ev.id]?.council
@@ -1003,6 +1012,7 @@ export async function init() {
   state.usage = s.shared.usage ?? []
   state.usageAt = s.shared.usageAt ?? (state.usage.length ? Date.now() : null)
   state.models = s.shared.models ?? []
+  state.localModels = s.shared.localModels ?? []
   state.commands = s.shared.commands ?? []
 
   const saved = s.workspace as { spaces: Space[]; panes: Record<string, Pane>; active: number; seq: number; sidebarFolded?: boolean } | null

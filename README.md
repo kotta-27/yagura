@@ -56,6 +56,7 @@ cd ../tui && cargo build --release
 |---|---|
 | `YAGURA_SOCKET` | Socket path (default `~/.yagura/yagura.sock`; at most 104 bytes) |
 | `YAGURA_MODEL` | Default model for agents (e.g. `claude-haiku-5-5`) |
+| `OLLAMA_HOST` | Where Ollama listens, for [local models](#local-models-ollama) (default `127.0.0.1:11434`) |
 | `YAGURA_PICKER=halfblocks` | Skips asking the terminal which image protocol it supports |
 | `YAGURA_BRIDGE` | Path to the bridge script (default: the one in this repo) |
 | `YAGURA_SUMMARY_MODEL` | Model that names each agent's task in the sidebar (default `claude-haiku-5-5`) |
@@ -239,6 +240,20 @@ another repository is written as GitHub writes it, `owner/name#123`, and is look
 folder, else github.com); agents yagura starts are told to write it so. Only github.com
 and hosts gh is signed in to are asked, and only a page on that host is opened. Numbers inside code, inside a link's text,
 or stuck to letters or in a path or query (`abc#1`, `page/#2`, `?x=#3`, `#1a2b3c`) are left alone.
+
+### Local models (Ollama)
+
+While [Ollama](https://ollama.com) is running, the models installed in it appear in the model menu (`/model`) under "Local (Ollama)",
+and in Settings → Agent model. Only models that can use tools are listed; an agent can do nothing without them.
+An agent on a local model sends its requests to Ollama instead of Claude, and costs nothing.
+
+- A conversation stays where it began: once something is said, switching between Claude and a local model takes a new tab.
+  Between local models it can be switched any time
+- The Auto permission mode needs Claude, so a local model asks first instead
+- The sidebar shows the request's first line instead of a made-up task name, so what you wrote is not sent to Claude
+- Agents start with a long prompt, so give the model a context of 64k tokens or more (Ollama's settings, or `OLLAMA_CONTEXT_LENGTH`),
+  and expect the first reply to take a while
+- Anthropic does not support running Claude Code on other models: an update of the Agent SDK may break this
 
 ### What agents are doing, in the sidebar
 

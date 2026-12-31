@@ -125,6 +125,18 @@ export interface ModelInfo {
   description: string
 }
 
+/** Whether a model is one of this machine's own (bridge/src/local.ts), not Claude's. */
+export const isLocalModel = (value: string | null | undefined) => !!value?.startsWith('ollama:')
+
+/**
+ * Whether an agent can be switched to a model: a conversation goes on where it began, with Claude or
+ * on this machine, because where its session sends its requests is fixed when it starts.
+ */
+export const canSwitchTo = (a: Agent, value: string) => !a.asked || isLocalModel(value) === isLocalModel(a.modelChoice)
+
+/** The permission modes an agent can be in: Auto's safety check is Claude's own, so not with a local model. */
+export const permissionModes = (a: Agent) => PERMISSION_MODES.filter((m) => m !== 'auto' || !isLocalModel(a.modelChoice))
+
 /**
  * The name the model chip shows for models[i]. Default also says which model it is: the one the
  * session reported running (once it has started), else the one Default stands for now.
@@ -442,8 +454,11 @@ export function applyEvent(a: Agent, ev: any) {
       a.sessionId = ev.sessionId ?? a.sessionId
       a.resuming = false
       a.model = ev.model
+      // A conversation goes on where it began, whatever the default for new ones is by now.
+      if (isLocalModel(ev.model)) a.modelChoice = ev.model
+      else if (isLocalModel(a.modelChoice)) a.modelChoice = null
       a.permMode = ev.mode
-      a.apiBilled = !!ev.apiKeySource && ev.apiKeySource !== 'none' && ev.apiKeySource !== 'oauth'
+      a.apiBilled = !isLocalModel(ev.model) && !!ev.apiKeySource && ev.apiKeySource !== 'none' && ev.apiKeySource !== 'oauth'
       if (a.phase === 'starting' && a.asked) a.phase = 'running'
       break
     case 'user':

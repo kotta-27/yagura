@@ -6,7 +6,7 @@ import Toggle from './Toggle.vue'
 import Switcher from './Switcher.vue'
 import ThemePicker from './ThemePicker.vue'
 import FontPicker from './FontPicker.vue'
-import { PERMISSION_INFO, PERMISSION_MODES, permissionName } from '../agent'
+import { isLocalModel, PERMISSION_INFO, PERMISSION_MODES, permissionName } from '../agent'
 import { applyFonts, createSpace, place, saveConfig, space, state, tilde, untilde, offered } from '../store'
 import { installedFonts } from '../fonts'
 import { MAC, playDone, TONES } from '../sound'
@@ -192,6 +192,12 @@ onMounted(() => window.addEventListener('keydown', onKey, true))
 onUnmounted(() => window.removeEventListener('keydown', onKey, true))
 
 const models = computed(() => (state.models.length ? state.models : [{ value: 'default', displayName: 'Default (recommended)' }]))
+/** This machine's own models; the one chosen stays listed while Ollama is not running. */
+const localModels = computed(() => {
+  const chosen = state.config.agent.model
+  if (!isLocalModel(chosen) || state.localModels.some((m) => m.value === chosen)) return state.localModels
+  return [...state.localModels, { value: chosen, displayName: `${chosen.slice(chosen.indexOf(':') + 1)} (not available)`, description: '' }]
+})
 
 // The sound when an agent finishes: off, one of the app's tones, or a macOS sound. Picking one plays it.
 const macSounds = ref<string[]>([])
@@ -301,6 +307,9 @@ const sound = computed({
               Agent model
               <select v-model="state.config.agent.model" class="field" @change="saveConfig">
                 <option v-for="m in models" :key="m.value" :value="m.value">{{ m.displayName }}</option>
+                <optgroup v-if="localModels.length" label="Local (Ollama)">
+                  <option v-for="m in localModels" :key="m.value" :value="m.value">{{ m.displayName }}</option>
+                </optgroup>
               </select>
             </label>
             <label>

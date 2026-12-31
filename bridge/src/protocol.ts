@@ -56,6 +56,8 @@ export type Command =
   | { cmd: "mode"; id: string; mode: PermissionMode }
   | { cmd: "model"; id: string; model: string | null }
   | { cmd: "usage"; id?: string }
+  /** Looks again at which local models there are (local.ts); a change comes back as a "local_models" event. */
+  | { cmd: "local_models"; id?: string }
   | { cmd: "summarize"; id: string; text: string; images?: string[]; plan?: string; context?: string; turn?: number }
   // The terminal version's web pane (a headless Chrome the bridge runs); the app has its own.
   | { cmd: "web_open"; id: string; url: string; width: number; height: number; scale: number }

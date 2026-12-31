@@ -5,7 +5,7 @@ import Icon from './Icon.vue'
 import SubagentCard from './SubagentCard.vue'
 import ToolGroup from './ToolGroup.vue'
 import ToolRow from './ToolRow.vue'
-import { awaitingSubagents, eachTool, fileSrc, groupEntries, plainText, fmtDuration, fmtElapsed, isBusy, isSubagent, modelLabel as modelName, plural, opensInPane, PERMISSION_INFO, PERMISSION_MODES, isPermissionMode, permissionName, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary, turnChanges } from '../agent'
+import { awaitingSubagents, canSwitchTo, eachTool, fileSrc, groupEntries, plainText, fmtDuration, fmtElapsed, isBusy, isSubagent, modelLabel as modelName, plural, opensInPane, PERMISSION_INFO, PERMISSION_MODES, isPermissionMode, permissionName, runningSubagents, shortPath, subagentKind, subagentTitle, toolById, toolLabel, toolSummary, turnChanges } from '../agent'
 import type { ModelInfo } from '../agent'
 import { ranked } from '../fuzzy'
 import { render } from '../markdown'
@@ -309,7 +309,9 @@ const FALLBACK_MODELS: ModelInfo[] = [
   { value: 'sonnet', displayName: 'Sonnet', description: '' },
   { value: 'haiku', displayName: 'Haiku', description: '' },
 ]
-const models = computed(() => (agent.value?.models.length ? agent.value.models : state.models.length ? state.models : FALLBACK_MODELS))
+const claudeModels = computed(() => (agent.value?.models.length ? agent.value.models : state.models.length ? state.models : FALLBACK_MODELS))
+/** Claude's models, then this machine's own. */
+const models = computed(() => [...claudeModels.value, ...state.localModels])
 const modelMenu = ref(false)
 const modelSel = ref(0)
 const currentModel = computed(() => {
@@ -321,6 +323,8 @@ const currentModel = computed(() => {
 function openModels() {
   modelSel.value = Math.max(0, currentModel.value)
   modelMenu.value = true
+  // Ollama may have been started, or a model added, since it was last asked.
+  void api.agent({ cmd: 'local_models', id: '' })
   nextTick(() => input.value?.focus())
 }
 function pickModel(i: number) {
@@ -670,10 +674,13 @@ watch([slashSel, fileSel, modelSel, modelMenu], () => nextTick(() => composer.va
       </div>
       <div v-if="modelMenu" class="menu" @mousedown.prevent>
         <div class="menu-title">Model</div>
-        <button v-for="(m, i) in models" :key="m.value" class="item" :class="{ on: i === modelSel }" @mousemove="modelSel = i" @click="pickModel(i)">
-          <span class="cmd-name"><Icon v-if="i === currentModel" name="check" :size="12" class="tick" />{{ m.displayName }}</span>
-          <span class="desc">{{ m.description }}</span>
-        </button>
+        <template v-for="(m, i) in models" :key="m.value">
+          <div v-if="i === claudeModels.length" class="menu-title">Local (Ollama)</div>
+          <button class="item" :class="{ on: i === modelSel, off: !canSwitchTo(agent, m.value) }" @mousemove="modelSel = i" @click="pickModel(i)">
+            <span class="cmd-name"><Icon v-if="i === currentModel" name="check" :size="12" class="tick" />{{ m.displayName }}</span>
+            <span class="desc">{{ canSwitchTo(agent, m.value) ? m.description : 'In a new tab only' }}</span>
+          </button>
+        </template>
       </div>
 
       <div v-if="agent.attachments.length" class="attached">
@@ -1510,6 +1517,9 @@ figcaption {
 }
 .item.on .cmd-name {
   color: var(--bright);
+}
+.item.off .cmd-name {
+  color: var(--faint);
 }
 .cmd-name i {
   font-style: normal;

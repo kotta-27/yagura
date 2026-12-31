@@ -28,6 +28,7 @@ import type { BoardFindings } from "./board-check.ts";
 import { Claims, clashReason } from "./claims.ts";
 import { OPINION_SCHEMA, REPLY_SCHEMA, STANCES, openingPrompt, readOpinion, readReply, rebuttalPrompt, systemPrompt, verdictOf } from "./council.ts";
 import type { Opinion, Stance } from "./council.ts";
+import { bareModel, isLocal, localModels, modeFor, modelOptions, sameProvider } from "./local.ts";
 import { MAX_VISITS, MAX_WAIT } from "./protocol.ts";
 import type { BrowserReply, BrowserRequest, Command, WebRect } from "./protocol.ts";
 
@@ -150,6 +151,11 @@ function toolResultParts(content: unknown): { text: string; images: ImageRef[] }
   return { text: texts.join("\n"), images };
 }
 
+/** How each session was started, with the mode and model it was switched to since: enough to start it over. */
+const started = new Map<string, Extract<Command, { cmd: "spawn" }>>();
+/** The model a session was asked to run on (null: the default). */
+const chosen = (model: string | null | undefined) => model ?? process.env.YAGURA_MODEL;
+
 function forward(id: string, msg: SDKMessage) {
   switch (msg.type) {
     case "system":
@@ -158,7 +164,8 @@ function forward(id: string, msg: SDKMessage) {
           ev: "init",
           id,
           sessionId: msg.session_id,
-          model: msg.model,
+          // One that is not Claude's keeps its provider's name, so the conversation goes on there after a quit.
+          model: isLocal(chosen(started.get(id)?.model)) ? chosen(started.get(id)?.model) : msg.model,
           cwd: msg.cwd,
           mode: msg.permissionMode,
           apiKeySource: msg.apiKeySource,
@@ -259,7 +266,7 @@ function forward(id: string, msg: SDKMessage) {
         ev: "result",
         id,
         ok: msg.subtype === "success" && !msg.is_error,
-        cost: msg.total_cost_usd,
+        cost: isLocal(chosen(started.get(id)?.model)) ? 0 : msg.total_cost_usd,
         turns: msg.num_turns,
         durationMs: msg.duration_ms,
       });
@@ -655,15 +662,19 @@ Write an issue or pull request of the repository you are working in as #123. Wri
 function spawn(c: Extract<Command, { cmd: "spawn" }>) {
   const inbox = new Inbox();
   const pending = new Map<string, Pending>();
+  started.set(c.id, c);
+  const local = isLocal(chosen(c.model));
+  const mode = modeFor(chosen(c.model), c.mode ?? "default");
   const q = query({
     prompt: inbox,
     options: {
       cwd: c.cwd,
-      model: c.model ?? process.env.YAGURA_MODEL,
+      ...modelOptions(chosen(c.model)),
       resume: c.resume,
-      permissionMode: c.mode ?? "default",
+      permissionMode: mode,
       includePartialMessages: true,
-      promptSuggestions: true,
+      // One more answer after every turn: too slow on this machine's own models.
+      promptSuggestions: !local,
       systemPrompt: { type: "preset", preset: "claude_code", append: `${REVIEW_IN_SUBAGENT}\n\n${ISSUE_REFS}` },
       // Questions come back as plain text; the TUI has no picker for them yet.
       disallowedTools: ["AskUserQuestion"],
@@ -701,10 +712,13 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
     },
   });
   sessions.set(c.id, { inbox, q, pending });
+  /** Whether this is still the pane's session: one started over in its place has taken the pane. */
+  const current = () => sessions.get(c.id)?.q === q;
   // A pane opens its session before anything is typed, so it is ready by the first message.
+  // (A local session's list of models is of no use: the CLI fills it with Claude's.)
   q.initializationResult()
-    .then((r) => emit({ ev: "session_ready", id: c.id, models: r.models, commands: r.commands }))
-    .catch((err) => emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) }));
+    .then((r) => current() && emit({ ev: "session_ready", id: c.id, models: local ? [] : r.models, commands: r.commands }))
+    .catch((err) => current() && emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) }));
   if (c.prompt) {
     noteAsked(c.id, c.prompt);
     inbox.push(userMessage(c.prompt, c.images));
@@ -722,18 +736,22 @@ function spawn(c: Extract<Command, { cmd: "spawn" }>) {
           q.supportedCommands()
             .then((list) => emit({ ev: "commands", id: c.id, list }))
             .catch(() => {});
-          q.supportedModels()
-            .then((list) => emit({ ev: "models", id: c.id, list }))
-            .catch(() => {});
+          if (!local)
+            q.supportedModels()
+              .then((list) => emit({ ev: "models", id: c.id, list }))
+              .catch(() => {});
         }
       }
-      emit({ ev: "closed", id: c.id });
+      if (current()) emit({ ev: "closed", id: c.id });
     } catch (err) {
-      emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) });
+      if (current()) emit({ ev: "error", id: c.id, message: err instanceof Error ? err.message : String(err) });
     } finally {
-      sessions.delete(c.id);
-      quiet.delete(c.id);
-      claims.forget(c.id);
+      if (current()) {
+        sessions.delete(c.id);
+        started.delete(c.id);
+        quiet.delete(c.id);
+        claims.forget(c.id);
+      }
     }
   })();
 }
@@ -785,6 +803,17 @@ function parseUsage(text: string) {
     if (m) items.push({ label: m[1], pct: Number(m[2]), resets: m[3] ?? null });
   }
   return items;
+}
+
+let localSaid = "[]";
+
+/** Says which local models there are, when that has changed since it was last said. */
+async function refreshLocal() {
+  const list = await localModels();
+  const text = JSON.stringify(list);
+  if (text === localSaid) return;
+  localSaid = text;
+  emit({ ev: "local_models", id: "", list });
 }
 
 function refreshUsage() {
@@ -864,7 +893,7 @@ async function ask(stance: Stance, prompt: string, schema: Record<string, unknow
     prompt,
     options: {
       cwd: c.cwd,
-      model: c.model ?? process.env.YAGURA_MODEL,
+      ...modelOptions(chosen(c.model)),
       systemPrompt: systemPrompt(stance),
       tools: COUNCIL_TOOLS,
       allowedTools: COUNCIL_TOOLS,
@@ -940,6 +969,8 @@ async function runCouncil(c: Extract<Command, { cmd: "council" }>) {
 }
 
 async function summarize(c: Extract<Command, { cmd: "summarize" }>) {
+  // What is said to a local model stays on this machine: the sidebar shows the request's first line instead.
+  if (isLocal(chosen(started.get(c.id)?.model))) return;
   const parts = [`Request:\n${c.text}`];
   if (c.plan) parts.push(`The agent's reply to it (what it will do):\n${c.plan}`);
   if (c.context) parts.push(`Earlier context (the agent's previous reply, shortened; only for what the request refers back to):\n${c.context}`);
@@ -1181,6 +1212,7 @@ async function handle(c: Command) {
   if (await webHandle(c)) return;
   if (c.cmd === "spawn") return spawn(c);
   if (c.cmd === "usage") return refreshUsage();
+  if (c.cmd === "local_models") return refreshLocal();
   if (c.cmd === "summarize") return void summarize(c);
   if (c.cmd === "council") return void runCouncil(c).catch((err) => emit({ ev: "council", id: c.id, at: "error", message: err instanceof Error ? err.message : String(err) }));
   if (c.cmd === "council_stop") {
@@ -1213,14 +1245,32 @@ async function handle(c: Command) {
     case "interrupt":
       await s.q.interrupt();
       return;
-    case "mode":
-      await s.q.setPermissionMode(c.mode);
-      emit({ ev: "mode", id: c.id, mode: c.mode });
+    case "mode": {
+      const from = started.get(c.id)!;
+      const mode = modeFor(chosen(from.model), c.mode);
+      await s.q.setPermissionMode(mode);
+      started.set(c.id, { ...from, mode });
+      emit({ ev: "mode", id: c.id, mode });
       return;
-    case "model":
-      await s.q.setModel(c.model ?? undefined);
+    }
+    case "model": {
+      const from = started.get(c.id)!;
+      if (!sameProvider(chosen(from.model), chosen(c.model))) {
+        // Where a session sends its requests is fixed when it starts. Before anything is said it is started
+        // over; a conversation stays where it is (the app offers a new tab instead).
+        if (asked.has(c.id) || from.resume) return emit({ ev: "model", id: c.id, model: from.model ?? null });
+        sessions.delete(c.id);
+        s.inbox.close();
+        s.q.close();
+        spawn({ ...from, model: c.model });
+        emit({ ev: "mode", id: c.id, mode: modeFor(chosen(c.model), from.mode ?? "default") });
+        return emit({ ev: "model", id: c.id, model: c.model });
+      }
+      await s.q.setModel(bareModel(chosen(c.model)));
+      started.set(c.id, { ...from, model: c.model });
       emit({ ev: "model", id: c.id, model: c.model });
       return;
+    }
     case "close":
       s.inbox.close();
       s.q.close();
@@ -1247,5 +1297,7 @@ rl.on("close", () => {
 });
 emit({ ev: "ready" });
 refreshUsage();
+void refreshLocal();
+setInterval(refreshLocal, 60_000);
 // Every minute: /usage runs locally (no model call), and the limits move in steps the server takes on its own.
 setInterval(refreshUsage, 60_000);

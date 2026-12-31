@@ -2,7 +2,7 @@
 // Run: npm test
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEvent, distinctTitles, fmtDuration, groupEntries, isSubagent, modelLabel, outputGist, plural, turnChanges, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, takeBackUnanswered, toolById } from '../src/renderer/src/agent.ts'
+import { applyEvent, canSwitchTo, distinctTitles, fmtDuration, groupEntries, isSubagent, modelLabel, outputGist, plural, turnChanges, newAgent, runningSubagents, subagentKind, subagentState, subagentTitle, takeBackUnanswered, toolById } from '../src/renderer/src/agent.ts'
 
 function session() {
   const a = newAgent('x', '/w', '', 'default')
@@ -231,6 +231,23 @@ test('the model chip says which model Default is', () => {
   assert.equal(modelLabel([{ value: 'default', displayName: 'Default', description: '' }], 0, null), 'Default', 'nothing to say when Default does not tell')
   assert.equal(modelLabel([], -1, 'claude-opus-5-5'), 'claude-opus-5-5', 'no list yet')
   assert.equal(modelLabel([], -1, null), 'default')
+})
+
+test('a conversation stays with Claude or with this machine, where it began', () => {
+  const local = newAgent('x', '/tmp', 'ollama:qwen3:30b', 'default')
+  assert.ok(canSwitchTo(local, 'opus'), 'nothing said yet: any model')
+  applyEvent(local, { ev: 'user', id: 'x', text: 'hi' })
+  assert.ok(!canSwitchTo(local, 'opus') && !canSwitchTo(local, 'default'))
+  assert.ok(canSwitchTo(local, 'ollama:llama3.3:70b'), 'another one of this machine')
+
+  // Shown again after a quit, with another default by then: it goes on with the model it ran on.
+  const again = newAgent('y', '/tmp', 'default', 'default')
+  applyEvent(again, { ev: 'init', id: 'y', sessionId: 's', model: 'ollama:qwen3:30b', mode: 'default', apiKeySource: 'ANTHROPIC_API_KEY' })
+  assert.equal(again.modelChoice, 'ollama:qwen3:30b')
+  assert.equal(again.apiBilled, false, 'nothing is billed')
+  const claude = newAgent('z', '/tmp', 'ollama:qwen3:30b', 'default')
+  applyEvent(claude, { ev: 'init', id: 'z', sessionId: 's', model: 'claude-opus-5-5', mode: 'default', apiKeySource: 'none' })
+  assert.equal(claude.modelChoice, null)
 })
 
 test('a command run with ! shows its output as it comes, then how it ended', async () => {

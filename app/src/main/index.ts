@@ -99,7 +99,7 @@ type BridgeEvent = { ev: string; id?: string | null; [k: string]: unknown }
 
 /** Every event of each agent, replayed to a window that opens later. Streamed deltas are not kept. */
 const agentLogs = new Map<string, BridgeEvent[]>()
-const shared: { usage: unknown[]; usageAt: number | null; models: unknown[]; commands: unknown[] } = { usage: [], usageAt: null, models: [], commands: [] }
+const shared: { usage: unknown[]; usageAt: number | null; models: unknown[]; localModels: unknown[]; commands: unknown[] } = { usage: [], usageAt: null, models: [], localModels: [], commands: [] }
 let bridge: ChildProcessWithoutNullStreams | null = null
 let bridgeError: string | null = null
 
@@ -207,6 +207,7 @@ function startBridge() {
     }
     // Lists with an empty id come from the bridge's own session and serve every agent.
     if (ev.ev === 'models' && !ev.id) shared.models = ev.list as unknown[]
+    if (ev.ev === 'local_models') shared.localModels = ev.list as unknown[]
     if (ev.ev === 'commands' && !ev.id) shared.commands = ev.list as unknown[]
     // An agent wants something done in its preview: the page knows which pane that is. Not kept,
     // so a reopened window never does it again.
